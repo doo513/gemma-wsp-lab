@@ -251,6 +251,13 @@ python -m py_compile daily_assistant.py daily_bench.py download_model.py wsp_lab
 국립국어원 근거 사본을 특정 어휘 질문에 연결해 발견된 오류 하나를 수정했고,
 일상 검색의 지역 제한은 없습니다. **CPU 추론 속도는 아직 실사용 목표에 미달**했습니다.
 
+추가로 [일반 추론 4영역 WSP 인과 실험](astra_general_report.md)을 진행했습니다.
+32문항 원본 정답률은 13/32(대소문자만 다른 답까지 인정하면 15/32)였습니다.
+레이어 35·38·41에서 16개 채널씩 일시 제거한 결과, **첫 정답 토큰 교정은 각각 1·1·0건**이었고
+어느 후보도 여러 영역에 걸친 사전 지정 기준을 통과하지 못했습니다.
+이번 실험은 실제 가중치 개입의 국소 효과를 검증했지만 **전반적인 추론 성능 개선에는 실패**했습니다.
+따라서 새 GGUF를 생성하지 않았고, 원본을 보존했으며, 미사용 32문항도 열람하지 않았습니다.
+
 - [Google Gemma 4 공식 자료](https://ai.google.dev/gemma/docs/core)
 - [공식 E4B 모델 카드](https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf)
 - [공식 llama.cpp 서버](https://github.com/ggml-org/llama.cpp/tree/master/tools/server)
