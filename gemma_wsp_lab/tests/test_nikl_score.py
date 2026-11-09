@@ -13,6 +13,7 @@ class ScoreChoices(unittest.TestCase):
         self.assertIsNone(semantic_choice("Answer is A"))
         self.assertIsNone(semantic_choice("A/B"))
         self.assertIsNone(semantic_choice("Both A and B"))
+        self.assertIsNone(semantic_choice("A가 아니라 B가 맞아요."))
 
 
 if __name__ == "__main__":
