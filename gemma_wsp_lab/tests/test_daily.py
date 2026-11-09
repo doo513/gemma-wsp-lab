@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from daily_assistant import SearchHit, ask_llama, build_messages, choose_provider, fetch_sources, format_evidence, needs_search, parse_sse_lines, safe_text, safe_url, search_searxng, search_brave, wikipedia_language
+from daily_assistant import SearchHit, ask_llama, build_messages, choose_provider, fetch_sources, format_evidence, needs_search, official_nikl_hits, parse_sse_lines, safe_text, safe_url, search_searxng, search_brave, wikipedia_language
 from daily_bench import grade, percentile, read_cases, sha256_json, summarise
 
 
@@ -52,6 +52,18 @@ class TestDailyAssistant(unittest.TestCase):
         self.assertIn("정확한 언어를 스스로 선택", automatic)
         with self.assertRaises(ValueError):
             build_messages("질문", [], hits=[], search_note="", reasoning_language="french")
+
+    def test_official_korean_lexical_grounding_is_targeted(self):
+        hits = official_nikl_hits("'왠지'는 무슨 뜻이야? 간단히 알려줘.")
+        self.assertEqual(len(hits), 1)
+        self.assertIn("왜인지", hits[0].excerpt)
+        self.assertEqual(hits[0].provider, "nikl-official-cached")
+        self.assertIn("korean.go.kr", hits[0].url)
+        self.assertEqual(official_nikl_hits("오늘 왠지 피곤하네."), [])
+        self.assertEqual(official_nikl_hits("Explain binary search in English"), [])
+        messages = build_messages("'웬지' 맞춤법이 맞아?", [], hits=[], search_note="")
+        self.assertIn("‘왜인지’가 줄어든 말", messages[-2]["content"])
+        self.assertEqual(messages[-1]["content"], "'웬지' 맞춤법이 맞아?")
 
     def test_encyclopedia_not_presented_as_live_web_search(self):
         # Must not even issue a network request in these cases.
