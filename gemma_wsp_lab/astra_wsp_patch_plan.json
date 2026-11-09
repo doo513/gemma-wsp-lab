@@ -1,0 +1,1777 @@
+{
+  "schema": "gemma-q4-scale-patch-v1",
+  "kind": "exploratory_weight_change_not_a_quality_claim",
+  "source_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "source_size_bytes": 5154941280,
+  "architecture": "gemma4",
+  "tensor": "blk.41.ffn_up.weight",
+  "gguf_dims": [
+    2560,
+    10240
+  ],
+  "rows": [
+    3460,
+    7140,
+    9930,
+    10033
+  ],
+  "factor": 0.75,
+  "observed_failure": "Frozen development baseline had 0/8 exact math answers and 5/8 programming tasks correct. Actual quantized-model GEGLU activations and down-column/output-embedding contrasts nominated layer 41 channels 3460, 10033, 9930, 7140. Forward-only damping was tested at factor 0.75; this physical candidate is a falsification/negative-control experiment, NOT a known improvement. The hypothesis is reduced spurious numeric-token preference; it is not a loop-removal finding.",
+  "changed_blocks": 320,
+  "changed_bytes": 638,
+  "changes": [
+    {
+      "at": 5144410048,
+      "before": "b81c",
+      "after": "141b"
+    },
+    {
+      "at": 5144410066,
+      "before": "089d",
+      "after": "8c9b"
+    },
+    {
+      "at": 5144410084,
+      "before": "609d",
+      "after": "089c"
+    },
+    {
+      "at": 5144410102,
+      "before": "601e",
+      "after": "c81c"
+    },
+    {
+      "at": 5144410120,
+      "before": "709c",
+      "after": "a89a"
+    },
+    {
+      "at": 5144410138,
+      "before": "381d",
+      "after": "d41b"
+    },
+    {
+      "at": 5144410156,
+      "before": "801d",
+      "after": "201c"
+    },
+    {
+      "at": 5144410174,
+      "before": "b81c",
+      "after": "141b"
+    },
+    {
+      "at": 5144410192,
+      "before": "f81d",
+      "after": "7a1c"
+    },
+    {
+      "at": 5144410210,
+      "before": "581d",
+      "after": "021c"
+    },
+    {
+      "at": 5144410228,
+      "before": "581d",
+      "after": "021c"
+    },
+    {
+      "at": 5144410246,
+      "before": "b01c",
+      "after": "081b"
+    },
+    {
+      "at": 5144410264,
+      "before": "d81e",
+      "after": "221d"
+    },
+    {
+      "at": 5144410282,
+      "before": "c01a",
+      "after": "1019"
+    },
+    {
+      "at": 5144410300,
+      "before": "f81c",
+      "after": "741b"
+    },
+    {
+      "at": 5144410318,
+      "before": "c81c",
+      "after": "2c1b"
+    },
+    {
+      "at": 5144410336,
+      "before": "a01c",
+      "after": "f01a"
+    },
+    {
+      "at": 5144410354,
+      "before": "401e",
+      "after": "b01c"
+    },
+    {
+      "at": 5144410372,
+      "before": "281d",
+      "after": "bc1b"
+    },
+    {
+      "at": 5144410390,
+      "before": "181c",
+      "after": "241a"
+    },
+    {
+      "at": 5144410408,
+      "before": "201c",
+      "after": "301a"
+    },
+    {
+      "at": 5144410426,
+      "before": "781c",
+      "after": "b41a"
+    },
+    {
+      "at": 5144410444,
+      "before": "301d",
+      "after": "c81b"
+    },
+    {
+      "at": 5144410462,
+      "before": "201c",
+      "after": "301a"
+    },
+    {
+      "at": 5144410480,
+      "before": "601e",
+      "after": "c81c"
+    },
+    {
+      "at": 5144410498,
+      "before": "301e",
+      "after": "a41c"
+    },
+    {
+      "at": 5144410516,
+      "before": "c01b",
+      "after": "d019"
+    },
+    {
+      "at": 5144410534,
+      "before": "409d",
+      "after": "e09b"
+    },
+    {
+      "at": 5144410552,
+      "before": "c09c",
+      "after": "209b"
+    },
+    {
+      "at": 5144410570,
+      "before": "f01a",
+      "after": "3419"
+    },
+    {
+      "at": 5144410588,
+      "before": "101c",
+      "after": "181a"
+    },
+    {
+      "at": 5144410606,
+      "before": "a81c",
+      "after": "fc1a"
+    },
+    {
+      "at": 5144410624,
+      "before": "701b",
+      "after": "9419"
+    },
+    {
+      "at": 5144410642,
+      "before": "d81c",
+      "after": "441b"
+    },
+    {
+      "at": 5144410660,
+      "before": "009c",
+      "after": "009a"
+    },
+    {
+      "at": 5144410678,
+      "before": "681c",
+      "after": "9c1a"
+    },
+    {
+      "at": 5144410696,
+      "before": "581c",
+      "after": "841a"
+    },
+    {
+      "at": 5144410714,
+      "before": "401c",
+      "after": "601a"
+    },
+    {
+      "at": 5144410732,
+      "before": "201e",
+      "after": "981c"
+    },
+    {
+      "at": 5144410750,
+      "before": "581c",
+      "after": "841a"
+    },
+    {
+      "at": 5144410768,
+      "before": "081c",
+      "after": "0c1a"
+    },
+    {
+      "at": 5144410786,
+      "before": "101c",
+      "after": "181a"
+    },
+    {
+      "at": 5144410804,
+      "before": "a81d",
+      "after": "3e1c"
+    },
+    {
+      "at": 5144410822,
+      "before": "f01c",
+      "after": "681b"
+    },
+    {
+      "at": 5144410840,
+      "before": "301c",
+      "after": "481a"
+    },
+    {
+      "at": 5144410858,
+      "before": "409a",
+      "after": "b098"
+    },
+    {
+      "at": 5144410876,
+      "before": "b81c",
+      "after": "141b"
+    },
+    {
+      "at": 5144410894,
+      "before": "381c",
+      "after": "541a"
+    },
+    {
+      "at": 5144410912,
+      "before": "181e",
+      "after": "921c"
+    },
+    {
+      "at": 5144410930,
+      "before": "981c",
+      "after": "e41a"
+    },
+    {
+      "at": 5144410948,
+      "before": "181d",
+      "after": "a41b"
+    },
+    {
+      "at": 5144410966,
+      "before": "f01f",
+      "after": "f41d"
+    },
+    {
+      "at": 5144410984,
+      "before": "d01d",
+      "after": "5c1c"
+    },
+    {
+      "at": 5144411002,
+      "before": "181c",
+      "after": "241a"
+    },
+    {
+      "at": 5144411020,
+      "before": "809c",
+      "after": "c09a"
+    },
+    {
+      "at": 5144411038,
+      "before": "c01c",
+      "after": "201b"
+    },
+    {
+      "at": 5144411056,
+      "before": "689e",
+      "after": "ce9c"
+    },
+    {
+      "at": 5144411074,
+      "before": "689b",
+      "after": "8e99"
+    },
+    {
+      "at": 5144411092,
+      "before": "d01c",
+      "after": "381b"
+    },
+    {
+      "at": 5144411110,
+      "before": "801c",
+      "after": "c01a"
+    },
+    {
+      "at": 5144411128,
+      "before": "881c",
+      "after": "cc1a"
+    },
+    {
+      "at": 5144411146,
+      "before": "809e",
+      "after": "e09c"
+    },
+    {
+      "at": 5144411164,
+      "before": "881c",
+      "after": "cc1a"
+    },
+    {
+      "at": 5144411182,
+      "before": "901c",
+      "after": "d81a"
+    },
+    {
+      "at": 5144411200,
+      "before": "781b",
+      "after": "9a19"
+    },
+    {
+      "at": 5144411218,
+      "before": "781c",
+      "after": "b41a"
+    },
+    {
+      "at": 5144411236,
+      "before": "b09d",
+      "after": "449c"
+    },
+    {
+      "at": 5144411254,
+      "before": "481d",
+      "after": "ec1b"
+    },
+    {
+      "at": 5144411272,
+      "before": "901c",
+      "after": "d81a"
+    },
+    {
+      "at": 5144411290,
+      "before": "181d",
+      "after": "a41b"
+    },
+    {
+      "at": 5144411308,
+      "before": "809b",
+      "after": "a099"
+    },
+    {
+      "at": 5144411326,
+      "before": "801c",
+      "after": "c01a"
+    },
+    {
+      "at": 5144411344,
+      "before": "581e",
+      "after": "c21c"
+    },
+    {
+      "at": 5144411362,
+      "before": "689d",
+      "after": "0e9c"
+    },
+    {
+      "at": 5144411380,
+      "before": "389b",
+      "after": "6a99"
+    },
+    {
+      "at": 5144411398,
+      "before": "681d",
+      "after": "0e1c"
+    },
+    {
+      "at": 5144411416,
+      "before": "581b",
+      "after": "8219"
+    },
+    {
+      "at": 5144411434,
+      "before": "481d",
+      "after": "ec1b"
+    },
+    {
+      "at": 5144411452,
+      "before": "70a0",
+      "after": "a89e"
+    },
+    {
+      "at": 5144411470,
+      "before": "101c",
+      "after": "181a"
+    },
+    {
+      "at": 5149709248,
+      "before": "e01f",
+      "after": "e81d"
+    },
+    {
+      "at": 5149709266,
+      "before": "009d",
+      "after": "809b"
+    },
+    {
+      "at": 5149709284,
+      "before": "a09e",
+      "after": "f89c"
+    },
+    {
+      "at": 5149709302,
+      "before": "40a0",
+      "after": "609e"
+    },
+    {
+      "at": 5149709320,
+      "before": "189e",
+      "after": "929c"
+    },
+    {
+      "at": 5149709338,
+      "before": "d09e",
+      "after": "1c9d"
+    },
+    {
+      "at": 5149709356,
+      "before": "d01e",
+      "after": "1c1d"
+    },
+    {
+      "at": 5149709374,
+      "before": "601b",
+      "after": "8819"
+    },
+    {
+      "at": 5149709392,
+      "before": "1820",
+      "after": "241e"
+    },
+    {
+      "at": 5149709410,
+      "before": "401d",
+      "after": "e01b"
+    },
+    {
+      "at": 5149709428,
+      "before": "301d",
+      "after": "c81b"
+    },
+    {
+      "at": 5149709446,
+      "before": "a01c",
+      "after": "f01a"
+    },
+    {
+      "at": 5149709464,
+      "before": "b01e",
+      "after": "041d"
+    },
+    {
+      "at": 5149709482,
+      "before": "38a0",
+      "after": "549e"
+    },
+    {
+      "at": 5149709500,
+      "before": "8820",
+      "after": "cc1e"
+    },
+    {
+      "at": 5149709518,
+      "before": "3820",
+      "after": "541e"
+    },
+    {
+      "at": 5149709536,
+      "before": "581e",
+      "after": "c21c"
+    },
+    {
+      "at": 5149709554,
+      "before": "481d",
+      "after": "ec1b"
+    },
+    {
+      "at": 5149709572,
+      "before": "d81d",
+      "after": "621c"
+    },
+    {
+      "at": 5149709590,
+      "before": "689d",
+      "after": "0e9c"
+    },
+    {
+      "at": 5149709608,
+      "before": "d01e",
+      "after": "1c1d"
+    },
+    {
+      "at": 5149709626,
+      "before": "409d",
+      "after": "e09b"
+    },
+    {
+      "at": 5149709644,
+      "before": "089f",
+      "after": "469d"
+    },
+    {
+      "at": 5149709662,
+      "before": "801d",
+      "after": "201c"
+    },
+    {
+      "at": 5149709680,
+      "before": "501b",
+      "after": "7c19"
+    },
+    {
+      "at": 5149709698,
+      "before": "289d",
+      "after": "bc9b"
+    },
+    {
+      "at": 5149709716,
+      "before": "0820",
+      "after": "0c1e"
+    },
+    {
+      "at": 5149709734,
+      "before": "f0a0",
+      "after": "689f"
+    },
+    {
+      "at": 5149709752,
+      "before": "081e",
+      "after": "861c"
+    },
+    {
+      "at": 5149709770,
+      "before": "d81d",
+      "after": "621c"
+    },
+    {
+      "at": 5149709788,
+      "before": "301f",
+      "after": "641d"
+    },
+    {
+      "at": 5149709806,
+      "before": "909d",
+      "after": "2c9c"
+    },
+    {
+      "at": 5149709824,
+      "before": "101d",
+      "after": "981b"
+    },
+    {
+      "at": 5149709842,
+      "before": "a01e",
+      "after": "f81c"
+    },
+    {
+      "at": 5149709860,
+      "before": "d81c",
+      "after": "441b"
+    },
+    {
+      "at": 5149709878,
+      "before": "881d",
+      "after": "261c"
+    },
+    {
+      "at": 5149709896,
+      "before": "48a0",
+      "after": "6c9e"
+    },
+    {
+      "at": 5149709914,
+      "before": "301d",
+      "after": "c81b"
+    },
+    {
+      "at": 5149709932,
+      "before": "501e",
+      "after": "bc1c"
+    },
+    {
+      "at": 5149709950,
+      "before": "601c",
+      "after": "901a"
+    },
+    {
+      "at": 5149709968,
+      "before": "c81d",
+      "after": "561c"
+    },
+    {
+      "at": 5149709986,
+      "before": "881d",
+      "after": "261c"
+    },
+    {
+      "at": 5149710004,
+      "before": "909d",
+      "after": "2c9c"
+    },
+    {
+      "at": 5149710022,
+      "before": "101f",
+      "after": "4c1d"
+    },
+    {
+      "at": 5149710040,
+      "before": "009d",
+      "after": "809b"
+    },
+    {
+      "at": 5149710058,
+      "before": "201d",
+      "after": "b01b"
+    },
+    {
+      "at": 5149710076,
+      "before": "a81d",
+      "after": "3e1c"
+    },
+    {
+      "at": 5149710094,
+      "before": "901f",
+      "after": "ac1d"
+    },
+    {
+      "at": 5149710112,
+      "before": "f81f",
+      "after": "fa1d"
+    },
+    {
+      "at": 5149710130,
+      "before": "981d",
+      "after": "321c"
+    },
+    {
+      "at": 5149710148,
+      "before": "301e",
+      "after": "a41c"
+    },
+    {
+      "at": 5149710166,
+      "before": "b81d",
+      "after": "4a1c"
+    },
+    {
+      "at": 5149710184,
+      "before": "c01c",
+      "after": "201b"
+    },
+    {
+      "at": 5149710202,
+      "before": "309e",
+      "after": "a49c"
+    },
+    {
+      "at": 5149710220,
+      "before": "581e",
+      "after": "c21c"
+    },
+    {
+      "at": 5149710238,
+      "before": "b09b",
+      "after": "c499"
+    },
+    {
+      "at": 5149710256,
+      "before": "801d",
+      "after": "201c"
+    },
+    {
+      "at": 5149710274,
+      "before": "309d",
+      "after": "c89b"
+    },
+    {
+      "at": 5149710292,
+      "before": "509c",
+      "after": "789a"
+    },
+    {
+      "at": 5149710310,
+      "before": "581f",
+      "after": "821d"
+    },
+    {
+      "at": 5149710328,
+      "before": "681d",
+      "after": "0e1c"
+    },
+    {
+      "at": 5149710346,
+      "before": "f81b",
+      "after": "fa19"
+    },
+    {
+      "at": 5149710364,
+      "before": "189d",
+      "after": "a49b"
+    },
+    {
+      "at": 5149710382,
+      "before": "409e",
+      "after": "b09c"
+    },
+    {
+      "at": 5149710400,
+      "before": "e81d",
+      "after": "6e1c"
+    },
+    {
+      "at": 5149710418,
+      "before": "e89d",
+      "after": "6e9c"
+    },
+    {
+      "at": 5149710436,
+      "before": "389f",
+      "after": "6a9d"
+    },
+    {
+      "at": 5149710454,
+      "before": "089e",
+      "after": "869c"
+    },
+    {
+      "at": 5149710472,
+      "before": "1820",
+      "after": "241e"
+    },
+    {
+      "at": 5149710490,
+      "before": "b01d",
+      "after": "441c"
+    },
+    {
+      "at": 5149710508,
+      "before": "481b",
+      "after": "7619"
+    },
+    {
+      "at": 5149710526,
+      "before": "f09b",
+      "after": "f499"
+    },
+    {
+      "at": 5149710544,
+      "before": "b01d",
+      "after": "441c"
+    },
+    {
+      "at": 5149710562,
+      "before": "a81e",
+      "after": "fe1c"
+    },
+    {
+      "at": 5149710580,
+      "before": "f89d",
+      "after": "7a9c"
+    },
+    {
+      "at": 5149710598,
+      "before": "c01d",
+      "after": "501c"
+    },
+    {
+      "at": 5149710616,
+      "before": "009d",
+      "after": "809b"
+    },
+    {
+      "at": 5149710634,
+      "before": "a81e",
+      "after": "fe1c"
+    },
+    {
+      "at": 5149710652,
+      "before": "d09c",
+      "after": "389b"
+    },
+    {
+      "at": 5149710670,
+      "before": "001c",
+      "after": "001a"
+    },
+    {
+      "at": 5153726848,
+      "before": "381b",
+      "after": "6a19"
+    },
+    {
+      "at": 5153726866,
+      "before": "789b",
+      "after": "9a99"
+    },
+    {
+      "at": 5153726884,
+      "before": "581c",
+      "after": "841a"
+    },
+    {
+      "at": 5153726902,
+      "before": "489c",
+      "after": "6c9a"
+    },
+    {
+      "at": 5153726920,
+      "before": "d01e",
+      "after": "1c1d"
+    },
+    {
+      "at": 5153726938,
+      "before": "709c",
+      "after": "a89a"
+    },
+    {
+      "at": 5153726956,
+      "before": "081c",
+      "after": "0c1a"
+    },
+    {
+      "at": 5153726974,
+      "before": "981c",
+      "after": "e41a"
+    },
+    {
+      "at": 5153726992,
+      "before": "389b",
+      "after": "6a99"
+    },
+    {
+      "at": 5153727010,
+      "before": "509c",
+      "after": "789a"
+    },
+    {
+      "at": 5153727028,
+      "before": "909c",
+      "after": "d89a"
+    },
+    {
+      "at": 5153727046,
+      "before": "781c",
+      "after": "b41a"
+    },
+    {
+      "at": 5153727064,
+      "before": "7820",
+      "after": "b41e"
+    },
+    {
+      "at": 5153727082,
+      "before": "b09c",
+      "after": "089b"
+    },
+    {
+      "at": 5153727100,
+      "before": "b81d",
+      "after": "4a1c"
+    },
+    {
+      "at": 5153727118,
+      "before": "d81b",
+      "after": "e219"
+    },
+    {
+      "at": 5153727136,
+      "before": "c01c",
+      "after": "201b"
+    },
+    {
+      "at": 5153727154,
+      "before": "601c",
+      "after": "901a"
+    },
+    {
+      "at": 5153727172,
+      "before": "101d",
+      "after": "981b"
+    },
+    {
+      "at": 5153727190,
+      "before": "381b",
+      "after": "6a19"
+    },
+    {
+      "at": 5153727208,
+      "before": "001d",
+      "after": "801b"
+    },
+    {
+      "at": 5153727226,
+      "before": "c81b",
+      "after": "d619"
+    },
+    {
+      "at": 5153727244,
+      "before": "809f",
+      "after": "a09d"
+    },
+    {
+      "at": 5153727262,
+      "before": "e01c",
+      "after": "501b"
+    },
+    {
+      "at": 5153727280,
+      "before": "681b",
+      "after": "8e19"
+    },
+    {
+      "at": 5153727298,
+      "before": "101d",
+      "after": "981b"
+    },
+    {
+      "at": 5153727316,
+      "before": "981b",
+      "after": "b219"
+    },
+    {
+      "at": 5153727334,
+      "before": "d09c",
+      "after": "389b"
+    },
+    {
+      "at": 5153727352,
+      "before": "501c",
+      "after": "781a"
+    },
+    {
+      "at": 5153727370,
+      "before": "e81c",
+      "after": "5c1b"
+    },
+    {
+      "at": 5153727388,
+      "before": "001d",
+      "after": "801b"
+    },
+    {
+      "at": 5153727406,
+      "before": "401c",
+      "after": "601a"
+    },
+    {
+      "at": 5153727424,
+      "before": "981c",
+      "after": "e41a"
+    },
+    {
+      "at": 5153727442,
+      "before": "c01c",
+      "after": "201b"
+    },
+    {
+      "at": 5153727460,
+      "before": "501d",
+      "after": "f81b"
+    },
+    {
+      "at": 5153727478,
+      "before": "789d",
+      "after": "1a9c"
+    },
+    {
+      "at": 5153727496,
+      "before": "901c",
+      "after": "d81a"
+    },
+    {
+      "at": 5153727514,
+      "before": "f01d",
+      "after": "741c"
+    },
+    {
+      "at": 5153727532,
+      "before": "081c",
+      "after": "0c1a"
+    },
+    {
+      "at": 5153727550,
+      "before": "881b",
+      "after": "a619"
+    },
+    {
+      "at": 5153727568,
+      "before": "d01b",
+      "after": "dc19"
+    },
+    {
+      "at": 5153727586,
+      "before": "881a",
+      "after": "e618"
+    },
+    {
+      "at": 5153727604,
+      "before": "e81b",
+      "after": "ee19"
+    },
+    {
+      "at": 5153727622,
+      "before": "409b",
+      "after": "7099"
+    },
+    {
+      "at": 5153727640,
+      "before": "281b",
+      "after": "5e19"
+    },
+    {
+      "at": 5153727658,
+      "before": "d81d",
+      "after": "621c"
+    },
+    {
+      "at": 5153727676,
+      "before": "081c",
+      "after": "0c1a"
+    },
+    {
+      "at": 5153727694,
+      "before": "901a",
+      "after": "ec18"
+    },
+    {
+      "at": 5153727712,
+      "before": "a01c",
+      "after": "f01a"
+    },
+    {
+      "at": 5153727730,
+      "before": "d019",
+      "after": "5c18"
+    },
+    {
+      "at": 5153727748,
+      "before": "a81c",
+      "after": "fc1a"
+    },
+    {
+      "at": 5153727766,
+      "before": "f01b",
+      "after": "f419"
+    },
+    {
+      "at": 5153727784,
+      "before": "981a",
+      "after": "f218"
+    },
+    {
+      "at": 5153727802,
+      "before": "581c",
+      "after": "841a"
+    },
+    {
+      "at": 5153727820,
+      "before": "f81c",
+      "after": "741b"
+    },
+    {
+      "at": 5153727838,
+      "before": "101d",
+      "after": "981b"
+    },
+    {
+      "at": 5153727856,
+      "before": "109d",
+      "after": "989b"
+    },
+    {
+      "at": 5153727874,
+      "before": "a01d",
+      "after": "381c"
+    },
+    {
+      "at": 5153727892,
+      "before": "401c",
+      "after": "601a"
+    },
+    {
+      "at": 5153727910,
+      "before": "181f",
+      "after": "521d"
+    },
+    {
+      "at": 5153727928,
+      "before": "689c",
+      "after": "9c9a"
+    },
+    {
+      "at": 5153727946,
+      "before": "889e",
+      "after": "e69c"
+    },
+    {
+      "at": 5153727964,
+      "before": "681d",
+      "after": "0e1c"
+    },
+    {
+      "at": 5153727982,
+      "before": "901a",
+      "after": "ec18"
+    },
+    {
+      "at": 5153728000,
+      "before": "201d",
+      "after": "b01b"
+    },
+    {
+      "at": 5153728018,
+      "before": "501c",
+      "after": "781a"
+    },
+    {
+      "at": 5153728036,
+      "before": "f01c",
+      "after": "681b"
+    },
+    {
+      "at": 5153728054,
+      "before": "d898",
+      "after": "4497"
+    },
+    {
+      "at": 5153728072,
+      "before": "901c",
+      "after": "d81a"
+    },
+    {
+      "at": 5153728090,
+      "before": "601c",
+      "after": "901a"
+    },
+    {
+      "at": 5153728108,
+      "before": "609b",
+      "after": "8899"
+    },
+    {
+      "at": 5153728126,
+      "before": "481b",
+      "after": "7619"
+    },
+    {
+      "at": 5153728144,
+      "before": "189c",
+      "after": "249a"
+    },
+    {
+      "at": 5153728162,
+      "before": "b81a",
+      "after": "0a19"
+    },
+    {
+      "at": 5153728180,
+      "before": "481c",
+      "after": "6c1a"
+    },
+    {
+      "at": 5153728198,
+      "before": "d01c",
+      "after": "381b"
+    },
+    {
+      "at": 5153728216,
+      "before": "c09b",
+      "after": "d099"
+    },
+    {
+      "at": 5153728234,
+      "before": "901c",
+      "after": "d81a"
+    },
+    {
+      "at": 5153728252,
+      "before": "c09c",
+      "after": "209b"
+    },
+    {
+      "at": 5153728270,
+      "before": "f01c",
+      "after": "681b"
+    },
+    {
+      "at": 5153875168,
+      "before": "901b",
+      "after": "ac19"
+    },
+    {
+      "at": 5153875186,
+      "before": "081c",
+      "after": "0c1a"
+    },
+    {
+      "at": 5153875204,
+      "before": "101d",
+      "after": "981b"
+    },
+    {
+      "at": 5153875222,
+      "before": "a81d",
+      "after": "3e1c"
+    },
+    {
+      "at": 5153875240,
+      "before": "381c",
+      "after": "541a"
+    },
+    {
+      "at": 5153875258,
+      "before": "601d",
+      "after": "081c"
+    },
+    {
+      "at": 5153875276,
+      "before": "b81c",
+      "after": "141b"
+    },
+    {
+      "at": 5153875294,
+      "before": "f81c",
+      "after": "741b"
+    },
+    {
+      "at": 5153875312,
+      "before": "981c",
+      "after": "e41a"
+    },
+    {
+      "at": 5153875330,
+      "before": "509c",
+      "after": "789a"
+    },
+    {
+      "at": 5153875348,
+      "before": "589c",
+      "after": "849a"
+    },
+    {
+      "at": 5153875366,
+      "before": "d09b",
+      "after": "dc99"
+    },
+    {
+      "at": 5153875384,
+      "before": "181f",
+      "after": "521d"
+    },
+    {
+      "at": 5153875402,
+      "before": "281b",
+      "after": "5e19"
+    },
+    {
+      "at": 5153875420,
+      "before": "b09c",
+      "after": "089b"
+    },
+    {
+      "at": 5153875438,
+      "before": "d09a",
+      "after": "1c99"
+    },
+    {
+      "at": 5153875456,
+      "before": "889d",
+      "after": "269c"
+    },
+    {
+      "at": 5153875474,
+      "before": "001e",
+      "after": "801c"
+    },
+    {
+      "at": 5153875492,
+      "before": "089c",
+      "after": "0c9a"
+    },
+    {
+      "at": 5153875510,
+      "before": "e819",
+      "after": "6e18"
+    },
+    {
+      "at": 5153875528,
+      "before": "f81c",
+      "after": "741b"
+    },
+    {
+      "at": 5153875546,
+      "before": "181d",
+      "after": "a41b"
+    },
+    {
+      "at": 5153875564,
+      "before": "301e",
+      "after": "a41c"
+    },
+    {
+      "at": 5153875582,
+      "before": "f81a",
+      "after": "3a19"
+    },
+    {
+      "at": 5153875600,
+      "before": "781c",
+      "after": "b41a"
+    },
+    {
+      "at": 5153875618,
+      "before": "701d",
+      "after": "141c"
+    },
+    {
+      "at": 5153875636,
+      "before": "209d",
+      "after": "b09b"
+    },
+    {
+      "at": 5153875654,
+      "before": "681c",
+      "after": "9c1a"
+    },
+    {
+      "at": 5153875672,
+      "before": "f01d",
+      "after": "741c"
+    },
+    {
+      "at": 5153875690,
+      "before": "501a",
+      "after": "bc18"
+    },
+    {
+      "at": 5153875708,
+      "before": "781b",
+      "after": "9a19"
+    },
+    {
+      "at": 5153875726,
+      "before": "689c",
+      "after": "9c9a"
+    },
+    {
+      "at": 5153875744,
+      "before": "089a",
+      "after": "8698"
+    },
+    {
+      "at": 5153875762,
+      "before": "481a",
+      "after": "b618"
+    },
+    {
+      "at": 5153875780,
+      "before": "e01d",
+      "after": "681c"
+    },
+    {
+      "at": 5153875798,
+      "before": "081d",
+      "after": "8c1b"
+    },
+    {
+      "at": 5153875816,
+      "before": "889a",
+      "after": "e698"
+    },
+    {
+      "at": 5153875834,
+      "before": "309e",
+      "after": "a49c"
+    },
+    {
+      "at": 5153875852,
+      "before": "409c",
+      "after": "609a"
+    },
+    {
+      "at": 5153875870,
+      "before": "289a",
+      "after": "9e98"
+    },
+    {
+      "at": 5153875888,
+      "before": "881c",
+      "after": "cc1a"
+    },
+    {
+      "at": 5153875906,
+      "before": "281c",
+      "after": "3c1a"
+    },
+    {
+      "at": 5153875924,
+      "before": "081c",
+      "after": "0c1a"
+    },
+    {
+      "at": 5153875942,
+      "before": "f01c",
+      "after": "681b"
+    },
+    {
+      "at": 5153875960,
+      "before": "681c",
+      "after": "9c1a"
+    },
+    {
+      "at": 5153875978,
+      "before": "c81b",
+      "after": "d619"
+    },
+    {
+      "at": 5153875996,
+      "before": "609a",
+      "after": "c898"
+    },
+    {
+      "at": 5153876014,
+      "before": "089b",
+      "after": "4699"
+    },
+    {
+      "at": 5153876032,
+      "before": "c09b",
+      "after": "d099"
+    },
+    {
+      "at": 5153876050,
+      "before": "589c",
+      "after": "849a"
+    },
+    {
+      "at": 5153876068,
+      "before": "f01c",
+      "after": "681b"
+    },
+    {
+      "at": 5153876086,
+      "before": "e81c",
+      "after": "5c1b"
+    },
+    {
+      "at": 5153876104,
+      "before": "681c",
+      "after": "9c1a"
+    },
+    {
+      "at": 5153876122,
+      "before": "889d",
+      "after": "269c"
+    },
+    {
+      "at": 5153876140,
+      "before": "301d",
+      "after": "c81b"
+    },
+    {
+      "at": 5153876158,
+      "before": "801c",
+      "after": "c01a"
+    },
+    {
+      "at": 5153876176,
+      "before": "101c",
+      "after": "181a"
+    },
+    {
+      "at": 5153876194,
+      "before": "c81c",
+      "after": "2c1b"
+    },
+    {
+      "at": 5153876212,
+      "before": "701c",
+      "after": "a81a"
+    },
+    {
+      "at": 5153876230,
+      "before": "d81d",
+      "after": "621c"
+    },
+    {
+      "at": 5153876248,
+      "before": "301d",
+      "after": "c81b"
+    },
+    {
+      "at": 5153876266,
+      "before": "a01f",
+      "after": "b81d"
+    },
+    {
+      "at": 5153876284,
+      "before": "481c",
+      "after": "6c1a"
+    },
+    {
+      "at": 5153876302,
+      "before": "501c",
+      "after": "781a"
+    },
+    {
+      "at": 5153876320,
+      "before": "101c",
+      "after": "181a"
+    },
+    {
+      "at": 5153876338,
+      "before": "609b",
+      "after": "8899"
+    },
+    {
+      "at": 5153876356,
+      "before": "989e",
+      "after": "f29c"
+    },
+    {
+      "at": 5153876374,
+      "before": "809d",
+      "after": "209c"
+    },
+    {
+      "at": 5153876392,
+      "before": "589c",
+      "after": "849a"
+    },
+    {
+      "at": 5153876410,
+      "before": "e81c",
+      "after": "5c1b"
+    },
+    {
+      "at": 5153876428,
+      "before": "981c",
+      "after": "e41a"
+    },
+    {
+      "at": 5153876446,
+      "before": "d81a",
+      "after": "2219"
+    },
+    {
+      "at": 5153876464,
+      "before": "609c",
+      "after": "909a"
+    },
+    {
+      "at": 5153876482,
+      "before": "d01b",
+      "after": "dc19"
+    },
+    {
+      "at": 5153876500,
+      "before": "b01c",
+      "after": "081b"
+    },
+    {
+      "at": 5153876518,
+      "before": "409e",
+      "after": "b09c"
+    },
+    {
+      "at": 5153876536,
+      "before": "909c",
+      "after": "d89a"
+    },
+    {
+      "at": 5153876554,
+      "before": "189c",
+      "after": "249a"
+    },
+    {
+      "at": 5153876572,
+      "before": "f81f",
+      "after": "fa1d"
+    },
+    {
+      "at": 5153876590,
+      "before": "201c",
+      "after": "301a"
+    }
+  ],
+  "preserves_nibbles": true,
+  "note": "May damage ability; never deploy without independent blinded regression tests",
+  "selection_diagnostics": {
+    "method": "actual forward activation x direct-logit-lens screening, then causal intervention",
+    "observations_sha256": "8391e948d74e240ab5ca50f8f75e6da24ed0b5a9cce4ccbad7e13ee15803193f",
+    "causal_sha256": "db6879405190d8c6850c1556c1f04ade2b2356ffd9ed79f4d6c801a94c5b1020",
+    "causal_results": [
+      {
+        "id": "math-dev-01",
+        "domain": "math",
+        "baseline_correct": false,
+        "correct_token": 236828,
+        "observed_token": 236832,
+        "original_margin": -0.9706039428710938,
+        "modified_margin": -0.7707004547119141,
+        "margin_change": 0.1999034881591797,
+        "original_top": "7",
+        "modified_top": "7",
+        "modified_top_correct": false,
+        "actual_intervened_activation_values": 4
+      },
+      {
+        "id": "math-dev-02",
+        "domain": "math",
+        "baseline_correct": false,
+        "correct_token": 236812,
+        "observed_token": 236825,
+        "original_margin": -2.858217239379883,
+        "modified_margin": -2.7892932891845703,
+        "margin_change": 0.0689239501953125,
+        "original_top": "6",
+        "modified_top": "6",
+        "modified_top_correct": false,
+        "actual_intervened_activation_values": 4
+      },
+      {
+        "id": "math-dev-03",
+        "domain": "math",
+        "baseline_correct": false,
+        "correct_token": 236778,
+        "observed_token": 236770,
+        "original_margin": -3.5753860473632812,
+        "modified_margin": -3.5012893676757812,
+        "margin_change": 0.0740966796875,
+        "original_top": "1",
+        "modified_top": "1",
+        "modified_top_correct": false,
+        "actual_intervened_activation_values": 4
+      },
+      {
+        "id": "math-dev-04",
+        "domain": "math",
+        "baseline_correct": false,
+        "correct_token": 236825,
+        "observed_token": 236770,
+        "original_margin": -2.9171714782714844,
+        "modified_margin": -2.7898731231689453,
+        "margin_change": 0.12729835510253906,
+        "original_top": "1",
+        "modified_top": "1",
+        "modified_top_correct": false,
+        "actual_intervened_activation_values": 4
+      },
+      {
+        "id": "math-dev-05",
+        "domain": "math",
+        "baseline_correct": false,
+        "correct_token": 236800,
+        "observed_token": 236770,
+        "original_margin": -2.1169185638427734,
+        "modified_margin": -2.1013526916503906,
+        "margin_change": 0.015565872192382812,
+        "original_top": "1",
+        "modified_top": "1",
+        "modified_top_correct": false,
+        "actual_intervened_activation_values": 4
+      },
+      {
+        "id": "math-dev-06",
+        "domain": "math",
+        "baseline_correct": false,
+        "correct_token": 236770,
+        "observed_token": 236800,
+        "original_margin": -1.787506103515625,
+        "modified_margin": -1.597208023071289,
+        "margin_change": 0.19029808044433594,
+        "original_top": "3",
+        "modified_top": "3",
+        "modified_top_correct": false,
+        "actual_intervened_activation_values": 4
+      },
+      {
+        "id": "math-dev-07",
+        "domain": "math",
+        "baseline_correct": false,
+        "correct_token": 236800,
+        "observed_token": 236825,
+        "original_margin": -2.85498046875,
+        "modified_margin": -2.66766357421875,
+        "margin_change": 0.18731689453125,
+        "original_top": "6",
+        "modified_top": "6",
+        "modified_top_correct": false,
+        "actual_intervened_activation_values": 4
+      },
+      {
+        "id": "math-dev-08",
+        "domain": "math",
+        "baseline_correct": false,
+        "correct_token": 236812,
+        "observed_token": 236778,
+        "original_margin": -0.9612979888916016,
+        "modified_margin": -0.9537429809570312,
+        "margin_change": 0.0075550079345703125,
+        "original_top": "2",
+        "modified_top": "2",
+        "modified_top_correct": false,
+        "actual_intervened_activation_values": 4
+      },
+      {
+        "id": "code-dev-07",
+        "domain": "code",
+        "baseline_correct": false,
+        "correct_token": 236778,
+        "observed_token": 236819,
+        "original_margin": 0.08475685119628906,
+        "modified_margin": 0.08486175537109375,
+        "margin_change": 0.0001049041748046875,
+        "original_top": "2",
+        "modified_top": "2",
+        "modified_top_correct": true,
+        "actual_intervened_activation_values": 4
+      },
+      {
+        "id": "code-dev-08",
+        "domain": "code",
+        "baseline_correct": false,
+        "correct_token": 236810,
+        "observed_token": 236800,
+        "original_margin": -2.114551544189453,
+        "modified_margin": -2.087240219116211,
+        "margin_change": 0.027311325073242188,
+        "original_top": "3",
+        "modified_top": "3",
+        "modified_top_correct": false,
+        "actual_intervened_activation_values": 4
+      }
+    ],
+    "no_gradient_or_training": true,
+    "candidate_status": "exploratory_negative_control_do_not_deploy",
+    "reconstructed_weights_affected": 10240,
+    "scope": "damping FFN-up channels; all original 4-bit codes and unrelated bytes preserved"
+  }
+}
