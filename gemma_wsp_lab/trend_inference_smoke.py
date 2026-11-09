@@ -31,6 +31,8 @@ def main():
     parser.add_argument("--expected-sha256", required=True)
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--ctx-size", type=int, default=2048)
+    parser.add_argument("--modes", choices=("both", "fast", "deep"), default="both",
+                        help="Run both inference modes or retest just one mode")
     args = parser.parse_args()
     if args.out.exists():
         parser.error("Refusing to overwrite a prior E2E result")
@@ -69,8 +71,10 @@ def main():
             trials = []
             questions = [
                 ("fast", "오늘 한국에서 주목받는 주제 두 가지를 근거에 나온 출처 번호와 함께 간결히 알려줘.", 180),
-                ("deep", "제공된 한국 트렌드 자료만으로 두 가지 흐름을 비교해. 확인된 보도와 아직 불확실한 해석을 구별해서 결론을 알려줘.", 640),
+                ("deep", "제공된 한국 트렌드 자료만으로 두 가지 흐름을 비교해. 확인된 보도와 불확실한 해석을 구별해서 결론을 내려줘. 표 없이 4문장 이내로, 출처 번호를 붙여 답해.", 640),
             ]
+            if args.modes != "both":
+                questions = [item for item in questions if item[0] == args.modes]
             for mode, question, tokens in questions:
                 messages = build_messages(question, [], hits=hits, search_note=note, mode=mode,
                                           evidence_budget=(1400 if mode == "fast" else 2400))
@@ -105,8 +109,8 @@ def main():
     print(json.dumps({"status": report["status"], "evidence_count": len(hits),
                       "trials": [{k: v for k, v in item.items() if k in ("mode", "answer", "ttft_visible_s", "wall_s")}
                                  for item in trials]}, ensure_ascii=False, indent=2))
-    if any(not item["answer_nonempty"] for item in trials):
-        raise SystemExit("At least one actual inference mode produced no visible answer")
+    if any(not item["answer_nonempty"] or item["finish_reason"] == "length" for item in trials):
+        raise SystemExit("An inference mode produced no visible answer or was truncated")
 
 
 if __name__ == "__main__":
