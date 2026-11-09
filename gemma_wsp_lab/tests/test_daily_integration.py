@@ -75,7 +75,8 @@ class TestMockPipeline(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):
                     run(argparse.Namespace(endpoint=self.endpoint, cases=str(suite), out=str(out),
                                           profile=profile, model_identity="mock-server", search="off",
-                                          mode="fast", max_tokens=32, temperature=0, seed=42,
+                                          mode="fast", reasoning_language="english",
+                                          max_tokens=32, temperature=0, seed=42,
                                           timeout=5, evaluation_date="2026-11-09"))
                 paths.append(str(out))
                 report = json.loads(out.read_text())
