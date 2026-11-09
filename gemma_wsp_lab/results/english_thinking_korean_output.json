@@ -1,0 +1,56 @@
+{
+  "profile": "private-english-reasoning-visible-korean",
+  "suite_hash": "a1353f91246e6b44882786bded7112c6cd88551419f4d278b2b2eadd00f3c682",
+  "endpoint": "http://127.0.0.1:18081",
+  "model_identity": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "search_fixtures": "on",
+  "mode": "reason",
+  "evaluation_date": "2026-11-09",
+  "reasoning_language": "english",
+  "sampling": {
+    "temperature": 0.0,
+    "max_tokens": 192,
+    "seed": 42
+  },
+  "summary": {
+    "reasoning": {
+      "cases": 1,
+      "completed": 1,
+      "errored": 0,
+      "auto_graded": 0,
+      "auto_accuracy": null,
+      "ttft_visible_p50_s": 57.8981,
+      "ttft_visible_p95_s": 57.8981,
+      "wall_p50_s": 79.4649,
+      "wall_p95_s": 79.4649
+    }
+  },
+  "results": [
+    {
+      "id": "english-thinking-korean-output-01",
+      "category": "reasoning",
+      "input_hash": "0ceeca1f4a00c248ac05426985c1cb9f8ccbc5a3946199dcb583683edb7f903a",
+      "prompt_hash": "ca452be6429e507e08f2f827579073bb14b98e5210bdc0f117f03c194ebddc42",
+      "answer": "$17 \\times 19$의 값은 323이며, 이는 $17 \\times (20 - 1) = 340 - 17 = 323$으로 계산할 수 있습니다.",
+      "ttft_s": 57.898058052000124,
+      "elapsed_s": 79.4649,
+      "finish_reason": "stop",
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 356,
+        "prompt_ms": 16074.756,
+        "prompt_per_token_ms": 45.15380898876404,
+        "prompt_per_second": 22.14652589438994,
+        "predicted_n": 152,
+        "predicted_ms": 63367.907,
+        "predicted_per_token_ms": 419.6550132450331,
+        "predicted_per_second": 2.3829096959127907
+      },
+      "usage": {},
+      "auto_gradeable": false,
+      "auto_correct": null,
+      "error": null
+    }
+  ],
+  "limitations": "Offline frozen search fixtures; manual scoring needed for open-ended quality; no external search latency"
+}
