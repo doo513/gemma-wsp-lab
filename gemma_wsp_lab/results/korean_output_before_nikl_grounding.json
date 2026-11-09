@@ -1,0 +1,131 @@
+{
+  "profile": "korean-output-smoke-fast",
+  "suite_hash": "6bd6761ce9432b85608a043eb1e66765a02f1b9bfca63573a024205cbb3c6e15",
+  "endpoint": "http://127.0.0.1:18081",
+  "model_identity": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "search_fixtures": "on",
+  "mode": "fast",
+  "evaluation_date": "2026-11-09",
+  "reasoning_language": "english",
+  "sampling": {
+    "temperature": 0.0,
+    "max_tokens": 112,
+    "seed": 42
+  },
+  "summary": {
+    "chat": {
+      "cases": 4,
+      "completed": 4,
+      "errored": 0,
+      "auto_graded": 0,
+      "auto_accuracy": null,
+      "ttft_visible_p50_s": 1.4416,
+      "ttft_visible_p95_s": 9.2887,
+      "wall_p50_s": 23.5298,
+      "wall_p95_s": 38.6542
+    }
+  },
+  "results": [
+    {
+      "id": "korean-input-korean-answer-03",
+      "category": "chat",
+      "input_hash": "e8721d96908773544bb261fcbcf11b7fb64dabddd4eb8edd5140695386c7f91b",
+      "prompt_hash": "29b82b6ac3026807133e33c282e5fe2e89e2a4ef01db6bb79b469c0c17213e73",
+      "answer": "'왠지'는 '왠지 모르게'의 줄임말로, 특별한 이유나 근거 없이 어떤 느낌이나 기분이 드는 상태를 나타낼 때 사용해요.",
+      "ttft_s": 10.671476129999064,
+      "elapsed_s": 22.1486,
+      "finish_reason": "stop",
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 291,
+        "prompt_ms": 10660.878,
+        "prompt_per_token_ms": 36.63531958762887,
+        "prompt_per_second": 27.296063232315387,
+        "predicted_n": 39,
+        "predicted_ms": 11477.564,
+        "predicted_per_token_ms": 302.04115789473684,
+        "predicted_per_second": 3.310807066726005
+      },
+      "usage": {},
+      "auto_gradeable": false,
+      "auto_correct": null,
+      "error": null
+    },
+    {
+      "id": "mixed-input-korean-answer-02",
+      "category": "chat",
+      "input_hash": "9abb36a8533e3e089144701c01e9e7a81b35139fde64dd28b694bd19e4f8c07e",
+      "prompt_hash": "da3b10370774483575c0f70e1769d95d79cfe1dc2a2e1a805ceef2fcbc41cb2c",
+      "answer": "데이터베이스에서 인덱스(index)는 책의 찾아보기처럼 데이터베이스의 특정 데이터를 더 빠르고 효율적으로 찾을 수 있도록 도와주는 일종의 색인입니다. 마치 전화번호부에서 이름으로 전화번호를 바로 찾는 것처럼, 인덱스를 사용하면 전체 데이터를 처음부터 다 검색할 필요 없이 원하는 정보에 빠르게 접근할 수 있습니다.",
+      "ttft_s": 1.4300289569982851,
+      "elapsed_s": 24.9111,
+      "finish_reason": "stop",
+      "server_timings": {
+        "cache_n": 268,
+        "prompt_n": 30,
+        "prompt_ms": 1408.579,
+        "prompt_per_token_ms": 46.95263333333333,
+        "prompt_per_second": 21.29805995971827,
+        "predicted_n": 76,
+        "predicted_ms": 23493.879,
+        "predicted_per_token_ms": 313.25172000000003,
+        "predicted_per_second": 3.1923208594034214
+      },
+      "usage": {},
+      "auto_gradeable": false,
+      "auto_correct": null,
+      "error": null
+    },
+    {
+      "id": "explicit-spanish-04",
+      "category": "chat",
+      "input_hash": "38cd33024492cf61affb6be10989d0c4b7aa9c68c42906b877ac9b9e5018e22c",
+      "prompt_hash": "c7607f6660add967df8b4faaa03be714966ba34d89cb970a44de8bf8c18b6653",
+      "answer": "Un algoritmo es un conjunto finito y ordenado de instrucciones que se siguen para resolver un problema o realizar una tarea.",
+      "ttft_s": 1.1524357979978959,
+      "elapsed_s": 7.9165,
+      "finish_reason": "stop",
+      "server_timings": {
+        "cache_n": 268,
+        "prompt_n": 23,
+        "prompt_ms": 1147.689,
+        "prompt_per_token_ms": 49.899521739130435,
+        "prompt_per_second": 20.040272234028553,
+        "predicted_n": 24,
+        "predicted_ms": 6763.863,
+        "predicted_per_token_ms": 294.081,
+        "predicted_per_second": 3.400423692792122
+      },
+      "usage": {},
+      "auto_gradeable": false,
+      "auto_correct": null,
+      "error": null
+    },
+    {
+      "id": "english-input-korean-answer-01",
+      "category": "chat",
+      "input_hash": "829739f6777a26cce0e801967fa9fdad7e49d4bfa58059c4dc2c858e1fedc7ee",
+      "prompt_hash": "630fa51a0e27712ce44b935eba5b2191d54d29975007643233445f6149184355",
+      "answer": "라우터(Router)는 서로 다른 네트워크(예: 가정 네트워크와 인터넷) 간의 트래픽을 전달하고 최적의 경로를 찾아주는 장치입니다. IP 주소를 기반으로 통신하며, 네트워크 간의 연결을 담당합니다.\n\n스위치(Switch)는 동일한 로컬 네트워크(LAN) 내에서 장치들(컴퓨터, 프린터 등) 간의 데이터 통신을 중계하는 장치입니다. MAC 주소를 기반으로 통신하며, 네트워크 내부의 효율적인 연결을",
+      "ttft_s": 1.4531677430022683,
+      "elapsed_s": 41.0794,
+      "finish_reason": "length",
+      "server_timings": {
+        "cache_n": 268,
+        "prompt_n": 23,
+        "prompt_ms": 1445.527,
+        "prompt_per_token_ms": 62.849000000000004,
+        "prompt_per_second": 15.91115212652548,
+        "predicted_n": 112,
+        "predicted_ms": 39626.109,
+        "predicted_per_token_ms": 356.9919729729729,
+        "predicted_per_second": 2.801183431863068
+      },
+      "usage": {},
+      "auto_gradeable": false,
+      "auto_correct": null,
+      "error": null
+    }
+  ],
+  "limitations": "Offline frozen search fixtures; manual scoring needed for open-ended quality; no external search latency"
+}
