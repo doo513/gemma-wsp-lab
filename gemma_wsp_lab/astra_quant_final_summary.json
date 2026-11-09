@@ -1,0 +1,550 @@
+{
+  "recorded_utc": "2026-11-09T09:11:40.655908+00:00",
+  "source_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "candidate_sha256": "76db2b216f394d9438faab09e39ed53b8a276cf7a4aa8d261e52e520203336ec",
+  "original_unchanged": true,
+  "all_intended_codes_verified_zero": true,
+  "selected": {
+    "layer": 41,
+    "head": 1,
+    "head_width": 512
+  },
+  "audit": {
+    "source_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+    "candidate_sha256": "76db2b216f394d9438faab09e39ed53b8a276cf7a4aa8d261e52e520203336ec",
+    "changed_bytes": 646991,
+    "differences_outside_selected_qs_fields": 0,
+    "all_fp16_scales_byte_identical": true,
+    "audited_bytes": 5154941280,
+    "source_unchanged": true
+  },
+  "changed_4bit_codes": 1164361,
+  "decoded_delta_l2": 24.469233532625644,
+  "independently_verified_changed_dequantized_weights": 1164361,
+  "decoded_delta_abs_max": 0.1025390625,
+  "physical_prefix_top_agreements": 32,
+  "physical_prefix_max_abs_margin_discrepancy": 0.0,
+  "causal_hypotheses": [
+    {
+      "layer": 35,
+      "head": 1,
+      "control": false,
+      "substantive_fixed": [],
+      "lost": [],
+      "net": 0,
+      "changed": [
+        "quant-dev-07",
+        "causal-dev-07"
+      ],
+      "mean_margin_change": 0.0038088560104370117
+    },
+    {
+      "layer": 35,
+      "head": 2,
+      "control": false,
+      "substantive_fixed": [],
+      "lost": [],
+      "net": 0,
+      "changed": [
+        "quant-dev-07"
+      ],
+      "mean_margin_change": -0.030658602714538574
+    },
+    {
+      "layer": 38,
+      "head": 7,
+      "control": false,
+      "substantive_fixed": [],
+      "lost": [],
+      "net": 0,
+      "changed": [],
+      "mean_margin_change": 0.052236974239349365
+    },
+    {
+      "layer": 38,
+      "head": 4,
+      "control": false,
+      "substantive_fixed": [],
+      "lost": [],
+      "net": 0,
+      "changed": [],
+      "mean_margin_change": -0.011437445878982544
+    },
+    {
+      "layer": 41,
+      "head": 1,
+      "control": false,
+      "substantive_fixed": [
+        "logic-dev-02"
+      ],
+      "lost": [],
+      "net": 1,
+      "changed": [
+        "logic-dev-02",
+        "causal-dev-07"
+      ],
+      "mean_margin_change": 0.16454750299453735
+    },
+    {
+      "layer": 41,
+      "head": 6,
+      "control": false,
+      "substantive_fixed": [],
+      "lost": [],
+      "net": 0,
+      "changed": [],
+      "mean_margin_change": -0.06013789772987366
+    },
+    {
+      "layer": 41,
+      "head": 7,
+      "control": true,
+      "substantive_fixed": [],
+      "lost": [],
+      "net": 0,
+      "changed": [],
+      "mean_margin_change": -0.052723199129104614
+    }
+  ],
+  "splits": {
+    "dev": {
+      "strict_original": {
+        "logic": {
+          "n": 8,
+          "correct": 3,
+          "errors": 0,
+          "truncated": 0
+        },
+        "quant": {
+          "n": 8,
+          "correct": 3,
+          "errors": 0,
+          "truncated": 0
+        },
+        "code": {
+          "n": 8,
+          "correct": 0,
+          "errors": 0,
+          "truncated": 0
+        },
+        "causal": {
+          "n": 8,
+          "correct": 7,
+          "errors": 0,
+          "truncated": 0
+        },
+        "all": {
+          "n": 32,
+          "correct": 13,
+          "errors": 0,
+          "truncated": 0
+        }
+      },
+      "strict_candidate": {
+        "logic": {
+          "n": 8,
+          "correct": 4,
+          "errors": 0,
+          "truncated": 0
+        },
+        "quant": {
+          "n": 8,
+          "correct": 3,
+          "errors": 0,
+          "truncated": 0
+        },
+        "code": {
+          "n": 8,
+          "correct": 0,
+          "errors": 0,
+          "truncated": 0
+        },
+        "causal": {
+          "n": 8,
+          "correct": 8,
+          "errors": 0,
+          "truncated": 0
+        },
+        "all": {
+          "n": 32,
+          "correct": 15,
+          "errors": 0,
+          "truncated": 0
+        }
+      },
+      "case_insensitive_original": 15,
+      "case_insensitive_candidate": 16,
+      "comparison": {
+        "model_original_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+        "model_candidate_sha256": "76db2b216f394d9438faab09e39ed53b8a276cf7a4aa8d261e52e520203336ec",
+        "conditions_identical_except_weights": true,
+        "split": "dev",
+        "domains": {
+          "logic": {
+            "n": 8,
+            "original_correct": 3,
+            "candidate_correct": 4,
+            "improvements": [
+              "logic-dev-02"
+            ],
+            "regressions": [],
+            "net": 1,
+            "text_changes": [
+              {
+                "id": "logic-dev-02",
+                "original": "Bea",
+                "candidate": "Dion"
+              }
+            ]
+          },
+          "quant": {
+            "n": 8,
+            "original_correct": 3,
+            "candidate_correct": 3,
+            "improvements": [],
+            "regressions": [],
+            "net": 0,
+            "text_changes": []
+          },
+          "code": {
+            "n": 8,
+            "original_correct": 0,
+            "candidate_correct": 0,
+            "improvements": [],
+            "regressions": [],
+            "net": 0,
+            "text_changes": [
+              {
+                "id": "code-dev-02",
+                "original": "[[1, 3], [9, 3]]",
+                "candidate": "[[1, 3], [1, 3, 4]]"
+              }
+            ]
+          },
+          "causal": {
+            "n": 8,
+            "original_correct": 7,
+            "candidate_correct": 8,
+            "improvements": [
+              "causal-dev-07"
+            ],
+            "regressions": [],
+            "net": 1,
+            "text_changes": [
+              {
+                "id": "causal-dev-07",
+                "original": "Drawer",
+                "candidate": "drawer"
+              }
+            ]
+          }
+        },
+        "wins": 2,
+        "losses": 0,
+        "net": 2,
+        "one_sided_paired_sign_test_p": 0.25,
+        "clean_completed_pairs": true,
+        "no_domain_net_regression": true,
+        "passes_split_gate": false,
+        "promotion_not_final": "Still requires causal, both split, byte-integrity and Korean-smoke gates; a pilot pass is not general ability proof"
+      },
+      "changed_outputs": [
+        {
+          "id": "logic-dev-02",
+          "gold": "Dion",
+          "original": "Bea",
+          "candidate": "Dion",
+          "original_correct": false,
+          "candidate_correct": true,
+          "substantive_fix": true,
+          "substantive_regression": false
+        },
+        {
+          "id": "code-dev-02",
+          "gold": "[[1, 3, 4], [9, 3]]",
+          "original": "[[1, 3], [9, 3]]",
+          "candidate": "[[1, 3], [1, 3, 4]]",
+          "original_correct": false,
+          "candidate_correct": false,
+          "substantive_fix": false,
+          "substantive_regression": false
+        },
+        {
+          "id": "causal-dev-07",
+          "gold": "drawer",
+          "original": "Drawer",
+          "candidate": "drawer",
+          "original_correct": false,
+          "candidate_correct": true,
+          "substantive_fix": false,
+          "substantive_regression": false
+        }
+      ],
+      "latency_original": {
+        "answer_latency_median_s": 2.9320500000000003,
+        "answer_latency_p95_s": 6.18497,
+        "answer_latency_sum_s": 109.66499999999999,
+        "full_run_seconds": 119.031,
+        "completion_tokens": 129,
+        "median_reported_decode_tokens_per_second": 2.9948847977915682
+      },
+      "latency_candidate": {
+        "answer_latency_median_s": 4.0855,
+        "answer_latency_p95_s": 9.097809999999999,
+        "answer_latency_sum_s": 145.2116,
+        "full_run_seconds": 152.704,
+        "completion_tokens": 133,
+        "median_reported_decode_tokens_per_second": 2.953386646201973
+      }
+    },
+    "holdout": {
+      "strict_original": {
+        "logic": {
+          "n": 8,
+          "correct": 5,
+          "errors": 0,
+          "truncated": 0
+        },
+        "quant": {
+          "n": 8,
+          "correct": 3,
+          "errors": 0,
+          "truncated": 0
+        },
+        "code": {
+          "n": 8,
+          "correct": 0,
+          "errors": 0,
+          "truncated": 0
+        },
+        "causal": {
+          "n": 8,
+          "correct": 6,
+          "errors": 0,
+          "truncated": 0
+        },
+        "all": {
+          "n": 32,
+          "correct": 14,
+          "errors": 0,
+          "truncated": 0
+        }
+      },
+      "strict_candidate": {
+        "logic": {
+          "n": 8,
+          "correct": 5,
+          "errors": 0,
+          "truncated": 0
+        },
+        "quant": {
+          "n": 8,
+          "correct": 3,
+          "errors": 0,
+          "truncated": 0
+        },
+        "code": {
+          "n": 8,
+          "correct": 0,
+          "errors": 0,
+          "truncated": 0
+        },
+        "causal": {
+          "n": 8,
+          "correct": 7,
+          "errors": 0,
+          "truncated": 0
+        },
+        "all": {
+          "n": 32,
+          "correct": 15,
+          "errors": 0,
+          "truncated": 0
+        }
+      },
+      "case_insensitive_original": 16,
+      "case_insensitive_candidate": 16,
+      "comparison": {
+        "model_original_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+        "model_candidate_sha256": "76db2b216f394d9438faab09e39ed53b8a276cf7a4aa8d261e52e520203336ec",
+        "conditions_identical_except_weights": true,
+        "split": "holdout",
+        "domains": {
+          "logic": {
+            "n": 8,
+            "original_correct": 5,
+            "candidate_correct": 5,
+            "improvements": [],
+            "regressions": [],
+            "net": 0,
+            "text_changes": []
+          },
+          "quant": {
+            "n": 8,
+            "original_correct": 3,
+            "candidate_correct": 3,
+            "improvements": [],
+            "regressions": [],
+            "net": 0,
+            "text_changes": []
+          },
+          "code": {
+            "n": 8,
+            "original_correct": 0,
+            "candidate_correct": 0,
+            "improvements": [],
+            "regressions": [],
+            "net": 0,
+            "text_changes": []
+          },
+          "causal": {
+            "n": 8,
+            "original_correct": 6,
+            "candidate_correct": 7,
+            "improvements": [
+              "causal-holdout-07"
+            ],
+            "regressions": [],
+            "net": 1,
+            "text_changes": [
+              {
+                "id": "causal-holdout-07",
+                "original": "Cupboard",
+                "candidate": "cupboard"
+              }
+            ]
+          }
+        },
+        "wins": 1,
+        "losses": 0,
+        "net": 1,
+        "one_sided_paired_sign_test_p": 0.5,
+        "clean_completed_pairs": true,
+        "no_domain_net_regression": true,
+        "passes_split_gate": false,
+        "promotion_not_final": "Still requires causal, both split, byte-integrity and Korean-smoke gates; a pilot pass is not general ability proof"
+      },
+      "changed_outputs": [
+        {
+          "id": "causal-holdout-07",
+          "gold": "cupboard",
+          "original": "Cupboard",
+          "candidate": "cupboard",
+          "original_correct": false,
+          "candidate_correct": true,
+          "substantive_fix": false,
+          "substantive_regression": false
+        }
+      ],
+      "latency_original": {
+        "answer_latency_median_s": 3.0458499999999997,
+        "answer_latency_p95_s": 8.03896,
+        "answer_latency_sum_s": 120.3812,
+        "full_run_seconds": 127.818,
+        "completion_tokens": 145,
+        "median_reported_decode_tokens_per_second": 2.9138661550973275
+      },
+      "latency_candidate": {
+        "answer_latency_median_s": 3.6192,
+        "answer_latency_p95_s": 7.062069999999999,
+        "answer_latency_sum_s": 132.77069999999998,
+        "full_run_seconds": 140.263,
+        "completion_tokens": 145,
+        "median_reported_decode_tokens_per_second": 2.7663680991800406
+      }
+    }
+  },
+  "korean_smoke": [
+    {
+      "id": "korean-input-korean-answer-03",
+      "original": "'왠지'는 '왜인지'가 줄어든 말로, '왜 그런지 모르게, 뚜렷한 이유도 없이'라는 뜻입니다.",
+      "candidate": "'왠지'는 '왜인지'가 줄어든 말로, '왜 그런지 모르게, 뚜렷한 이유도 없이'라는 뜻입니다.",
+      "original_error": null,
+      "candidate_error": null,
+      "original_finish": "stop",
+      "candidate_finish": "stop",
+      "output_identical": true
+    },
+    {
+      "id": "mixed-input-korean-answer-02",
+      "original": "데이터베이스에서 인덱스(index)는 책의 찾아보기처럼 데이터베이스의 특정 데이터를 더 빠르고 효율적으로 찾을 수 있도록 도와주는 일종의 색인입니다. 마치 전화번호부에서 이름을 찾으면 바로 전화번호를 알 수 있는 것처럼, 인덱스를 사용하면 방대한 데이터 속에서 원하는 정보를 빠르게 검색할 수 있습니다.",
+      "candidate": "데이터베이스에서 인덱스(index)는 책의 찾아보기처럼 데이터베이스의 특정 데이터를 더 빠르고 효율적으로 찾을 수 있도록 도와주는 일종의 색인입니다. 마치 전화번호부에서 이름으로 전화번호를 바로 찾는 것처럼, 인덱스를 사용하면 전체 데이터를 처음부터 다 검색할 필요 없이 원하는 정보에 빠르게 접근할 수 있습니다.",
+      "original_error": null,
+      "candidate_error": null,
+      "original_finish": "stop",
+      "candidate_finish": "stop",
+      "output_identical": false
+    },
+    {
+      "id": "explicit-spanish-04",
+      "original": "Un algoritmo es un conjunto finito y ordenado de instrucciones que se siguen para resolver un problema o realizar una tarea.",
+      "candidate": "Un algoritmo es un conjunto finito y ordenado de instrucciones que se siguen para resolver un problema o realizar una tarea.",
+      "original_error": null,
+      "candidate_error": null,
+      "original_finish": "stop",
+      "candidate_finish": "stop",
+      "output_identical": true
+    },
+    {
+      "id": "english-input-korean-answer-01",
+      "original": "라우터(Router)는 서로 다른 네트워크(서브넷) 간의 데이터 패킷을 목적지 주소(IP 주소)를 기반으로 전달하는 장치입니다. 네트워크 간의 연결 및 경로 설정을 담당합니다.\n\n스위치(Switch)는 동일한 네트워크(LAN) 내에서 장치들 간의 통신을 담당하며, MAC 주소를 기반으로 데이터를 특정 목적지 장치에 전달합니다.\n\n**요약:**\n\n*   **라우터:** 네트워크 **간** 통신 (IP 기반)\n*   **스위치:** 네트워크 **내** 통신 (",
+      "candidate": "라우터(Router)는 서로 다른 네트워크(서브넷) 간의 데이터 패킷을 목적지 주소(IP 주소)를 기반으로 전달하는 장치입니다.\n\n스위치(Switch)는 동일한 로컬 네트워크(LAN) 내에서 장치들 간에 MAC 주소를 기반으로 데이터를 전달하여 통신을 중계하는 장치입니다.\n\n**요약:**\n\n*   **라우터:** 네트워크 **간** 연결 및 경로 지정 (IP 기반)\n*   **스위치:** 단일 네트워크 **내** 장치 간 연결 (MAC 기반)",
+      "original_error": null,
+      "candidate_error": null,
+      "original_finish": "length",
+      "candidate_finish": "stop",
+      "output_identical": false
+    }
+  ],
+  "decision": "Keep the original as default; this single development-selected head edit is experimental and does not establish broad reasoning improvement",
+  "limitations": [
+    "32+32 author-created in-family tasks, not a representative or independently authored benchmark",
+    "Candidate selected using development answers; only frozen holdout generations test transfer",
+    "Holdout model outputs remain unseen until candidate freeze; the shared procedural suite generator is available, so this is not analyst-blind task authorship",
+    "Single greedy seed and thinking-disabled operating point",
+    "Control is a contrasting attribution head, not norm-matched or randomly selected",
+    "Latency is one sequential CPU run, without randomized repeat trials; no GPU or speedup claim",
+    "Korean smoke is manual inspection, not a language benchmark or new NIKL validation"
+  ],
+  "fresh_original_dev_replay": {
+    "n": 4,
+    "identical_answers": 4,
+    "scope": "Four post-selection original replays: observed substantive fix, formatting case, quantitative and code error controls",
+    "answers": [
+      {
+        "id": "logic-dev-02",
+        "historical_original": "Bea",
+        "fresh_original": "Bea",
+        "identical": true
+      },
+      {
+        "id": "causal-dev-07",
+        "historical_original": "Drawer",
+        "fresh_original": "Drawer",
+        "identical": true
+      },
+      {
+        "id": "quant-dev-02",
+        "historical_original": "60",
+        "fresh_original": "60",
+        "identical": true
+      },
+      {
+        "id": "code-dev-02",
+        "historical_original": "[[1, 3], [9, 3]]",
+        "fresh_original": "[[1, 3], [9, 3]]",
+        "identical": true
+      }
+    ]
+  },
+  "artifact_sha256": {
+    "astra_quant_apply.py": "a85c4128786d5da100f362c39d2c70cf5159e1f8686c5d29f62123d5be38f5cb",
+    "astra_quant_experiment.py": "84f0e54c987862bad67b1b8ee2d150605cdc196a97cbcf63948310f0951e727b",
+    "astra_quant_finalize.py": "3eb2041d7610cf0f2693bbefacdccb3a87ce039147435a42dfa619aa1db353b2",
+    "astra_quant_replay_original.py": "e190f40a3cae96720146891f1339cf0d27f1639d9eb679d590b52415cf725d52",
+    "astra_quant_run.py": "645231a3ace9f8b043bbc2cc534d1a3ace6901d1eb4069c420312089f66decce",
+    "astra_quant_tests.py": "d05099e1b465ce582e7dfb8a8d333964e096fe43ca11c18afde70d2c5a596dbe",
+    "astra_quant_probe.cpp": "1f989afd7ab7d77fca5c3a0b626960152efd25245963e5fb13ac80b2ff5e9eab",
+    "astra_quant_protocol.md": "4751055c7d3f963260faebf24651a415c60b99ac6ceec2bff567af372b51be12"
+  }
+}

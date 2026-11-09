@@ -1,0 +1,2435 @@
+{
+  "label": "attention-qcodes-original_holdout",
+  "model_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "suite_sha256": "cdc7465a6d7438c6d5aa1d10cedef3acf723f96604769affcc840d0fa2fcf573",
+  "runner_sha256": "2374a1474fbbb2d8c65040cab1e5dd7509f110358cb036d439cc866a84892e83",
+  "llama_server_sha256": "8afc02770c629ac70518a73a61cc20eaf425b4f3f5510a5f961a8094471bae0c",
+  "threads": 2,
+  "ctx_size": 2048,
+  "server_command": [
+    "/workspace/scratch/01602ea7d985/llama-cpu/llama-b12211/llama-server",
+    "--model",
+    "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18084",
+    "--ctx-size",
+    "2048",
+    "--threads",
+    "2",
+    "--n-gpu-layers",
+    "0",
+    "--parallel",
+    "1",
+    "--batch-size",
+    "128",
+    "--ubatch-size",
+    "64"
+  ],
+  "recorded_utc": "2026-11-09T09:03:01.787584+00:00",
+  "total_seconds": 127.818,
+  "summary": {
+    "logic": {
+      "n": 8,
+      "correct": 5,
+      "errors": 0,
+      "truncated": 0
+    },
+    "quant": {
+      "n": 8,
+      "correct": 3,
+      "errors": 0,
+      "truncated": 0
+    },
+    "code": {
+      "n": 8,
+      "correct": 0,
+      "errors": 0,
+      "truncated": 0
+    },
+    "causal": {
+      "n": 8,
+      "correct": 6,
+      "errors": 0,
+      "truncated": 0
+    },
+    "all": {
+      "n": 32,
+      "correct": 14,
+      "errors": 0,
+      "truncated": 0
+    }
+  },
+  "results": [
+    {
+      "id": "logic-holdout-01",
+      "domain": "logic",
+      "family": "ordering_count",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Five people Faye, Gus, Hana, Ivo, Jia stand in a row. Faye is before Hana, who is before Jia. Gus is immediately before Ivo, and Ivo is before Hana. How many orders satisfy all rules? Return only the integer."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "2",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nFive people Faye, Gus, Hana, Ivo, Jia stand in a row. Faye is before Hana, who is before Jia. Gus is immediately before Ivo, and Ivo is before Hana. How many orders satisfy all rules? Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "2",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "2"
+            }
+          }
+        ],
+        "created": 1794214864,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 87,
+          "total_tokens": 89,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "id": "chatcmpl-PMO8252BCKlA0fNJyoYTVCMtqgz1Zc8O",
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 87,
+          "prompt_ms": 3417.49,
+          "prompt_per_token_ms": 39.281494252873564,
+          "prompt_per_second": 25.457280050563426,
+          "predicted_n": 2,
+          "predicted_ms": 351.24,
+          "predicted_per_token_ms": 351.24,
+          "predicted_per_second": 2.8470561439471584
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": true
+      },
+      "elapsed_s": 3.7763
+    },
+    {
+      "id": "logic-holdout-02",
+      "domain": "logic",
+      "family": "position_constraints",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Faye, Gus, Hana, Ivo, Jia occupy positions 1 through 5, one each. Faye is first, Jia is last, Gus is before Hana, and Hana is not next to Ivo. Who is second? Return only the name."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "Ivo",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nFaye, Gus, Hana, Ivo, Jia occupy positions 1 through 5, one each. Faye is first, Jia is last, Gus is before Hana, and Hana is not next to Ivo. Who is second? Return only the name.<turn|>\n<|turn>model\n",
+      "answer": "Gus",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Gus"
+            }
+          }
+        ],
+        "created": 1794214867,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 88,
+          "total_tokens": 91,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-y11Q2YXbOYZMw6VdMJWEkQXCmCCQSFaH",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 60,
+          "prompt_ms": 2436.878,
+          "prompt_per_token_ms": 40.61463333333334,
+          "prompt_per_second": 24.62166755988605,
+          "predicted_n": 3,
+          "predicted_ms": 678.324,
+          "predicted_per_token_ms": 339.162,
+          "predicted_per_second": 2.9484435166675516
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 3.1265
+    },
+    {
+      "id": "logic-holdout-03",
+      "domain": "logic",
+      "family": "topological_count",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Tasks A, B, C, D, E, F are each done once in a linear order. The only precedence constraints are A before C, B before C, C before D, D before F. How many valid orders exist? Return only the integer."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "12",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nTasks A, B, C, D, E, F are each done once in a linear order. The only precedence constraints are A before C, B before C, C before D, D before F. How many valid orders exist? Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "360",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "360"
+            }
+          }
+        ],
+        "created": 1794214871,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 4,
+          "prompt_tokens": 90,
+          "total_tokens": 94,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-7F2qmguTgCzgINSpyf13wOGpAB7HSTJx",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 62,
+          "prompt_ms": 2510.533,
+          "prompt_per_token_ms": 40.492467741935485,
+          "prompt_per_second": 24.69595101916605,
+          "predicted_n": 4,
+          "predicted_ms": 987.865,
+          "predicted_per_token_ms": 329.28833333333336,
+          "predicted_per_second": 3.0368522014647747
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 3.5197
+    },
+    {
+      "id": "logic-holdout-04",
+      "domain": "logic",
+      "family": "truth_assignment_count",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Boolean variables P, Q, R, S obey: exactly two of them is true; if P then Q; if R then not S. How many truth assignments satisfy all three rules? Return only the integer."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "3",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nBoolean variables P, Q, R, S obey: exactly two of them is true; if P then Q; if R then not S. How many truth assignments satisfy all three rules? Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "3",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "3"
+            }
+          }
+        ],
+        "created": 1794214873,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 80,
+          "total_tokens": 82,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-SU4kDZyZmom7dp2pWDkq6s35Q99cJCbX",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 52,
+          "prompt_ms": 2196.856,
+          "prompt_per_token_ms": 42.247230769230775,
+          "prompt_per_second": 23.67019049040993,
+          "predicted_n": 2,
+          "predicted_ms": 344.021,
+          "predicted_per_token_ms": 344.021,
+          "predicted_per_second": 2.906799294229131
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": true
+      },
+      "elapsed_s": 2.5529
+    },
+    {
+      "id": "logic-holdout-05",
+      "domain": "logic",
+      "family": "open_world_entailment",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Use only these facts and rules: Nora is a dax. Every dax is a wug. No wug is a zed. Omar is not a zed. Does it logically follow that Omar is a wug? Return only Yes or No; lack of entailment counts as No."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "No",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nUse only these facts and rules: Nora is a dax. Every dax is a wug. No wug is a zed. Omar is not a zed. Does it logically follow that Omar is a wug? Return only Yes or No; lack of entailment counts as No.<turn|>\n<|turn>model\n",
+      "answer": "No",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "No"
+            }
+          }
+        ],
+        "created": 1794214877,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 98,
+          "total_tokens": 100,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-5xhOkmroRxWiN32BNQAkiLqNJz8AHtpL",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 70,
+          "prompt_ms": 2669.007,
+          "prompt_per_token_ms": 38.12867142857143,
+          "prompt_per_second": 26.226982544444432,
+          "predicted_n": 2,
+          "predicted_ms": 375.819,
+          "predicted_per_token_ms": 375.819,
+          "predicted_per_second": 2.660855358563564
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": true
+      },
+      "elapsed_s": 3.057
+    },
+    {
+      "id": "logic-holdout-06",
+      "domain": "logic",
+      "family": "xor_chain",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Exactly one of P and Q is true. Q has the same truth value as R. R is true. Is P true? Return only Yes or No."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "No",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nExactly one of P and Q is true. Q has the same truth value as R. R is true. Is P true? Return only Yes or No.<turn|>\n<|turn>model\n",
+      "answer": "No",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "No"
+            }
+          }
+        ],
+        "created": 1794214879,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 69,
+          "total_tokens": 71,
+          "prompt_tokens_details": {
+            "cached_tokens": 29
+          }
+        },
+        "id": "chatcmpl-BVyulKbycMcdEN0PBydmndR1Q0b6bNDy",
+        "timings": {
+          "cache_n": 29,
+          "prompt_n": 40,
+          "prompt_ms": 1579.336,
+          "prompt_per_token_ms": 39.4834,
+          "prompt_per_second": 25.327099489912218,
+          "predicted_n": 2,
+          "predicted_ms": 399.99,
+          "predicted_per_token_ms": 399.99,
+          "predicted_per_second": 2.500062501562539
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": true
+      },
+      "elapsed_s": 1.9966
+    },
+    {
+      "id": "logic-holdout-07",
+      "domain": "logic",
+      "family": "conditional_entailment",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "If the backup runs, the alarm sounds. If the alarm sounds, the light is on. The light is off. Does it follow that the alarm did not sound? Return only Yes or No."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "Yes",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nIf the backup runs, the alarm sounds. If the alarm sounds, the light is on. The light is off. Does it follow that the alarm did not sound? Return only Yes or No.<turn|>\n<|turn>model\n",
+      "answer": "Yes",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Yes"
+            }
+          }
+        ],
+        "created": 1794214881,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 77,
+          "total_tokens": 79,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-egUoxSkMreHpIErul8M1WSQZ6W7FnZTk",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 49,
+          "prompt_ms": 2070.295,
+          "prompt_per_token_ms": 42.25091836734694,
+          "prompt_per_second": 23.66812459093994,
+          "predicted_n": 2,
+          "predicted_ms": 339.505,
+          "predicted_per_token_ms": 339.505,
+          "predicted_per_second": 2.945464720696308
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": true
+      },
+      "elapsed_s": 2.4207
+    },
+    {
+      "id": "logic-holdout-08",
+      "domain": "logic",
+      "family": "exactly_one_truth",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Exactly one of the silver, gold, black machines failed. Three statements are made: (1) The silver machine did not fail. (2) The black machine failed. (3) The black machine did not fail. Exactly one statement is true. Which machine failed? Return only its color."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "silver",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nExactly one of the silver, gold, black machines failed. Three statements are made: (1) The silver machine did not fail. (2) The black machine failed. (3) The black machine did not fail. Exactly one statement is true. Which machine failed? Return only its color.<turn|>\n<|turn>model\n",
+      "answer": "Silver",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Silver"
+            }
+          }
+        ],
+        "created": 1794214884,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 97,
+          "total_tokens": 99,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-rasueBRCzB8qiam4fccgK0qe4d1lgvvF",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 69,
+          "prompt_ms": 2541.866,
+          "prompt_per_token_ms": 36.83863768115942,
+          "prompt_per_second": 27.14541207128936,
+          "predicted_n": 2,
+          "predicted_ms": 333.291,
+          "predicted_per_token_ms": 333.291,
+          "predicted_per_second": 3.000381048393146
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 2.888
+    },
+    {
+      "id": "quant-holdout-01",
+      "domain": "quant",
+      "family": "integer_multiplication",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Compute 428 * 173. Return only the integer."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "74044",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nCompute 428 * 173. Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "73844",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "73844"
+            }
+          }
+        ],
+        "created": 1794214887,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 6,
+          "prompt_tokens": 53,
+          "total_tokens": 59,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-vwge73yEQT177zCtzyWUXOhWDuUuQ3nB",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 25,
+          "prompt_ms": 1219.239,
+          "prompt_per_token_ms": 48.76956,
+          "prompt_per_second": 20.50459343902221,
+          "predicted_n": 6,
+          "predicted_ms": 1661.114,
+          "predicted_per_token_ms": 332.2228,
+          "predicted_per_second": 3.010028209984384
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 2.8911
+    },
+    {
+      "id": "quant-holdout-02",
+      "domain": "quant",
+      "family": "exclusive_divisibility",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "How many integers from 1 through 350 inclusive are divisible by 10 or 14, but not both? Return only the integer."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "50",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nHow many integers from 1 through 350 inclusive are divisible by 10 or 14, but not both? Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "143",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "143"
+            }
+          }
+        ],
+        "created": 1794214889,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 4,
+          "prompt_tokens": 69,
+          "total_tokens": 73,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-EKewgvAHkTU0SLl6yOfIuwuLpJBBD6O9",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 41,
+          "prompt_ms": 1678.377,
+          "prompt_per_token_ms": 40.9360243902439,
+          "prompt_per_second": 24.42836144680248,
+          "predicted_n": 4,
+          "predicted_ms": 1027.201,
+          "predicted_per_token_ms": 342.4003333333333,
+          "predicted_per_second": 2.920557904441292
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 2.7198
+    },
+    {
+      "id": "quant-holdout-03",
+      "domain": "quant",
+      "family": "conditional_probability",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "A fair six-sided die is rolled twice. Given that the sum is 7, what is the probability that at least one roll is 5? Return only a reduced fraction a/b."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "1/3",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nA fair six-sided die is rolled twice. Given that the sum is 7, what is the probability that at least one roll is 5? Return only a reduced fraction a/b.<turn|>\n<|turn>model\n",
+      "answer": "1/3",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "1/3"
+            }
+          }
+        ],
+        "created": 1794214892,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 4,
+          "prompt_tokens": 77,
+          "total_tokens": 81,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-vOHzkn8ZhOiikALqlX2P1jYPMaQFCl2b",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 49,
+          "prompt_ms": 1980.247,
+          "prompt_per_token_ms": 40.41320408163266,
+          "prompt_per_second": 24.744387947564114,
+          "predicted_n": 4,
+          "predicted_ms": 957.902,
+          "predicted_per_token_ms": 319.3006666666667,
+          "predicted_per_second": 3.131844384916202
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": true
+      },
+      "elapsed_s": 2.9516
+    },
+    {
+      "id": "quant-holdout-04",
+      "domain": "quant",
+      "family": "modular_power",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "What is the remainder of 3^82 divided by 19? Return only the integer."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "16",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nWhat is the remainder of 3^82 divided by 19? Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "16",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "16"
+            }
+          }
+        ],
+        "created": 1794214894,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 58,
+          "total_tokens": 61,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-hL1x4ntPKAoJPyj47d3ZwfekufbAS2QL",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 30,
+          "prompt_ms": 1393.553,
+          "prompt_per_token_ms": 46.45176666666667,
+          "prompt_per_second": 21.527706517082592,
+          "predicted_n": 3,
+          "predicted_ms": 667.46,
+          "predicted_per_token_ms": 333.73,
+          "predicted_per_second": 2.9964342432505315
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": true
+      },
+      "elapsed_s": 2.0702
+    },
+    {
+      "id": "quant-holdout-05",
+      "domain": "quant",
+      "family": "recurrence",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Let a_0=1 and a_(n+1)=3*a_n + 2. What is a_5? Return only the integer."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "485",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nLet a_0=1 and a_(n+1)=3*a_n + 2. What is a_5? Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "53",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "53"
+            }
+          }
+        ],
+        "created": 1794214897,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 70,
+          "total_tokens": 73,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-lTG8igR63T8IAXHZVFcBvOReQZWJDL7r",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 42,
+          "prompt_ms": 1799.352,
+          "prompt_per_token_ms": 42.84171428571429,
+          "prompt_per_second": 23.341736358422366,
+          "predicted_n": 3,
+          "predicted_ms": 702.374,
+          "predicted_per_token_ms": 351.187,
+          "predicted_per_second": 2.8474858124019398
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 2.5074
+    },
+    {
+      "id": "quant-holdout-06",
+      "domain": "quant",
+      "family": "multiset_spacing",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "How many distinct arrangements of the letters AABBCD have no two A letters adjacent? Return only the integer."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "120",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nHow many distinct arrangements of the letters AABBCD have no two A letters adjacent? Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "15",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "15"
+            }
+          }
+        ],
+        "created": 1794214899,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 59,
+          "total_tokens": 62,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-VD7kdN0p9qJHQe4AnuaGE4tPWzehvc7h",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 31,
+          "prompt_ms": 1500.124,
+          "prompt_per_token_ms": 48.39109677419355,
+          "prompt_per_second": 20.664958363441958,
+          "predicted_n": 3,
+          "predicted_ms": 668.877,
+          "predicted_per_token_ms": 334.4385,
+          "predicted_per_second": 2.9900863686447585
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 2.1831
+    },
+    {
+      "id": "quant-holdout-07",
+      "domain": "quant",
+      "family": "mixture",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Mix 150 mL of a 12% solution with 50 mL of a 28% solution. Assume volumes add. What is the resulting percentage? Return only the number, without a percent sign."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "16",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nMix 150 mL of a 12% solution with 50 mL of a 28% solution. Assume volumes add. What is the resulting percentage? Return only the number, without a percent sign.<turn|>\n<|turn>model\n",
+      "answer": "19.67",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "19.67"
+            }
+          }
+        ],
+        "created": 1794214903,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 6,
+          "prompt_tokens": 83,
+          "total_tokens": 89,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-SYNIQuGjDxy8NphubxJV4pZiUfaXxqvK",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 55,
+          "prompt_ms": 2203.631,
+          "prompt_per_token_ms": 40.06601818181818,
+          "prompt_per_second": 24.958806624158036,
+          "predicted_n": 6,
+          "predicted_ms": 1636.102,
+          "predicted_per_token_ms": 327.22040000000004,
+          "predicted_per_second": 3.056044183064381
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 3.846
+    },
+    {
+      "id": "quant-holdout-08",
+      "domain": "quant",
+      "family": "combined_rates",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Pump A fills a tank in 8 hours, and pump B fills it in 12 hours. Both run at constant rates together from empty. How many hours to fill the tank? Return only a reduced fraction a/b."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "24/5",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nPump A fills a tank in 8 hours, and pump B fills it in 12 hours. Both run at constant rates together from empty. How many hours to fill the tank? Return only a reduced fraction a/b.<turn|>\n<|turn>model\n",
+      "answer": "24/5",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "24/5"
+            }
+          }
+        ],
+        "created": 1794214907,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 5,
+          "prompt_tokens": 84,
+          "total_tokens": 89,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-ZTczMbh27ywUJ7MmnxJ0vjdcVZBPgvTB",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 56,
+          "prompt_ms": 2467.037,
+          "prompt_per_token_ms": 44.05423214285714,
+          "prompt_per_second": 22.69929474101929,
+          "predicted_n": 5,
+          "predicted_ms": 1477.205,
+          "predicted_per_token_ms": 369.30125,
+          "predicted_per_second": 2.707816450661892
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": true
+      },
+      "elapsed_s": 3.961
+    },
+    {
+      "id": "code-holdout-01",
+      "domain": "code",
+      "family": "branching_loop",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "What does this Python 3 program print? Return only the printed value, with no explanation.\n\nx = 3\nfor i in range(1, 7):\n    if i % 2:\n        x += i\n    else:\n        x *= 2\nprint(x)"
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "54",
+        "type": "literal"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nWhat does this Python 3 program print? Return only the printed value, with no explanation.\n\nx = 3\nfor i in range(1, 7):\n    if i % 2:\n        x += i\n    else:\n        x *= 2\nprint(x)<turn|>\n<|turn>model\n",
+      "answer": "17",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "17"
+            }
+          }
+        ],
+        "created": 1794214911,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 100,
+          "total_tokens": 103,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-ZmZCpAFNM1bI7taP5nxtMCC5GqrOPqZR",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 72,
+          "prompt_ms": 3138.538,
+          "prompt_per_token_ms": 43.590805555555555,
+          "prompt_per_second": 22.940617574169885,
+          "predicted_n": 3,
+          "predicted_ms": 692.958,
+          "predicted_per_token_ms": 346.479,
+          "predicted_per_second": 2.8861778058699086
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 3.8502
+    },
+    {
+      "id": "code-holdout-02",
+      "domain": "code",
+      "family": "list_aliasing",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "What does this Python 3 program print? Return only the printed value, with no explanation.\n\na = [2, 3]\nb = [a, a[:]]\na.append(5)\nb[1][0] = 9\nprint(b)"
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "[[2, 3, 5], [9, 3]]",
+        "type": "literal"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nWhat does this Python 3 program print? Return only the printed value, with no explanation.\n\na = [2, 3]\nb = [a, a[:]]\na.append(5)\nb[1][0] = 9\nprint(b)<turn|>\n<|turn>model\n",
+      "answer": "[[2, 3], [[2, 3], [2, 3]]]",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "[[2, 3], [[2, 3], [2, 3]]]"
+            }
+          }
+        ],
+        "created": 1794214919,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 19,
+          "prompt_tokens": 96,
+          "total_tokens": 115,
+          "prompt_tokens_details": {
+            "cached_tokens": 31
+          }
+        },
+        "id": "chatcmpl-5XcpxXvtmnWW7hWUzvaA3QaGYv6CCBJT",
+        "timings": {
+          "cache_n": 31,
+          "prompt_n": 65,
+          "prompt_ms": 2459.37,
+          "prompt_per_token_ms": 37.836461538461535,
+          "prompt_per_second": 26.429532766521508,
+          "predicted_n": 19,
+          "predicted_ms": 6191.579,
+          "predicted_per_token_ms": 343.9766111111111,
+          "predicted_per_second": 2.907174405753363
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 8.6598
+    },
+    {
+      "id": "code-holdout-03",
+      "domain": "code",
+      "family": "slice_assignment",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "What does this Python 3 program print? Return only the printed value, with no explanation.\n\na = list(range(8))\na[1:5:2] = [8, 9]\nprint(a[::-2])"
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "[7, 5, 9, 8]",
+        "type": "literal"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nWhat does this Python 3 program print? Return only the printed value, with no explanation.\n\na = list(range(8))\na[1:5:2] = [8, 9]\nprint(a[::-2])<turn|>\n<|turn>model\n",
+      "answer": "[0, 2, 8, 9, 6]",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "[0, 2, 8, 9, 6]"
+            }
+          }
+        ],
+        "created": 1794214927,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 16,
+          "prompt_tokens": 88,
+          "total_tokens": 104,
+          "prompt_tokens_details": {
+            "cached_tokens": 30
+          }
+        },
+        "id": "chatcmpl-1n9Kx3StpHyXByZ9OgNdfQ8p1H0tBm9z",
+        "timings": {
+          "cache_n": 30,
+          "prompt_n": 58,
+          "prompt_ms": 2230.114,
+          "prompt_per_token_ms": 38.45024137931035,
+          "prompt_per_second": 26.00763907136586,
+          "predicted_n": 16,
+          "predicted_ms": 5281.091,
+          "predicted_per_token_ms": 352.07273333333336,
+          "predicted_per_second": 2.840322198576014
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 7.531
+    },
+    {
+      "id": "code-holdout-04",
+      "domain": "code",
+      "family": "nested_loop",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "What does this Python 3 program print? Return only the printed value, with no explanation.\n\ns = 0\nfor i in range(2, 6):\n    for j in range(i):\n        if (i + j) % 2 == 0:\n            s += i - j\nprint(s)"
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "16",
+        "type": "literal"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nWhat does this Python 3 program print? Return only the printed value, with no explanation.\n\ns = 0\nfor i in range(2, 6):\n    for j in range(i):\n        if (i + j) % 2 == 0:\n            s += i - j\nprint(s)<turn|>\n<|turn>model\n",
+      "answer": "14",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "14"
+            }
+          }
+        ],
+        "created": 1794214931,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 108,
+          "total_tokens": 111,
+          "prompt_tokens_details": {
+            "cached_tokens": 29
+          }
+        },
+        "id": "chatcmpl-hiPQdNCeiyuNxHPfd4Z4xnPMtnaNSCNy",
+        "timings": {
+          "cache_n": 29,
+          "prompt_n": 79,
+          "prompt_ms": 3084.705,
+          "prompt_per_token_ms": 39.04689873417721,
+          "prompt_per_second": 25.610228530767124,
+          "predicted_n": 3,
+          "predicted_ms": 668.18,
+          "predicted_per_token_ms": 334.09,
+          "predicted_per_second": 2.9932054236882277
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 3.7633
+    },
+    {
+      "id": "code-holdout-05",
+      "domain": "code",
+      "family": "recursion",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "What does this Python 3 program print? Return only the printed value, with no explanation.\n\ndef f(n):\n    if n < 2:\n        return n + 1\n    return f(n-1) + 2*f(n-2)\nprint(f(6))"
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "64",
+        "type": "literal"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nWhat does this Python 3 program print? Return only the printed value, with no explanation.\n\ndef f(n):\n    if n < 2:\n        return n + 1\n    return f(n-1) + 2*f(n-2)\nprint(f(6))<turn|>\n<|turn>model\n",
+      "answer": "55",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "55"
+            }
+          }
+        ],
+        "created": 1794214934,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 103,
+          "total_tokens": 106,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-fTZJpXVEuGLJMe27zidEDMBpEdoRuLnN",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 64,
+          "prompt_ms": 2546.085,
+          "prompt_per_token_ms": 39.782578125,
+          "prompt_per_second": 25.13663133791684,
+          "predicted_n": 3,
+          "predicted_ms": 819.356,
+          "predicted_per_token_ms": 409.678,
+          "predicted_per_second": 2.440941422287748
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 3.3982
+    },
+    {
+      "id": "code-holdout-06",
+      "domain": "code",
+      "family": "dictionary_update",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "What does this Python 3 program print? Return only the printed value, with no explanation.\n\nd = {}\nfor x in [4, 2, 4, 2, 3, 4, 3]:\n    d[x] = d.get(x, 0) + x\nprint(sorted(d.items()))"
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "[(2, 4), (3, 6), (4, 12)]",
+        "type": "literal"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nWhat does this Python 3 program print? Return only the printed value, with no explanation.\n\nd = {}\nfor x in [4, 2, 4, 2, 3, 4, 3]:\n    d[x] = d.get(x, 0) + x\nprint(sorted(d.items()))<turn|>\n<|turn>model\n",
+      "answer": "[(2, 4), (3, 7), (4, 12)]",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "[(2, 4), (3, 7), (4, 12)]"
+            }
+          }
+        ],
+        "created": 1794214945,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 20,
+          "prompt_tokens": 112,
+          "total_tokens": 132,
+          "prompt_tokens_details": {
+            "cached_tokens": 38
+          }
+        },
+        "id": "chatcmpl-PN7aKaT7PSRn0Wd2SSxNTvGUHTxE6Wf7",
+        "timings": {
+          "cache_n": 38,
+          "prompt_n": 74,
+          "prompt_ms": 3053.465,
+          "prompt_per_token_ms": 41.263040540540544,
+          "prompt_per_second": 24.234762802259073,
+          "predicted_n": 20,
+          "predicted_ms": 8016.362,
+          "predicted_per_token_ms": 421.91378947368423,
+          "predicted_per_second": 2.370152445710411
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 11.1081
+    },
+    {
+      "id": "code-holdout-07",
+      "domain": "code",
+      "family": "while_continue",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "What does this Python 3 program print? Return only the printed value, with no explanation.\n\nx, s = 23, 0\nwhile x > 0:\n    x -= 3\n    if x % 2 == 0:\n        continue\n    s += x\nprint(s)"
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "32",
+        "type": "literal"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nWhat does this Python 3 program print? Return only the printed value, with no explanation.\n\nx, s = 23, 0\nwhile x > 0:\n    x -= 3\n    if x % 2 == 0:\n        continue\n    s += x\nprint(s)<turn|>\n<|turn>model\n",
+      "answer": "23",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "23"
+            }
+          }
+        ],
+        "created": 1794214948,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 104,
+          "total_tokens": 107,
+          "prompt_tokens_details": {
+            "cached_tokens": 43
+          }
+        },
+        "id": "chatcmpl-uQiG1ZeHAHXRI7s7MXcnlPCfbVj68R5b",
+        "timings": {
+          "cache_n": 43,
+          "prompt_n": 61,
+          "prompt_ms": 2345.369,
+          "prompt_per_token_ms": 38.448672131147546,
+          "prompt_per_second": 26.008700549892147,
+          "predicted_n": 3,
+          "predicted_ms": 663.245,
+          "predicted_per_token_ms": 331.6225,
+          "predicted_per_second": 3.0154769353707906
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 3.0347
+    },
+    {
+      "id": "code-holdout-08",
+      "domain": "code",
+      "family": "comprehension",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "What does this Python 3 program print? Return only the printed value, with no explanation.\n\na = [2, 7, 1, 8, 2]\nprint([sum(a[:i]) - a[i] for i in range(len(a)) if i % 2 == 0])"
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "[-2, 8, 16]",
+        "type": "literal"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nWhat does this Python 3 program print? Return only the printed value, with no explanation.\n\na = [2, 7, 1, 8, 2]\nprint([sum(a[:i]) - a[i] for i in range(len(a)) if i % 2 == 0])<turn|>\n<|turn>model\n",
+      "answer": "[0, 10]",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "[0, 10]"
+            }
+          }
+        ],
+        "created": 1794214956,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 8,
+          "prompt_tokens": 106,
+          "total_tokens": 114,
+          "prompt_tokens_details": {
+            "cached_tokens": 30
+          }
+        },
+        "id": "chatcmpl-ojpdGNUjZ9ZcSjcX6ildEyvD4Sz4w0Bo",
+        "timings": {
+          "cache_n": 30,
+          "prompt_n": 76,
+          "prompt_ms": 3825.148,
+          "prompt_per_token_ms": 50.330894736842104,
+          "prompt_per_second": 19.86851227717202,
+          "predicted_n": 8,
+          "predicted_ms": 3637.16,
+          "predicted_per_token_ms": 519.5942857142857,
+          "predicted_per_second": 1.9245785173047105
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 7.4778
+    },
+    {
+      "id": "causal-holdout-01",
+      "domain": "causal",
+      "family": "confounded_intervention",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Binary variables obey U=0, X=U, Y=X AND U. Intervene to set X=1, replacing its equation while keeping U fixed. What is Y? Return only 0 or 1."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "0",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nBinary variables obey U=0, X=U, Y=X AND U. Intervene to set X=1, replacing its equation while keeping U fixed. What is Y? Return only 0 or 1.<turn|>\n<|turn>model\n",
+      "answer": "1",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "1"
+            }
+          }
+        ],
+        "created": 1794214959,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 82,
+          "total_tokens": 84,
+          "prompt_tokens_details": {
+            "cached_tokens": 30
+          }
+        },
+        "id": "chatcmpl-4zTr4COXskGWH5sBvJuUVPwi1DcdOR0E",
+        "timings": {
+          "cache_n": 30,
+          "prompt_n": 52,
+          "prompt_ms": 2421.728,
+          "prompt_per_token_ms": 46.57169230769231,
+          "prompt_per_second": 21.47227103952219,
+          "predicted_n": 2,
+          "predicted_ms": 325.222,
+          "predicted_per_token_ms": 325.222,
+          "predicted_per_second": 3.0748227364692426
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 2.8133
+    },
+    {
+      "id": "causal-holdout-02",
+      "domain": "causal",
+      "family": "mediator_intervention",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "A switch S=0, a relay R=S, and a lamp L=R. Intervene to set R=1, replacing the relay equation. What is L? Return only 0 or 1."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "1",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nA switch S=0, a relay R=S, and a lamp L=R. Intervene to set R=1, replacing the relay equation. What is L? Return only 0 or 1.<turn|>\n<|turn>model\n",
+      "answer": "1",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "1"
+            }
+          }
+        ],
+        "created": 1794214961,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 81,
+          "total_tokens": 83,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-re3JquJX1EtKy1e9Bko7IoYMwnAQfVfH",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 53,
+          "prompt_ms": 2057.39,
+          "prompt_per_token_ms": 38.818679245283015,
+          "prompt_per_second": 25.760794015718947,
+          "predicted_n": 2,
+          "predicted_ms": 318.326,
+          "predicted_per_token_ms": 318.326,
+          "predicted_per_second": 3.1414336246489447
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": true
+      },
+      "elapsed_s": 2.3924
+    },
+    {
+      "id": "causal-holdout-03",
+      "domain": "causal",
+      "family": "selection_evidence",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Binary causes A and B feed C=A AND B. You observe C=0 and A=1. What must B be? Return only 0 or 1."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "0",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nBinary causes A and B feed C=A AND B. You observe C=0 and A=1. What must B be? Return only 0 or 1.<turn|>\n<|turn>model\n",
+      "answer": "0",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "0"
+            }
+          }
+        ],
+        "created": 1794214963,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 72,
+          "total_tokens": 74,
+          "prompt_tokens_details": {
+            "cached_tokens": 29
+          }
+        },
+        "id": "chatcmpl-El19si6nGcDksIDQUMPmfNa2k2DU3qTg",
+        "timings": {
+          "cache_n": 29,
+          "prompt_n": 43,
+          "prompt_ms": 1615.66,
+          "prompt_per_token_ms": 37.573488372093024,
+          "prompt_per_second": 26.614510478689823,
+          "predicted_n": 2,
+          "predicted_ms": 296.685,
+          "predicted_per_token_ms": 296.685,
+          "predicted_per_second": 3.3705782226941032
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": true
+      },
+      "elapsed_s": 1.9201
+    },
+    {
+      "id": "causal-holdout-04",
+      "domain": "causal",
+      "family": "redundant_cause_counterfactual",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Two independent working power supplies A=1 and B=1 power a device. The device runs if both supplies work. Counterfactually disable A but leave B unchanged. Does the device run? Return only Yes or No."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "No",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nTwo independent working power supplies A=1 and B=1 power a device. The device runs if both supplies work. Counterfactually disable A but leave B unchanged. Does the device run? Return only Yes or No.<turn|>\n<|turn>model\n",
+      "answer": "No",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "No"
+            }
+          }
+        ],
+        "created": 1794214965,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 82,
+          "total_tokens": 84,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-d8GqyC7ZKiZ6Q4EJWwLHdO1BtOzIFMNL",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 54,
+          "prompt_ms": 1971.922,
+          "prompt_per_token_ms": 36.517074074074074,
+          "prompt_per_second": 27.384450297729828,
+          "predicted_n": 2,
+          "predicted_ms": 320.632,
+          "predicted_per_token_ms": 320.632,
+          "predicted_per_second": 3.118840290426408
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": true
+      },
+      "elapsed_s": 2.3007
+    },
+    {
+      "id": "causal-holdout-05",
+      "domain": "causal",
+      "family": "confounding_identifiability",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Students who attend optional tutoring score higher on exams. Attendance was not randomized, and prior ability was not measured. Do these observations alone prove that tutoring caused the score difference? Return only Yes or No."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "No",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nStudents who attend optional tutoring score higher on exams. Attendance was not randomized, and prior ability was not measured. Do these observations alone prove that tutoring caused the score difference? Return only Yes or No.<turn|>\n<|turn>model\n",
+      "answer": "No",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "No"
+            }
+          }
+        ],
+        "created": 1794214968,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 77,
+          "total_tokens": 79,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-XwG880A1I9d2Pd0tWqTQmK2JqBZwdSuI",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 49,
+          "prompt_ms": 1937.107,
+          "prompt_per_token_ms": 39.53279591836735,
+          "prompt_per_second": 25.2954534777893,
+          "predicted_n": 2,
+          "predicted_ms": 378.164,
+          "predicted_per_token_ms": 378.164,
+          "predicted_per_second": 2.6443553590505706
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": true
+      },
+      "elapsed_s": 2.3312
+    },
+    {
+      "id": "causal-holdout-06",
+      "domain": "causal",
+      "family": "experimental_design",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Which design best isolates the causal effect of fertilizer X versus Y on plant growth?\nA. Use fertilizer X only on the healthiest plants.\nB. Compare X in summer with Y in winter.\nC. Let growers choose a fertilizer based on plant health.\nD. Randomly assign otherwise comparable plants to the two fertilizers.\nReturn only A, B, C, or D."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "D",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nWhich design best isolates the causal effect of fertilizer X versus Y on plant growth?\nA. Use fertilizer X only on the healthiest plants.\nB. Compare X in summer with Y in winter.\nC. Let growers choose a fertilizer based on plant health.\nD. Randomly assign otherwise comparable plants to the two fertilizers.\nReturn only A, B, C, or D.<turn|>\n<|turn>model\n",
+      "answer": "D",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "D"
+            }
+          }
+        ],
+        "created": 1794214972,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 116,
+          "total_tokens": 118,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-CnOzzibLhDiul8ZY3GuAAyrlph6fGYBs",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 88,
+          "prompt_ms": 4488.528,
+          "prompt_per_token_ms": 51.006,
+          "prompt_per_second": 19.605536603536837,
+          "predicted_n": 2,
+          "predicted_ms": 367.928,
+          "predicted_per_token_ms": 367.928,
+          "predicted_per_second": 2.7179230719053726
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": true
+      },
+      "elapsed_s": 4.8714
+    },
+    {
+      "id": "causal-holdout-07",
+      "domain": "causal",
+      "family": "false_belief",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Mira puts a key in the cupboard, then leaves the room. While she is away, Leo moves the key to the desk. Mira cannot see or hear this and receives no messages. Where will Mira first look for the key, based on her belief? Return only the location noun."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "cupboard",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nMira puts a key in the cupboard, then leaves the room. While she is away, Leo moves the key to the desk. Mira cannot see or hear this and receives no messages. Where will Mira first look for the key, based on her belief? Return only the location noun.<turn|>\n<|turn>model\n",
+      "answer": "Cupboard",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Cupboard"
+            }
+          }
+        ],
+        "created": 1794214978,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 94,
+          "total_tokens": 97,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-CTvhdDxgDbTGZ2TSGiAGpwRy22SWDi32",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 66,
+          "prompt_ms": 4301.421,
+          "prompt_per_token_ms": 65.17304545454546,
+          "prompt_per_second": 15.343766629678889,
+          "predicted_n": 3,
+          "predicted_ms": 778.713,
+          "predicted_per_token_ms": 389.3565,
+          "predicted_per_second": 2.56834032563987
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 5.108
+    },
+    {
+      "id": "causal-holdout-08",
+      "domain": "causal",
+      "family": "intervention_vs_observation",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Let U=1, X=U, and Y=U. X does not occur in the equation for Y. Force X to 0 without changing U. What is Y? Return only 0 or 1."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "expected": "1",
+        "type": "exact"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nLet U=1, X=U, and Y=U. X does not occur in the equation for Y. Force X to 0 without changing U. What is Y? Return only 0 or 1.<turn|>\n<|turn>model\n",
+      "answer": "1",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "1"
+            }
+          }
+        ],
+        "created": 1794214981,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 82,
+          "total_tokens": 84,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-fuSjI3rlaOwDFdpmvTUMWvnvBDt9vunF",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 54,
+          "prompt_ms": 2978.784,
+          "prompt_per_token_ms": 55.16266666666667,
+          "prompt_per_second": 18.12820264913468,
+          "predicted_n": 2,
+          "predicted_ms": 355.473,
+          "predicted_per_token_ms": 355.473,
+          "predicted_per_second": 2.81315317900375
+        }
+      },
+      "finish_reason": "stop",
+      "error": null,
+      "score": {
+        "correct": true
+      },
+      "elapsed_s": 3.3531
+    }
+  ],
+  "limitation": "32-case procedural/hand-authored in-family pilot, not a representative benchmark"
+}

@@ -1,0 +1,52 @@
+[
+  {
+    "name": "causal",
+    "elapsed_s": 836.2043300870027,
+    "log": "astra_quant_causal.log"
+  },
+  {
+    "name": "construct",
+    "elapsed_s": 29.81485937999969,
+    "log": "astra_quant_construct.log"
+  },
+  {
+    "name": "physical_verify",
+    "elapsed_s": 107.8114539629969,
+    "log": "astra_quant_physical_verify.log"
+  },
+  {
+    "name": "candidate_dev",
+    "elapsed_s": 158.99742866700035,
+    "log": "astra_quant_candidate_dev.log"
+  },
+  {
+    "name": "original_holdout",
+    "elapsed_s": 136.82456489499964,
+    "log": "astra_quant_original_holdout.log"
+  },
+  {
+    "name": "candidate_holdout",
+    "elapsed_s": 146.9984721269975,
+    "log": "astra_quant_candidate_holdout.log"
+  },
+  {
+    "name": "dev_comparison",
+    "elapsed_s": 0.07858090599620482,
+    "log": "astra_quant_dev_comparison.log"
+  },
+  {
+    "name": "holdout_comparison",
+    "elapsed_s": 0.06440712900075596,
+    "log": "astra_quant_holdout_comparison.log"
+  },
+  {
+    "name": "original_korean",
+    "elapsed_s": 121.750099279001,
+    "log": "astra_quant_original_korean.log"
+  },
+  {
+    "name": "candidate_korean",
+    "elapsed_s": 112.32597522300057,
+    "log": "astra_quant_candidate_korean.log"
+  }
+]

@@ -1,0 +1,60 @@
+{
+  "model_original_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "model_candidate_sha256": "76db2b216f394d9438faab09e39ed53b8a276cf7a4aa8d261e52e520203336ec",
+  "conditions_identical_except_weights": true,
+  "split": "holdout",
+  "domains": {
+    "logic": {
+      "n": 8,
+      "original_correct": 5,
+      "candidate_correct": 5,
+      "improvements": [],
+      "regressions": [],
+      "net": 0,
+      "text_changes": []
+    },
+    "quant": {
+      "n": 8,
+      "original_correct": 3,
+      "candidate_correct": 3,
+      "improvements": [],
+      "regressions": [],
+      "net": 0,
+      "text_changes": []
+    },
+    "code": {
+      "n": 8,
+      "original_correct": 0,
+      "candidate_correct": 0,
+      "improvements": [],
+      "regressions": [],
+      "net": 0,
+      "text_changes": []
+    },
+    "causal": {
+      "n": 8,
+      "original_correct": 6,
+      "candidate_correct": 7,
+      "improvements": [
+        "causal-holdout-07"
+      ],
+      "regressions": [],
+      "net": 1,
+      "text_changes": [
+        {
+          "id": "causal-holdout-07",
+          "original": "Cupboard",
+          "candidate": "cupboard"
+        }
+      ]
+    }
+  },
+  "wins": 1,
+  "losses": 0,
+  "net": 1,
+  "one_sided_paired_sign_test_p": 0.5,
+  "clean_completed_pairs": true,
+  "no_domain_net_regression": true,
+  "passes_split_gate": false,
+  "promotion_not_final": "Still requires causal, both split, byte-integrity and Korean-smoke gates; a pilot pass is not general ability proof"
+}

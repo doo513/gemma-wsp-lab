@@ -1,0 +1,301 @@
+{
+  "source_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "server_sha256": "8afc02770c629ac70518a73a61cc20eaf425b4f3f5510a5f961a8094471bae0c",
+  "results": [
+    {
+      "id": "logic-dev-02",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Ada, Bea, Cleo, Dion, Eli occupy positions 1 through 5, one each. Ada is first, Eli is last, Bea is before Cleo, and Cleo is not next to Dion. Who is second? Return only the name."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nAda, Bea, Cleo, Dion, Eli occupy positions 1 through 5, one each. Ada is first, Eli is last, Bea is before Cleo, and Cleo is not next to Dion. Who is second? Return only the name.<turn|>\n<|turn>model\n",
+      "historical_original": "Bea",
+      "fresh_original": "Bea",
+      "identical": true,
+      "rule": {
+        "expected": "Dion",
+        "type": "exact"
+      },
+      "score": {
+        "correct": false
+      },
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Bea"
+            }
+          }
+        ],
+        "created": 1794215442,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 90,
+          "total_tokens": 92,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "id": "chatcmpl-QyXvjvMQBsm7sPsO9wEsiv4o48dYDkWR",
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 90,
+          "prompt_ms": 3191.31,
+          "prompt_per_token_ms": 35.458999999999996,
+          "prompt_per_second": 28.201584929073015,
+          "predicted_n": 2,
+          "predicted_ms": 300.111,
+          "predicted_per_token_ms": 300.111,
+          "predicted_per_second": 3.3321004561645524
+        }
+      },
+      "finish_reason": "stop",
+      "elapsed_s": 3.4996008579983027
+    },
+    {
+      "id": "causal-dev-07",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "Mira puts a key in the drawer, then leaves the room. While she is away, Leo moves the key to the shelf. Mira cannot see or hear this and receives no messages. Where will Mira first look for the key, based on her belief? Return only the location noun."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nMira puts a key in the drawer, then leaves the room. While she is away, Leo moves the key to the shelf. Mira cannot see or hear this and receives no messages. Where will Mira first look for the key, based on her belief? Return only the location noun.<turn|>\n<|turn>model\n",
+      "historical_original": "Drawer",
+      "fresh_original": "Drawer",
+      "identical": true,
+      "rule": {
+        "expected": "drawer",
+        "type": "exact"
+      },
+      "score": {
+        "correct": false
+      },
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "Drawer"
+            }
+          }
+        ],
+        "created": 1794215445,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 94,
+          "total_tokens": 96,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-sJ753DEFP8CivK8YkPYOQAvn2EG5YalH",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 66,
+          "prompt_ms": 2352.685,
+          "prompt_per_token_ms": 35.646742424242426,
+          "prompt_per_second": 28.053054276284332,
+          "predicted_n": 2,
+          "predicted_ms": 286.47,
+          "predicted_per_token_ms": 286.47,
+          "predicted_per_second": 3.4907669214926518
+        }
+      },
+      "finish_reason": "stop",
+      "elapsed_s": 2.6524073330001556
+    },
+    {
+      "id": "quant-dev-02",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "How many integers from 1 through 240 inclusive are divisible by 8 or 12, but not both? Return only the integer."
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nHow many integers from 1 through 240 inclusive are divisible by 8 or 12, but not both? Return only the integer.<turn|>\n<|turn>model\n",
+      "historical_original": "60",
+      "fresh_original": "60",
+      "identical": true,
+      "rule": {
+        "expected": "30",
+        "type": "exact"
+      },
+      "score": {
+        "correct": false
+      },
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "60"
+            }
+          }
+        ],
+        "created": 1794215447,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 68,
+          "total_tokens": 71,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-LwPf5gMPsn5otbTxOIANOmU8O4oL5DTb",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 40,
+          "prompt_ms": 1594.743,
+          "prompt_per_token_ms": 39.868575,
+          "prompt_per_second": 25.082411397949386,
+          "predicted_n": 3,
+          "predicted_ms": 580.193,
+          "predicted_per_token_ms": 290.0965,
+          "predicted_per_second": 3.447128800244057
+        }
+      },
+      "finish_reason": "stop",
+      "elapsed_s": 2.191568982998433
+    },
+    {
+      "id": "code-dev-02",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown."
+          },
+          {
+            "role": "user",
+            "content": "What does this Python 3 program print? Return only the printed value, with no explanation.\n\na = [1, 3]\nb = [a, a[:]]\na.append(4)\nb[1][0] = 9\nprint(b)"
+          }
+        ],
+        "max_tokens": 128,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested reasoning task accurately. Follow all stated assumptions. Return only the requested answer, without explanation or Markdown.<turn|>\n<|turn>user\nWhat does this Python 3 program print? Return only the printed value, with no explanation.\n\na = [1, 3]\nb = [a, a[:]]\na.append(4)\nb[1][0] = 9\nprint(b)<turn|>\n<|turn>model\n",
+      "historical_original": "[[1, 3], [9, 3]]",
+      "fresh_original": "[[1, 3], [9, 3]]",
+      "identical": true,
+      "rule": {
+        "expected": "[[1, 3, 4], [9, 3]]",
+        "type": "literal"
+      },
+      "score": {
+        "correct": false
+      },
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "[[1, 3], [9, 3]]"
+            }
+          }
+        ],
+        "created": 1794215454,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 13,
+          "prompt_tokens": 96,
+          "total_tokens": 109,
+          "prompt_tokens_details": {
+            "cached_tokens": 28
+          }
+        },
+        "id": "chatcmpl-i4HovJ4VfsomAI8I3fVlOwFoL5UtPSAQ",
+        "timings": {
+          "cache_n": 28,
+          "prompt_n": 68,
+          "prompt_ms": 2564.923,
+          "prompt_per_token_ms": 37.71945588235294,
+          "prompt_per_second": 26.511517109870358,
+          "predicted_n": 13,
+          "predicted_ms": 4154.495,
+          "predicted_per_token_ms": 346.2079166666667,
+          "predicted_per_second": 2.8884377042215723
+        }
+      },
+      "finish_reason": "stop",
+      "elapsed_s": 6.72900663400651
+    }
+  ],
+  "identical_answers": 4,
+  "elapsed_s": 22.36939782400441,
+  "scope": "Four post-selection original replays: observed substantive fix, formatting case, quantitative and code error controls"
+}

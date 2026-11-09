@@ -1,0 +1,131 @@
+{
+  "profile": "attention-qcodes-candidate-korean",
+  "suite_hash": "6bd6761ce9432b85608a043eb1e66765a02f1b9bfca63573a024205cbb3c6e15",
+  "endpoint": "http://127.0.0.1:18081",
+  "model_identity": "76db2b216f394d9438faab09e39ed53b8a276cf7a4aa8d261e52e520203336ec",
+  "search_fixtures": "on",
+  "mode": "fast",
+  "evaluation_date": "2026-11-09",
+  "reasoning_language": "english",
+  "sampling": {
+    "temperature": 0.0,
+    "max_tokens": 128,
+    "seed": 42
+  },
+  "summary": {
+    "chat": {
+      "cases": 4,
+      "completed": 4,
+      "errored": 0,
+      "auto_graded": 0,
+      "auto_accuracy": null,
+      "ttft_visible_p50_s": 1.3065,
+      "ttft_visible_p95_s": 15.1359,
+      "wall_p50_s": 25.7964,
+      "wall_p95_s": 37.8328
+    }
+  },
+  "results": [
+    {
+      "id": "korean-input-korean-answer-03",
+      "category": "chat",
+      "input_hash": "e8721d96908773544bb261fcbcf11b7fb64dabddd4eb8edd5140695386c7f91b",
+      "prompt_hash": "3fcb8901af8994adc172aa7f43458209abac7b6cab3fc8ce489963846544f724",
+      "answer": "'왠지'는 '왜인지'가 줄어든 말로, '왜 그런지 모르게, 뚜렷한 이유도 없이'라는 뜻입니다.",
+      "ttft_s": 17.55258788300125,
+      "elapsed_s": 27.8836,
+      "finish_reason": "stop",
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 457,
+        "prompt_ms": 17536.694,
+        "prompt_per_token_ms": 38.37350984682713,
+        "prompt_per_second": 26.05964385305463,
+        "predicted_n": 36,
+        "predicted_ms": 10330.579,
+        "predicted_per_token_ms": 295.1594,
+        "predicted_per_second": 3.3879998400864078
+      },
+      "usage": {},
+      "auto_gradeable": false,
+      "auto_correct": null,
+      "error": null
+    },
+    {
+      "id": "mixed-input-korean-answer-02",
+      "category": "chat",
+      "input_hash": "9abb36a8533e3e089144701c01e9e7a81b35139fde64dd28b694bd19e4f8c07e",
+      "prompt_hash": "da3b10370774483575c0f70e1769d95d79cfe1dc2a2e1a805ceef2fcbc41cb2c",
+      "answer": "데이터베이스에서 인덱스(index)는 책의 찾아보기처럼 데이터베이스의 특정 데이터를 더 빠르고 효율적으로 찾을 수 있도록 도와주는 일종의 색인입니다. 마치 전화번호부에서 이름으로 전화번호를 바로 찾는 것처럼, 인덱스를 사용하면 전체 데이터를 처음부터 다 검색할 필요 없이 원하는 정보에 빠르게 접근할 수 있습니다.",
+      "ttft_s": 1.4410150839976268,
+      "elapsed_s": 23.7092,
+      "finish_reason": "stop",
+      "server_timings": {
+        "cache_n": 268,
+        "prompt_n": 30,
+        "prompt_ms": 1435.235,
+        "prompt_per_token_ms": 47.841166666666666,
+        "prompt_per_second": 20.902500287409378,
+        "predicted_n": 76,
+        "predicted_ms": 22267.928,
+        "predicted_per_token_ms": 296.9057066666667,
+        "predicted_per_second": 3.3680726828288647
+      },
+      "usage": {},
+      "auto_gradeable": false,
+      "auto_correct": null,
+      "error": null
+    },
+    {
+      "id": "explicit-spanish-04",
+      "category": "chat",
+      "input_hash": "38cd33024492cf61affb6be10989d0c4b7aa9c68c42906b877ac9b9e5018e22c",
+      "prompt_hash": "c7607f6660add967df8b4faaa03be714966ba34d89cb970a44de8bf8c18b6653",
+      "answer": "Un algoritmo es un conjunto finito y ordenado de instrucciones que se siguen para resolver un problema o realizar una tarea.",
+      "ttft_s": 1.172025111001858,
+      "elapsed_s": 7.7297,
+      "finish_reason": "stop",
+      "server_timings": {
+        "cache_n": 268,
+        "prompt_n": 23,
+        "prompt_ms": 1166.135,
+        "prompt_per_token_ms": 50.701521739130435,
+        "prompt_per_second": 19.723273891959337,
+        "predicted_n": 24,
+        "predicted_ms": 6557.718,
+        "predicted_per_token_ms": 285.11817391304345,
+        "predicted_per_second": 3.5073176370194634
+      },
+      "usage": {},
+      "auto_gradeable": false,
+      "auto_correct": null,
+      "error": null
+    },
+    {
+      "id": "english-input-korean-answer-01",
+      "category": "chat",
+      "input_hash": "829739f6777a26cce0e801967fa9fdad7e49d4bfa58059c4dc2c858e1fedc7ee",
+      "prompt_hash": "630fa51a0e27712ce44b935eba5b2191d54d29975007643233445f6149184355",
+      "answer": "라우터(Router)는 서로 다른 네트워크(서브넷) 간의 데이터 패킷을 목적지 주소(IP 주소)를 기반으로 전달하는 장치입니다.\n\n스위치(Switch)는 동일한 로컬 네트워크(LAN) 내에서 장치들 간에 MAC 주소를 기반으로 데이터를 전달하여 통신을 중계하는 장치입니다.\n\n**요약:**\n\n*   **라우터:** 네트워크 **간** 연결 및 경로 지정 (IP 기반)\n*   **스위치:** 단일 네트워크 **내** 장치 간 연결 (MAC 기반)",
+      "ttft_s": 1.1278388110004016,
+      "elapsed_s": 39.5885,
+      "finish_reason": "stop",
+      "server_timings": {
+        "cache_n": 268,
+        "prompt_n": 23,
+        "prompt_ms": 1122.818,
+        "prompt_per_token_ms": 48.81817391304348,
+        "prompt_per_second": 20.48417463916681,
+        "predicted_n": 126,
+        "predicted_ms": 38460.417,
+        "predicted_per_token_ms": 307.683336,
+        "predicted_per_second": 3.2500947662631945
+      },
+      "usage": {},
+      "auto_gradeable": false,
+      "auto_correct": null,
+      "error": null
+    }
+  ],
+  "limitations": "Offline frozen search fixtures; manual scoring needed for open-ended quality; no external search latency"
+}

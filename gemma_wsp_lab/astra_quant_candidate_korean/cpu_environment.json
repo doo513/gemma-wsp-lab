@@ -1,0 +1,17 @@
+{
+  "kind": "CPU baseline generation only; not a weight improvement or GPU benchmark",
+  "label": "attention-qcodes-candidate-korean",
+  "model_sha256": "76db2b216f394d9438faab09e39ed53b8a276cf7a4aa8d261e52e520203336ec",
+  "model_bytes": 5154941280,
+  "suite_sha256": "7b616e66afb912002f56d3fc9687892f5ec107dc82ac61ddd9dcd51832a6bd5f",
+  "llama_server_sha256": "8afc02770c629ac70518a73a61cc20eaf425b4f3f5510a5f961a8094471bae0c",
+  "python": "3.12.14",
+  "platform": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "ctx_size": 2048,
+  "threads": 2,
+  "max_tokens": 128,
+  "mode": "fast",
+  "server_startup_seconds": 7.077,
+  "total_seconds": 106.68,
+  "recorded_utc": "2026-11-09T09:09:23.042081+00:00"
+}

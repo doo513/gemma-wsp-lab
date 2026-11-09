@@ -1,0 +1,297 @@
+{
+  "candidate_sha256": "76db2b216f394d9438faab09e39ed53b8a276cf7a4aa8d261e52e520203336ec",
+  "results": [
+    {
+      "id": "logic-dev-01",
+      "physical_top_id": 236770,
+      "causal_top_id": 236770,
+      "top_agrees": true,
+      "physical_margin": -0.07883644104003906,
+      "causal_margin": -0.07883644104003906,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "logic-dev-02",
+      "physical_top_id": 236796,
+      "causal_top_id": 236796,
+      "top_agrees": true,
+      "physical_margin": 1.7574138641357422,
+      "causal_margin": 1.7574138641357422,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "logic-dev-03",
+      "physical_top_id": 236778,
+      "causal_top_id": 236778,
+      "top_agrees": true,
+      "physical_margin": -1.4233684539794922,
+      "causal_margin": -1.4233684539794922,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "logic-dev-04",
+      "physical_top_id": 236800,
+      "causal_top_id": 236800,
+      "top_agrees": true,
+      "physical_margin": 0.8633060455322266,
+      "causal_margin": 0.8633060455322266,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "logic-dev-05",
+      "physical_top_id": 10784,
+      "causal_top_id": 10784,
+      "top_agrees": true,
+      "physical_margin": 6.325124740600586,
+      "causal_margin": 6.325124740600586,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "logic-dev-06",
+      "physical_top_id": 3771,
+      "causal_top_id": 3771,
+      "top_agrees": true,
+      "physical_margin": -2.5032920837402344,
+      "causal_margin": -2.5032920837402344,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "logic-dev-07",
+      "physical_top_id": 10784,
+      "causal_top_id": 10784,
+      "top_agrees": true,
+      "physical_margin": 5.94898796081543,
+      "causal_margin": 5.94898796081543,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "logic-dev-08",
+      "physical_top_id": 9264,
+      "causal_top_id": 9264,
+      "top_agrees": true,
+      "physical_margin": -4.429727554321289,
+      "causal_margin": -4.429727554321289,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "quant-dev-01",
+      "physical_top_id": 236828,
+      "causal_top_id": 236828,
+      "top_agrees": true,
+      "physical_margin": -1.9673423767089844,
+      "causal_margin": -1.9673423767089844,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "quant-dev-02",
+      "physical_top_id": 236825,
+      "causal_top_id": 236825,
+      "top_agrees": true,
+      "physical_margin": -0.8740348815917969,
+      "causal_margin": -0.8740348815917969,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "quant-dev-03",
+      "physical_top_id": 236770,
+      "causal_top_id": 236770,
+      "top_agrees": true,
+      "physical_margin": 1.3088550567626953,
+      "causal_margin": 1.3088550567626953,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "quant-dev-04",
+      "physical_top_id": 236825,
+      "causal_top_id": 236825,
+      "top_agrees": true,
+      "physical_margin": -3.0493412017822266,
+      "causal_margin": -3.0493412017822266,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "quant-dev-05",
+      "physical_top_id": 236819,
+      "causal_top_id": 236819,
+      "top_agrees": true,
+      "physical_margin": -5.859825134277344,
+      "causal_margin": -5.859825134277344,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "quant-dev-06",
+      "physical_top_id": 236770,
+      "causal_top_id": 236770,
+      "top_agrees": true,
+      "physical_margin": 2.6327457427978516,
+      "causal_margin": 2.6327457427978516,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "quant-dev-07",
+      "physical_top_id": 236825,
+      "causal_top_id": 236825,
+      "top_agrees": true,
+      "physical_margin": -0.5070705413818359,
+      "causal_margin": -0.5070705413818359,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "quant-dev-08",
+      "physical_top_id": 236770,
+      "causal_top_id": 236770,
+      "top_agrees": true,
+      "physical_margin": 2.5105724334716797,
+      "causal_margin": 2.5105724334716797,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "code-dev-01",
+      "physical_top_id": 236770,
+      "causal_top_id": 236770,
+      "top_agrees": true,
+      "physical_margin": -3.5856895446777344,
+      "causal_margin": -3.5856895446777344,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "code-dev-02",
+      "physical_top_id": 1604,
+      "causal_top_id": 1604,
+      "top_agrees": true,
+      "physical_margin": -6.919334411621094,
+      "causal_margin": -6.919334411621094,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "code-dev-03",
+      "physical_top_id": 236771,
+      "causal_top_id": 236771,
+      "top_agrees": true,
+      "physical_margin": -1.610280990600586,
+      "causal_margin": -1.610280990600586,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "code-dev-04",
+      "physical_top_id": 236825,
+      "causal_top_id": 236825,
+      "top_agrees": true,
+      "physical_margin": -1.3499393463134766,
+      "causal_margin": -1.3499393463134766,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "code-dev-05",
+      "physical_top_id": 236832,
+      "causal_top_id": 236832,
+      "top_agrees": true,
+      "physical_margin": -3.5134620666503906,
+      "causal_margin": -3.5134620666503906,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "code-dev-06",
+      "physical_top_id": 236812,
+      "causal_top_id": 236812,
+      "top_agrees": true,
+      "physical_margin": -1.2141857147216797,
+      "causal_margin": -1.2141857147216797,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "code-dev-07",
+      "physical_top_id": 236800,
+      "causal_top_id": 236800,
+      "top_agrees": true,
+      "physical_margin": -1.455820083618164,
+      "causal_margin": -1.455820083618164,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "code-dev-08",
+      "physical_top_id": 236840,
+      "causal_top_id": 236840,
+      "top_agrees": true,
+      "physical_margin": -2.731168746948242,
+      "causal_margin": -2.731168746948242,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "causal-dev-01",
+      "physical_top_id": 236771,
+      "causal_top_id": 236771,
+      "top_agrees": true,
+      "physical_margin": 4.153720855712891,
+      "causal_margin": 4.153720855712891,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "causal-dev-02",
+      "physical_top_id": 236771,
+      "causal_top_id": 236771,
+      "top_agrees": true,
+      "physical_margin": 2.5721435546875,
+      "causal_margin": 2.5721435546875,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "causal-dev-03",
+      "physical_top_id": 236770,
+      "causal_top_id": 236770,
+      "top_agrees": true,
+      "physical_margin": 5.403398513793945,
+      "causal_margin": 5.403398513793945,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "causal-dev-04",
+      "physical_top_id": 10784,
+      "causal_top_id": 10784,
+      "top_agrees": true,
+      "physical_margin": 5.504049301147461,
+      "causal_margin": 5.504049301147461,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "causal-dev-05",
+      "physical_top_id": 3771,
+      "causal_top_id": 3771,
+      "top_agrees": true,
+      "physical_margin": 11.294865608215332,
+      "causal_margin": 11.294865608215332,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "causal-dev-06",
+      "physical_top_id": 236776,
+      "causal_top_id": 236776,
+      "top_agrees": true,
+      "physical_margin": 10.563796997070312,
+      "causal_margin": 10.563796997070312,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "causal-dev-07",
+      "physical_top_id": 84975,
+      "causal_top_id": 84975,
+      "top_agrees": true,
+      "physical_margin": 0.13196372985839844,
+      "causal_margin": 0.13196372985839844,
+      "margin_discrepancy": 0.0
+    },
+    {
+      "id": "causal-dev-08",
+      "physical_top_id": 236771,
+      "causal_top_id": 236771,
+      "top_agrees": true,
+      "physical_margin": 1.6527366638183594,
+      "causal_margin": 1.6527366638183594,
+      "margin_discrepancy": 0.0
+    }
+  ],
+  "top_agreements": 32,
+  "max_abs_margin_discrepancy": 0.0,
+  "note": "CPU Q4_0 matmul internally quantizes activations; zeroing activations and zeroing weights can produce small numerical differences",
+  "elapsed_s": 101.34858697399977
+}
