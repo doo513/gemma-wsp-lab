@@ -1,0 +1,75 @@
+name: Korean trends six-hour snapshot
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 09:23, 15:23, 21:23, 03:23 KST. GitHub schedules may be delayed/skipped.
+    - cron: '23 0,6,12,18 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: korean-trends-daily
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    # Scheduled updates and manual runs may write only from the default branch.
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test collector without external network
+        run: python -m unittest discover -s gemma_wsp_lab/tests -p 'test_korean_trends.py' -v
+        env:
+          PYTHONPATH: gemma_wsp_lab
+      - name: Refresh only the fixed allowed RSS sources
+        run: >-
+          python gemma_wsp_lab/korean_trends.py refresh
+          --out gemma_wsp_lab/data/korean-trends.json
+          --sources google_trends_kr,yonhap_latest
+          --retention-hours 168
+          --timeout 15
+      - name: Check that recent snapshot evidence is queryable
+        run: >-
+          python gemma_wsp_lab/korean_trends.py query
+          --index gemma_wsp_lab/data/korean-trends.json
+          --query '오늘 한국 트렌드'
+          --max-age-hours 24
+          --limit 8
+          --json
+      - name: Commit only the validated nonempty snapshot when changed
+        env:
+          TARGET_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add -- gemma_wsp_lab/data/korean-trends.json
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Update Korean trend snapshot [skip ci]'
+          git push origin "HEAD:${TARGET_BRANCH}"
+      - name: Preserve snapshot and source health (including partial failures)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: korean-trends-${{ github.run_id }}
+          path: gemma_wsp_lab/data/korean-trends.json
+          retention-days: 7
+          if-no-files-found: warn
+
+# No model downloads, GGUF edits, fine-tuning, paid APIs, or article crawling.
+# The automatic GITHUB_TOKEN writes only the validated JSON path above. Protected
+# branch/permission failures remain failures; no force push or bypass is used.
