@@ -1,0 +1,121 @@
+name: Gemma E4B Korean trends real inference smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gemma-e4b-trends-e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: Live KR RSS to real GGUF CPU fast/deep replies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      HF_HOME: /tmp/gemma-hf-cache
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - name: Check out source, no stored Git credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify all local deterministic tests
+        run: python -m unittest discover -s gemma_wsp_lab/tests -v
+        env:
+          PYTHONPATH: gemma_wsp_lab
+
+      - name: Refresh real dated Korean RSS evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          python gemma_wsp_lab/korean_trends.py refresh \
+            --out "${RUNNER_TEMP}/korean-trends.json"
+          python gemma_wsp_lab/korean_trends.py query \
+            --index "${RUNNER_TEMP}/korean-trends.json" \
+            --query "요즘 한국의 최신 트렌드와 화제가 되는 주제" --json
+
+      - name: Ensure enough disk for one verified model
+        shell: bash
+        run: |
+          df -h "${RUNNER_TEMP}"
+          python -c 'import shutil,os,sys; x=shutil.disk_usage(os.environ["RUNNER_TEMP"]).free; print("free_bytes",x); sys.exit(0 if x>=8_000_000_000 else 1)'
+
+      - name: Download official pinned 5.15GB Gemma 4 E4B Q4_0 model
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check 'huggingface_hub>=0.35,<2'
+          mkdir -p "${RUNNER_TEMP}/gemma-download"
+          python gemma_wsp_lab/download_model.py --size e4b \
+            --local-dir "${RUNNER_TEMP}/gemma-download" --sha256 \
+            --revision 4b4a2c1d584be7264f87aac328a1bc739ce81b6c
+
+      - name: Download official verified llama.cpp CPU binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          release=b12211
+          archive="llama-${release}-bin-ubuntu-x64.tar.gz"
+          curl --fail --location --retry 3 --max-time 240 \
+            "https://github.com/ggml-org/llama.cpp/releases/download/${release}/${archive}" \
+            --output "${RUNNER_TEMP}/${archive}"
+          echo "962924b5431bc1237a9e5d26ba072d37b6fe05f79b495206e7ff6134887624c5  ${RUNNER_TEMP}/${archive}" | sha256sum --check
+          mkdir -p "${RUNNER_TEMP}/llama-cpu"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/llama-cpu"
+          server="$(find "${RUNNER_TEMP}/llama-cpu" -type f -name llama-server -print -quit)"
+          test -n "$server"
+          echo "LLAMA_SERVER=${server}" >> "$GITHUB_ENV"
+          echo "LLAMA_LIB_DIR=$(dirname "$server")" >> "$GITHUB_ENV"
+
+      - name: Real fast and deep model inference grounded on new Korean trend headlines
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LD_LIBRARY_PATH="${LLAMA_LIB_DIR}:${RUNNER_TEMP}/llama-cpu/lib:${LD_LIBRARY_PATH:-}"
+          python gemma_wsp_lab/trend_inference_smoke.py \
+            --model "${RUNNER_TEMP}/gemma-download/gemma-4-E4B_q4_0-it.gguf" \
+            --server "${LLAMA_SERVER}" \
+            --index "${RUNNER_TEMP}/korean-trends.json" \
+            --out "${RUNNER_TEMP}/gemma-trend-e2e.json" \
+            --expected-sha256 676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee
+
+      - name: Summarize evidence and response checks
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          root = pathlib.Path(os.environ['RUNNER_TEMP'])
+          result = root/'gemma-trend-e2e.json'
+          if result.is_file():
+              report=json.loads(result.read_text())
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
+                  f.write('## Actual local GGUF + real RSS Korean trend grounding\n\n')
+                  f.write(f"- Fresh, attributable feed hits: {report['evidence_count']}\n")
+                  for item in report['trials']:
+                      f.write(f"- {item['mode']}: {'nonempty' if item['answer_nonempty'] else 'EMPTY'}, "
+                              f"visible first token {item['ttft_visible_s']}s, completion {item['wall_s']}s\n")
+                  f.write('\n**Only a CPU feature smoke test**; no claim of novel weights, faster GPU, or frontier-level reasoning.\n')
+          PY
+
+      - name: Upload tiny evidence and inference JSONs, never weights
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gemma-trends-e2e-cpu-results
+          path: |
+            ${{ runner.temp }}/korean-trends.json
+            ${{ runner.temp }}/gemma-trend-e2e.json
+          retention-days: 1
+          if-no-files-found: warn
