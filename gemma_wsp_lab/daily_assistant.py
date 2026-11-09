@@ -314,7 +314,11 @@ def respond(question: str, *, endpoint: str, provider: str, search_policy: str,
     started = time.monotonic()
     hits, note = search_impl(question, provider=provider) if selected else ([], "")
     search_elapsed = time.monotonic() - started
-    messages = build_messages(question, history, hits=hits, search_note=note, mode=mode)
+    # Fast mode gets a compact evidence window. Deeper comparison may consume
+    # more evidence and spend more time thinking; these are explicit trade-offs.
+    evidence_chars = 1400 if mode == "fast" else 2400
+    messages = build_messages(question, history, hits=hits, search_note=note,
+                              mode=mode, evidence_budget=evidence_chars)
     result = ask_llama(endpoint, messages, mode=mode, max_tokens=max_tokens, on_content=on_content)
     return result, hits, {"search_requested": selected, "search_provider": choose_provider(provider, query=question),
                           "search_note": note, "search_s": search_elapsed, "source_count": len(hits)}
