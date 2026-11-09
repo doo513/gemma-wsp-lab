@@ -289,11 +289,18 @@ def parse_sse_lines(lines, on_content: Callable[[str], None] | None = None,
 
 def ask_llama(endpoint: str, messages: list[dict], *, mode: str, max_tokens: int = 384,
               temperature: float = 0.6, seed: int = 42, on_content=None, timeout: int = 180) -> ChatResult:
+    # Gemma 4 E2B/E4B's chat template offers thinking ON/OFF, not native
+    # high/low reasoning effort. llama.cpp can instead enforce the numerical
+    # budget per request, preventing the thought channel from consuming the
+    # complete generation budget and leaving an empty visible answer.
+    budgets = {"fast": 0, "reason": 96, "deep": 256}
+    if mode not in budgets:
+        raise ValueError("Unsupported thinking mode")
     data = {
         "model": "local", "messages": messages, "max_tokens": max_tokens,
         "temperature": temperature, "seed": seed, "stream": True,
         "chat_template_kwargs": {"enable_thinking": mode in ("reason", "deep")},
-        "reasoning_effort": "high" if mode == "deep" else ("low" if mode == "reason" else "none"),
+        "thinking_budget_tokens": budgets[mode],
     }
     url = endpoint.rstrip("/")
     if not url.endswith("/v1/chat/completions"):
