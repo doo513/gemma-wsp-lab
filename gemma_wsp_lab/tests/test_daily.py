@@ -77,7 +77,7 @@ class TestDailyAssistant(unittest.TestCase):
         with mock.patch("daily_assistant.urllib.request.urlopen", side_effect=fake_urlopen):
             for mode in ("fast", "reason", "deep"):
                 self.assertEqual(ask_llama("http://127.0.0.1:8080", [{"role":"user","content":"질문"}], mode=mode).answer, "ok")
-        self.assertEqual([r["reasoning_effort"] for r in requests], ["none", "low", "high"])
+        self.assertEqual([r["thinking_budget_tokens"] for r in requests], [0, 96, 256])
         self.assertEqual([r["chat_template_kwargs"]["enable_thinking"] for r in requests], [False, True, True])
 
     def test_benchmark_inputs_and_scoring(self):
