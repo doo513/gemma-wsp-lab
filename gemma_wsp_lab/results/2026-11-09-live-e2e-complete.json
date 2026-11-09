@@ -1,0 +1,59 @@
+{
+  "status": "actual_model_and_live_feed_integration_smoke_not_quality_proof",
+  "model_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "engine_sha256": "8afc02770c629ac70518a73a61cc20eaf425b4f3f5510a5f961a8094471bae0c",
+  "index_sha256": "6f1ad3db4be3362e130b383785bbc95e2498e464def722da10e80e156ef46830",
+  "engine": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "python": "3.12.14",
+  "recorded_utc": "2026-11-09T03:48:05.523118+00:00",
+  "retrieval_note": "trends: offline RSS snapshot; evidence <= 24h; oldest selected fetch 2026-11-09 12:24 KST; headlines/search interest only, not verified facts or comprehensive live web search",
+  "evidence_count": 4,
+  "evidence": [
+    {
+      "title": "한남더힐 아파트",
+      "url": "https://trends.google.com/trending/rss?geo=KR",
+      "provider": "trends:google_trends_kr"
+    },
+    {
+      "title": "파주시",
+      "url": "https://trends.google.com/trending/rss?geo=KR",
+      "provider": "trends:google_trends_kr"
+    },
+    {
+      "title": "알 테오 젠",
+      "url": "https://trends.google.com/trending/rss?geo=KR",
+      "provider": "trends:google_trends_kr"
+    },
+    {
+      "title": "노점상",
+      "url": "https://trends.google.com/trending/rss?geo=KR",
+      "provider": "trends:google_trends_kr"
+    }
+  ],
+  "server_startup_s": 9.052,
+  "total_s": 237.414,
+  "trials": [
+    {
+      "mode": "deep",
+      "question": "제공된 한국 트렌드 자료만으로 두 가지 흐름을 비교해. 확인된 보도와 불확실한 해석을 구별해서 결론을 내려줘. 표 없이 4문장 이내로, 출처 번호를 붙여 답해.",
+      "answer": "제공된 자료는 검색 관심도 신호일 뿐, 사실 여부를 확인한 보도가 아닙니다. 한남더힐 아파트 관련 검색은 옥주현 씨의 대규모 부동산 경매 사태라는 높은 관심도의 사회적 이슈를 반영하고 있습니다 [1]. 반면, 파주시 관련 검색은 파주 시장의 한강 터널 관련 상생 발전 강조라는 공식적인 행정 발표에 대한 관심으로 보입니다 [2]. 두 흐름을 비교했을 때, 한남더힐은 개인의 재산 및 금융 문제와 관련된 높은 관심도를 보이는 반면, 파주시는 지역 발전 방향에 대한 공적인 논의가 주를 이룹니다 [1], [2]. 결론적으로, 현재 검색 트렌드는 사회적 논란(한남더힐)과 지역 정책(파주시)이라는 상이한 성격의 이슈를 보여줍니다 [1], [2].",
+      "answer_nonempty": true,
+      "ttft_visible_s": 157.8653605010004,
+      "wall_s": 227.737,
+      "finish_reason": "stop",
+      "usage": {},
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 1103,
+        "prompt_ms": 46347.265,
+        "prompt_per_token_ms": 42.01927923844062,
+        "prompt_per_second": 23.798599550588367,
+        "predicted_n": 451,
+        "predicted_ms": 181373.365,
+        "predicted_per_token_ms": 403.0519222222222,
+        "predicted_per_second": 2.4810699189486836
+      }
+    }
+  ],
+  "limitations": "CPU-only; live RSS headline snippets are not independently verified; no human ratings / 8GB GPU data"
+}
