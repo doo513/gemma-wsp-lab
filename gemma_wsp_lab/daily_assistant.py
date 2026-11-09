@@ -2,8 +2,8 @@
 """Small Korean-first local Gemma chat + explicit, bounded external web search.
 
 One LLM request per turn. Search is performed by Python and is not training.
-No paid API is required for Wikipedia; general web search requires a configured
-SearXNG service or a Brave Search API key. Stdlib only.
+No paid API is required for Wikipedia or a pre-collected Korean trend index;
+general web search requires SearXNG or a Brave Search API key. Stdlib only.
 """
 
 from __future__ import annotations
@@ -19,12 +19,13 @@ import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Callable
 from zoneinfo import ZoneInfo
 
 
 FRESHNESS_RE = re.compile(
-    r"뉴스|최신|최근|가격|주가|환율|날씨|일정|규정|법률|법령|출시|업데이트|"
+    r"뉴스|최신|최근|트렌드|유행|화제|인기\s*검색|가격|주가|환율|날씨|일정|규정|법률|법령|출시|업데이트|"
     r"검색|찾아|알아봐|news|latest|recent|price|weather|release|search|look up",
     re.IGNORECASE,
 )
@@ -32,10 +33,15 @@ TEMPORAL_RE = re.compile(r"오늘|현재|지금|요즘|이번\s*(주|달|년)|20
 FACT_INTENT_RE = re.compile(r"얼마|언제|누구|어디|몇|무엇|뭐야|정보|확인|발표|바뀌|변경|정책|who|when|where|how much", re.IGNORECASE)
 LIVE_DATA_RE = re.compile(
     r"날씨|기온|강수|환율|주가|주식|비트코인|코인\s*가격|가격|물가|뉴스|속보|"
-    r"최신|최근|오늘|이번\s*(주|달)|현재|지금|요즘|실시간|업데이트|신규\s*출시|"
+    r"최신|최근|트렌드|유행|화제|오늘|이번\s*(주|달)|현재|지금|요즘|실시간|업데이트|신규\s*출시|"
     r"weather|exchange rate|stock price|bitcoin price|latest|today|breaking news|live|current",
     re.IGNORECASE,
 )
+KOREA_TRENDS_RE = re.compile(
+    r"한국|국내|우리나라|트렌드|유행|인기\s*검색|화제|실시간\s*검색|"
+    r"대한민국|korean\s*trend|trending\s*in\s*korea", re.IGNORECASE,
+)
+DEFAULT_TREND_INDEX = Path(__file__).resolve().parent / "data" / "korean-trends.json"
 
 
 @dataclass(frozen=True)
@@ -145,21 +151,36 @@ def search_brave(query: str, *, key: str, limit: int = 4, timeout: float = 8) ->
     return hits[:limit]
 
 
-def choose_provider(requested: str) -> str:
+def choose_provider(requested: str, query: str = "") -> str:
     if requested != "auto":
         return requested
     if os.environ.get("SEARXNG_URL"):
         return "searxng"
     if os.environ.get("BRAVE_SEARCH_API_KEY"):
         return "brave"
+    if KOREA_TRENDS_RE.search(query):
+        return "trends"
     return "wikipedia"  # Explicitly limited to the encyclopedia; not full web search.
 
 
-def fetch_sources(query: str, provider: str = "auto", limit: int = 4, timeout: float = 8) -> tuple[list[SearchHit], str]:
-    selected = choose_provider(provider)
+def fetch_sources(query: str, provider: str = "auto", limit: int = 4, timeout: float = 8,
+                  trend_index_path: str | Path | None = None) -> tuple[list[SearchHit], str]:
+    selected = choose_provider(provider, query=query)
     try:
         if selected == "none":
             return [], "provider disabled"
+        if selected == "trends":
+            from korean_trends import search_trends
+            source_path = trend_index_path or os.environ.get("KOREAN_TRENDS_INDEX", "") or DEFAULT_TREND_INDEX
+            docs, note = search_trends(query, source_path, limit=limit, max_age_hours=24)
+            hits = []
+            for item in docs:
+                url = safe_url(item.get("url", ""))
+                title = safe_text(item.get("title", ""), 150)
+                if url and title:
+                    hits.append(SearchHit(title, url, safe_text(item.get("excerpt", ""), 700),
+                                          safe_text(item.get("provider", "korean-trends"), 40)))
+            return hits, note
         if selected == "wikipedia":
             # An encyclopedia is not a reliable current data source. A refusal
             # to pretend it is fresh is faster and safer than irrelevant hits.
@@ -207,7 +228,7 @@ def build_messages(question: str, history: list[dict], *, hits: list[SearchHit],
         "검색한 자료를 사용하면 실제 제공된 출처 번호 [1], [2]만 쓰고 URL을 지어내지 마세요. "
         f"오늘은 한국 표준시 기준 {date}입니다."
     )
-    if mode == "reason":
+    if mode in ("reason", "deep"):
         system += " 여러 선택지의 조건과 반례를 신중하게 검토하고 최종 답변은 간결히 정리하세요."
     else:
         system += " 장황한 사고 과정과 불필요한 서론 없이 핵심부터 답하세요."
@@ -271,8 +292,8 @@ def ask_llama(endpoint: str, messages: list[dict], *, mode: str, max_tokens: int
     data = {
         "model": "local", "messages": messages, "max_tokens": max_tokens,
         "temperature": temperature, "seed": seed, "stream": True,
-        "chat_template_kwargs": {"enable_thinking": mode == "reason"},
-        "reasoning_effort": "low" if mode == "reason" else "none",
+        "chat_template_kwargs": {"enable_thinking": mode in ("reason", "deep")},
+        "reasoning_effort": "high" if mode == "deep" else ("low" if mode == "reason" else "none"),
     }
     url = endpoint.rstrip("/")
     if not url.endswith("/v1/chat/completions"):
@@ -295,7 +316,7 @@ def respond(question: str, *, endpoint: str, provider: str, search_policy: str,
     search_elapsed = time.monotonic() - started
     messages = build_messages(question, history, hits=hits, search_note=note, mode=mode)
     result = ask_llama(endpoint, messages, mode=mode, max_tokens=max_tokens, on_content=on_content)
-    return result, hits, {"search_requested": selected, "search_provider": choose_provider(provider),
+    return result, hits, {"search_requested": selected, "search_provider": choose_provider(provider, query=question),
                           "search_note": note, "search_s": search_elapsed, "source_count": len(hits)}
 
 
@@ -303,14 +324,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("prompt", nargs="?", help="Ask once. Omit for an interactive chat loop")
     parser.add_argument("--endpoint", default=os.environ.get("LLAMA_SERVER_URL", "http://127.0.0.1:8080"))
-    parser.add_argument("--provider", choices=["auto", "none", "wikipedia", "searxng", "brave"], default="auto")
+    parser.add_argument("--provider", choices=["auto", "none", "wikipedia", "searxng", "brave", "trends"], default="auto")
     parser.add_argument("--search", choices=["auto", "on", "off"], default="auto")
-    parser.add_argument("--mode", choices=["fast", "reason"], default="fast")
+    parser.add_argument("--mode", choices=["fast", "reason", "deep"], default="fast")
     parser.add_argument("--max-tokens", type=int, default=384)
     parser.add_argument("--stats", action="store_true")
     args = parser.parse_args()
     history = []
-    print("Gemma 일상 비서 — /search 질문, /local 질문, /think 질문, /quit", file=sys.stderr)
+    print("Gemma 일상 비서 — /search 질문, /local 질문, /think 질문, /deep 질문, /quit", file=sys.stderr)
     while True:
         if args.prompt is not None:
             question = args.prompt
@@ -324,7 +345,8 @@ def main():
             break
         search_policy = args.search
         mode = args.mode
-        for prefix, policy, custom_mode in (("/search ", "on", None), ("/local ", "off", None), ("/think ", None, "reason")):
+        for prefix, policy, custom_mode in (("/search ", "on", None), ("/local ", "off", None),
+                                            ("/think ", None, "reason"), ("/deep ", None, "deep")):
             if question.startswith(prefix):
                 question = question[len(prefix):]
                 search_policy = policy or search_policy
@@ -335,7 +357,8 @@ def main():
             result, hits, meta = respond(
                 question, endpoint=args.endpoint, provider=args.provider,
                 search_policy=search_policy, mode=mode, history=history,
-                max_tokens=args.max_tokens, on_content=lambda t: print(t, end="", flush=True),
+                max_tokens=(1024 if mode == "deep" and args.max_tokens == 384 else args.max_tokens),
+                on_content=lambda t: print(t, end="", flush=True),
             )
             print()
             if hits:
