@@ -1,0 +1,144 @@
+{
+  "purpose": "local system-one smoke; tiny authored cases, not statistically significant",
+  "source": "feder-cr/jev release jevos-v5",
+  "health": {
+    "status": "ready",
+    "model": "jevos-v5",
+    "model_files": {
+      "model.json": "8d1d4d40d23fc0d8fd4dcd8136b3d591c8de3c25a6df16e3668f65301cc42181",
+      "openvino_model.bin": "413b40a85163260e4cd9dfe278e5e068f343920bc9e08741d53659ca39fecb81",
+      "openvino_model.xml": "59b4dfdfa5f8ebfd8c400d8a8b464b34db2ea2038665e78a71361a6b532e1e79",
+      "tokenizer.gguf": "9e15e73e12c6fe6eb9af58d15f6dbc7a8563331947232d0b10158aa8e9832949"
+    },
+    "fingerprint": "d6c9958f24d8c5aa698625ae743cf93fadb22eba84ef7dde7580b7558e8bc94b",
+    "engine": {
+      "runtime": "openvino",
+      "version": "2026.4.0-22959-99c81491cc3-releases/2026/4",
+      "device": "cpu",
+      "model_dir": "/workspace/scratch/01602ea7d985/jev-local/runtime/jev/model",
+      "dynamic_quantization": 128,
+      "state_snapshots": {
+        "kept": 0,
+        "max": 16,
+        "tokens": 0,
+        "max_tokens": 8192,
+        "hits": 0,
+        "misses": 0,
+        "reused_tokens": 0,
+        "bytes": 0
+      },
+      "batched_requests": 0
+    }
+  },
+  "threads": 2,
+  "repeats_per_case": 4,
+  "server_rss_kib_after_test": 1127724,
+  "rows": [
+    {
+      "id": "en_billing_yes",
+      "language": "en",
+      "expected": true,
+      "predicted": true,
+      "matched": true,
+      "answer": {
+        "type": "noul",
+        "noul": 0.8212367717269531
+      },
+      "median_latency_ms": 95.925,
+      "min_latency_ms": 77.972,
+      "max_latency_ms": 97.951,
+      "responses_identical": true
+    },
+    {
+      "id": "en_billing_no",
+      "language": "en",
+      "expected": false,
+      "predicted": false,
+      "matched": true,
+      "answer": {
+        "type": "noul",
+        "noul": 0.015521831637939845
+      },
+      "median_latency_ms": 86.889,
+      "min_latency_ms": 79.758,
+      "max_latency_ms": 111.672,
+      "responses_identical": true
+    },
+    {
+      "id": "en_route_shipping",
+      "language": "en",
+      "expected": "shipping",
+      "predicted": "shipping",
+      "matched": true,
+      "answer": {
+        "type": "choice",
+        "choice": "shipping",
+        "probabilities": {
+          "billing": 0.002007321253931844,
+          "shipping": 0.9960343760116349,
+          "technical": 0.001958302734433349
+        },
+        "confidence": 0.9940515640174522
+      },
+      "median_latency_ms": 258.849,
+      "min_latency_ms": 204.007,
+      "max_latency_ms": 408.805,
+      "responses_identical": true
+    },
+    {
+      "id": "en_simple_entailment",
+      "language": "en",
+      "expected": true,
+      "predicted": true,
+      "matched": true,
+      "answer": {
+        "type": "noul",
+        "noul": 0.8908140605089827
+      },
+      "median_latency_ms": 102.392,
+      "min_latency_ms": 80.997,
+      "max_latency_ms": 115.395,
+      "responses_identical": true
+    },
+    {
+      "id": "ko_billing_yes",
+      "language": "ko",
+      "expected": true,
+      "predicted": true,
+      "matched": true,
+      "answer": {
+        "type": "noul",
+        "noul": 0.9453433578986232
+      },
+      "median_latency_ms": 101.871,
+      "min_latency_ms": 71.17,
+      "max_latency_ms": 107.968,
+      "responses_identical": true
+    },
+    {
+      "id": "ko_shipping_no",
+      "language": "ko",
+      "expected": false,
+      "predicted": false,
+      "matched": true,
+      "answer": {
+        "type": "noul",
+        "noul": 0.033163567306897686
+      },
+      "median_latency_ms": 83.026,
+      "min_latency_ms": 73.505,
+      "max_latency_ms": 109.43,
+      "responses_identical": true
+    }
+  ],
+  "summary": {
+    "en": {
+      "n": 4,
+      "matched": 4
+    },
+    "ko": {
+      "n": 2,
+      "matched": 2
+    }
+  }
+}
