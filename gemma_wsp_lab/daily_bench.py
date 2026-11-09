@@ -104,7 +104,8 @@ def run(args):
         hits = [SearchHit(**h) for h in c.get("search_hits", [])] if args.search == "on" else []
         note = "검색 문서가 없음/미확인" if c["category"] == "search" and args.search == "on" and not hits else ""
         messages = build_messages(c["question"], c.get("history", []), hits=hits,
-                                  search_note=note, mode=args.mode, today=args.evaluation_date)
+                                  search_note=note, mode=args.mode, today=args.evaluation_date,
+                                  reasoning_language=args.reasoning_language)
         prompt_hash = sha256_json(messages)
         try:
             output = ask_llama(args.endpoint, messages, mode=args.mode, max_tokens=args.max_tokens,
@@ -127,6 +128,7 @@ def run(args):
         "profile": args.profile, "suite_hash": suite_hash,
         "endpoint": args.endpoint, "model_identity": args.model_identity,
         "search_fixtures": args.search, "mode": args.mode, "evaluation_date": args.evaluation_date,
+        "reasoning_language": args.reasoning_language,
         "sampling": {"temperature": args.temperature, "max_tokens": args.max_tokens, "seed": args.seed},
         "summary": summarise(rows), "results": rows,
         "limitations": "Offline frozen search fixtures; manual scoring needed for open-ended quality; no external search latency",
@@ -149,11 +151,14 @@ def compare(args):
     for report in reports[1:]:
         if {r["id"]: r["input_hash"] for r in report["results"]} != baseline_ids:
             raise ValueError("Per-case content hash mismatch")
-        if report["search_fixtures"] == reports[0]["search_fixtures"]:
+        if (report["search_fixtures"] == reports[0]["search_fixtures"]
+                and report.get("reasoning_language") == reports[0].get("reasoning_language")):
             if {r["id"]: r["prompt_hash"] for r in report["results"]} != {r["id"]: r["prompt_hash"] for r in reports[0]["results"]}:
                 raise ValueError("Actual prompts differ despite identical search condition")
     comparison = [{"profile": r["profile"], "model_identity": r["model_identity"],
-                   "search": r["search_fixtures"], "summary": r["summary"]} for r in reports]
+                   "search": r["search_fixtures"],
+                   "reasoning_language": r.get("reasoning_language", "legacy-unspecified"),
+                   "summary": r["summary"]} for r in reports]
     print(json.dumps({"comparison": comparison, "experimental_winner": None,
                       "why": "No blinded human ratings or actual hardware data were supplied; auto-graded pilot does not establish frontier capability"},
                      ensure_ascii=False, indent=2))
@@ -170,6 +175,7 @@ def main():
     p.add_argument("--model-identity", required=True, help="Exact model filename/hash or stable identifier")
     p.add_argument("--search", choices=["on", "off"], default="on", help="Use frozen search fixtures")
     p.add_argument("--mode", choices=["fast", "reason", "deep"], default="fast")
+    p.add_argument("--reasoning-language", choices=["english", "auto", "korean"], default="english")
     p.add_argument("--temperature", type=float, default=0.0)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--max-tokens", type=int, default=384)
