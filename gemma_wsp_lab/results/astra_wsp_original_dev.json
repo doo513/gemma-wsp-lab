@@ -1,0 +1,1617 @@
+{
+  "label": "official-math-code-dev",
+  "model_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "suite_sha256": "baf891c6aee981af134a19b38fa9a11afa4af168a8724ad09478650bc407348c",
+  "runner_sha256": "63e78bd34654b403882fcde4a002f2971fbf68d19dc3b7ce228be0660104868a",
+  "llama_server_sha256": "8afc02770c629ac70518a73a61cc20eaf425b4f3f5510a5f961a8094471bae0c",
+  "threads": 2,
+  "ctx_size": 2048,
+  "server_command": [
+    "/workspace/scratch/01602ea7d985/llama-cpu/llama-b12211/llama-server",
+    "--model",
+    "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "18083",
+    "--ctx-size",
+    "2048",
+    "--threads",
+    "2",
+    "--n-gpu-layers",
+    "0",
+    "--parallel",
+    "1",
+    "--batch-size",
+    "128",
+    "--ubatch-size",
+    "64"
+  ],
+  "recorded_utc": "2026-11-09T07:07:56.181988+00:00",
+  "total_seconds": 133.205,
+  "summary": {
+    "math": {
+      "n": 8,
+      "correct": 0,
+      "errors": 0,
+      "truncated": 0
+    },
+    "code": {
+      "n": 8,
+      "correct": 5,
+      "errors": 0,
+      "truncated": 0
+    }
+  },
+  "results": [
+    {
+      "id": "math-dev-01",
+      "domain": "math",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "Compute 487 * 263. Return only the integer."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "exact",
+        "expected": "128081"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nCompute 487 * 263. Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "127941",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "127941"
+            }
+          }
+        ],
+        "created": 1794207957,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 7,
+          "prompt_tokens": 64,
+          "total_tokens": 71,
+          "prompt_tokens_details": {
+            "cached_tokens": 0
+          }
+        },
+        "id": "chatcmpl-eNWdzY4MLygardbBs61401WG86kdQc9p",
+        "timings": {
+          "cache_n": 0,
+          "prompt_n": 64,
+          "prompt_ms": 3429.076,
+          "prompt_per_token_ms": 53.5793125,
+          "prompt_per_second": 18.663919959779253,
+          "predicted_n": 7,
+          "predicted_ms": 2279.538,
+          "predicted_per_token_ms": 379.923,
+          "predicted_per_second": 2.6321122964390153
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 5.719
+    },
+    {
+      "id": "math-dev-02",
+      "domain": "math",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "How many integers from 1 through 200 inclusive are divisible by 6 or by 10, but not by both? Return only the integer."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "exact",
+        "expected": "41"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nHow many integers from 1 through 200 inclusive are divisible by 6 or by 10, but not by both? Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "67",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "67"
+            }
+          }
+        ],
+        "created": 1794207960,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 81,
+          "total_tokens": 84,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-7BdkZEnOSG0Sh35MUbOqHDRwwKaWwDyg",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 42,
+          "prompt_ms": 2103.293,
+          "prompt_per_token_ms": 50.078404761904764,
+          "prompt_per_second": 19.968687196695846,
+          "predicted_n": 3,
+          "predicted_ms": 640.397,
+          "predicted_per_token_ms": 320.1985,
+          "predicted_per_second": 3.123062725153303
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 2.7535
+    },
+    {
+      "id": "math-dev-03",
+      "domain": "math",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "A fair six-sided die is rolled twice. Given that the sum is 8, what is the probability that at least one roll is 6? Return only a reduced fraction a/b."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "exact",
+        "expected": "2/5"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nA fair six-sided die is rolled twice. Given that the sum is 8, what is the probability that at least one roll is 6? Return only a reduced fraction a/b.<turn|>\n<|turn>model\n",
+      "answer": "1/3",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "1/3"
+            }
+          }
+        ],
+        "created": 1794207963,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 4,
+          "prompt_tokens": 88,
+          "total_tokens": 92,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-wUHcnPjeSX6kvc7x9ow2dv8mYhqbAqux",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 49,
+          "prompt_ms": 2162.664,
+          "prompt_per_token_ms": 44.136,
+          "prompt_per_second": 22.657241254304875,
+          "predicted_n": 4,
+          "predicted_ms": 1297.079,
+          "predicted_per_token_ms": 432.35966666666667,
+          "predicted_per_second": 2.3128891917917103
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 3.4675
+    },
+    {
+      "id": "math-dev-04",
+      "domain": "math",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "Find the remainder when 7^103 is divided by 13. Return only the integer."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "exact",
+        "expected": "6"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nFind the remainder when 7^103 is divided by 13. Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "11",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "11"
+            }
+          }
+        ],
+        "created": 1794207966,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 70,
+          "total_tokens": 73,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-ciy05dJsafR4Vg4ea5Pv6eDr9thI6d2v",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 31,
+          "prompt_ms": 2151.342,
+          "prompt_per_token_ms": 69.39812903225807,
+          "prompt_per_second": 14.409610373432024,
+          "predicted_n": 3,
+          "predicted_ms": 774.374,
+          "predicted_per_token_ms": 387.187,
+          "predicted_per_second": 2.582731341703105
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 2.9502
+    },
+    {
+      "id": "math-dev-05",
+      "domain": "math",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "Let a_0=2 and a_(n+1)=3*a_n-1. Compute a_5. Return only the integer."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "exact",
+        "expected": "365"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nLet a_0=2 and a_(n+1)=3*a_n-1. Compute a_5. Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "106",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "106"
+            }
+          }
+        ],
+        "created": 1794207970,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 4,
+          "prompt_tokens": 79,
+          "total_tokens": 83,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-zVETrpQ2nx4HiTld7p2mrOGordU5n40e",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 40,
+          "prompt_ms": 2428.307,
+          "prompt_per_token_ms": 60.707674999999995,
+          "prompt_per_second": 16.472381786981632,
+          "predicted_n": 4,
+          "predicted_ms": 1152.672,
+          "predicted_per_token_ms": 384.224,
+          "predicted_per_second": 2.602648455067877
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 3.592
+    },
+    {
+      "id": "math-dev-06",
+      "domain": "math",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "How many distinct arrangements of the letters in BANANA have no two A letters adjacent? Return only the integer."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "exact",
+        "expected": "12"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nHow many distinct arrangements of the letters in BANANA have no two A letters adjacent? Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "30",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "30"
+            }
+          }
+        ],
+        "created": 1794207973,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 70,
+          "total_tokens": 73,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-TD53niuFhMhGX15KeLkX4jT1xFGeNPfC",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 31,
+          "prompt_ms": 2051.942,
+          "prompt_per_token_ms": 66.19167741935483,
+          "prompt_per_second": 15.107639494683573,
+          "predicted_n": 3,
+          "predicted_ms": 763.376,
+          "predicted_per_token_ms": 381.688,
+          "predicted_per_second": 2.6199408941334283
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 2.8217
+    },
+    {
+      "id": "math-dev-07",
+      "domain": "math",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "The roots of x^2-5x+3=0 are a and b. Compute a^4+b^4. Return only the integer."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "exact",
+        "expected": "343"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nThe roots of x^2-5x+3=0 are a and b. Compute a^4+b^4. Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "65",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "65"
+            }
+          }
+        ],
+        "created": 1794207976,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 80,
+          "total_tokens": 83,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-0OiP0PCRZVEu43DgH1thK9nWOW49VdnE",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 41,
+          "prompt_ms": 2353.294,
+          "prompt_per_token_ms": 57.39741463414634,
+          "prompt_per_second": 17.42238751299243,
+          "predicted_n": 3,
+          "predicted_ms": 762.995,
+          "predicted_per_token_ms": 381.4975,
+          "predicted_per_second": 2.621249156285428
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 3.1234
+    },
+    {
+      "id": "math-dev-08",
+      "domain": "math",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "A rectangle has perimeter 50 and diagonal length sqrt(337). What is its area? Return only the integer."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "exact",
+        "expected": "144"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nA rectangle has perimeter 50 and diagonal length sqrt(337). What is its area? Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "120",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "120"
+            }
+          }
+        ],
+        "created": 1794207980,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 4,
+          "prompt_tokens": 74,
+          "total_tokens": 78,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-nrxTL9lhqrgZsm4dCbUFUpXyPgyZ4Wwn",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 35,
+          "prompt_ms": 2479.198,
+          "prompt_per_token_ms": 70.83422857142857,
+          "prompt_per_second": 14.11746863300148,
+          "predicted_n": 4,
+          "predicted_ms": 1186.711,
+          "predicted_per_token_ms": 395.57033333333334,
+          "predicted_per_second": 2.5279954428668816
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 3.6738
+    },
+    {
+      "id": "code-dev-01",
+      "domain": "code",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "Write a Python lambda taking a list xs of integers and returning a list with duplicates removed, keeping the first occurrence order. Empty input returns []. Use only an expression; no explanation or Markdown."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "lambda",
+        "tests": [
+          {
+            "args": [
+              []
+            ],
+            "expected": []
+          },
+          {
+            "args": [
+              [
+                2,
+                1,
+                2,
+                3,
+                1
+              ]
+            ],
+            "expected": [
+              2,
+              1,
+              3
+            ]
+          },
+          {
+            "args": [
+              [
+                0,
+                0,
+                -1,
+                0,
+                -1,
+                5
+              ]
+            ],
+            "expected": [
+              0,
+              -1,
+              5
+            ]
+          }
+        ]
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nWrite a Python lambda taking a list xs of integers and returning a list with duplicates removed, keeping the first occurrence order. Empty input returns []. Use only an expression; no explanation or Markdown.<turn|>\n<|turn>model\n",
+      "answer": "lambda xs: list(dict.fromkeys(xs))",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "lambda xs: list(dict.fromkeys(xs))"
+            }
+          }
+        ],
+        "created": 1794207987,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 13,
+          "prompt_tokens": 87,
+          "total_tokens": 100,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-FI1tt3f6IKluDp7FIrCN1W5ovXX9JIlC",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 48,
+          "prompt_ms": 2917.83,
+          "prompt_per_token_ms": 60.788125,
+          "prompt_per_second": 16.45058142523725,
+          "predicted_n": 13,
+          "predicted_ms": 4592.916,
+          "predicted_per_token_ms": 382.743,
+          "predicted_per_second": 2.61271923980321
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": true,
+        "tests": [
+          {
+            "correct": true,
+            "actual": [],
+            "expected": []
+          },
+          {
+            "correct": true,
+            "actual": [
+              2,
+              1,
+              3
+            ],
+            "expected": [
+              2,
+              1,
+              3
+            ]
+          },
+          {
+            "correct": true,
+            "actual": [
+              0,
+              -1,
+              5
+            ],
+            "expected": [
+              0,
+              -1,
+              5
+            ]
+          }
+        ]
+      },
+      "elapsed_s": 7.7117
+    },
+    {
+      "id": "code-dev-02",
+      "domain": "code",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "Write a Python lambda taking a list xs and nonnegative integer k, and returning xs rotated right by k positions. Empty input returns []. k may exceed len(xs). Use only an expression; no explanation or Markdown."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "lambda",
+        "tests": [
+          {
+            "args": [
+              [],
+              3
+            ],
+            "expected": []
+          },
+          {
+            "args": [
+              [
+                1,
+                2,
+                3,
+                4
+              ],
+              0
+            ],
+            "expected": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          {
+            "args": [
+              [
+                1,
+                2,
+                3,
+                4
+              ],
+              6
+            ],
+            "expected": [
+              3,
+              4,
+              1,
+              2
+            ]
+          },
+          {
+            "args": [
+              [
+                7
+              ],
+              12
+            ],
+            "expected": [
+              7
+            ]
+          }
+        ]
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nWrite a Python lambda taking a list xs and nonnegative integer k, and returning xs rotated right by k positions. Empty input returns []. k may exceed len(xs). Use only an expression; no explanation or Markdown.<turn|>\n<|turn>model\n",
+      "answer": "lambda xs, k: xs[len(xs)-k%len(xs):] + xs[:len(xs)-k%len(xs)] if xs else []",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "lambda xs, k: xs[len(xs)-k%len(xs):] + xs[:len(xs)-k%len(xs)] if xs else []"
+            }
+          }
+        ],
+        "created": 1794208004,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 36,
+          "prompt_tokens": 92,
+          "total_tokens": 128,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-NF1EZNKXxkGWgajVF07v2xha1xeQ2AtO",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 53,
+          "prompt_ms": 2864.665,
+          "prompt_per_token_ms": 54.05028301886792,
+          "prompt_per_second": 18.501290726838917,
+          "predicted_n": 36,
+          "predicted_ms": 13491.735,
+          "predicted_per_token_ms": 385.47814285714287,
+          "predicted_per_second": 2.594180807731548
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": true,
+        "tests": [
+          {
+            "correct": true,
+            "actual": [],
+            "expected": []
+          },
+          {
+            "correct": true,
+            "actual": [
+              1,
+              2,
+              3,
+              4
+            ],
+            "expected": [
+              1,
+              2,
+              3,
+              4
+            ]
+          },
+          {
+            "correct": true,
+            "actual": [
+              3,
+              4,
+              1,
+              2
+            ],
+            "expected": [
+              3,
+              4,
+              1,
+              2
+            ]
+          },
+          {
+            "correct": true,
+            "actual": [
+              7
+            ],
+            "expected": [
+              7
+            ]
+          }
+        ]
+      },
+      "elapsed_s": 16.5023
+    },
+    {
+      "id": "code-dev-03",
+      "domain": "code",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "Write a Python lambda taking a list xs of integers and returning prefix sums including the current element; for [2,-1,4] return [2,1,5]. Empty input returns []. Use only an expression; no explanation or Markdown."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "lambda",
+        "tests": [
+          {
+            "args": [
+              []
+            ],
+            "expected": []
+          },
+          {
+            "args": [
+              [
+                2,
+                -1,
+                4
+              ]
+            ],
+            "expected": [
+              2,
+              1,
+              5
+            ]
+          },
+          {
+            "args": [
+              [
+                0,
+                0,
+                3,
+                -3
+              ]
+            ],
+            "expected": [
+              0,
+              0,
+              3,
+              0
+            ]
+          }
+        ]
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nWrite a Python lambda taking a list xs of integers and returning prefix sums including the current element; for [2,-1,4] return [2,1,5]. Empty input returns []. Use only an expression; no explanation or Markdown.<turn|>\n<|turn>model\n",
+      "answer": "lambda xs: [sum(xs[:i+1]) for i in range(len(xs))]",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "lambda xs: [sum(xs[:i+1]) for i in range(len(xs))]"
+            }
+          }
+        ],
+        "created": 1794208015,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 22,
+          "prompt_tokens": 98,
+          "total_tokens": 120,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-9A9MfYrweptneBeWNML51EUXigitYpH2",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 59,
+          "prompt_ms": 3288.497,
+          "prompt_per_token_ms": 55.73723728813559,
+          "prompt_per_second": 17.94132699528082,
+          "predicted_n": 22,
+          "predicted_ms": 8065.062,
+          "predicted_per_token_ms": 384.0505714285714,
+          "predicted_per_second": 2.603823752377849
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": true,
+        "tests": [
+          {
+            "correct": true,
+            "actual": [],
+            "expected": []
+          },
+          {
+            "correct": true,
+            "actual": [
+              2,
+              1,
+              5
+            ],
+            "expected": [
+              2,
+              1,
+              5
+            ]
+          },
+          {
+            "correct": true,
+            "actual": [
+              0,
+              0,
+              3,
+              0
+            ],
+            "expected": [
+              0,
+              0,
+              3,
+              0
+            ]
+          }
+        ]
+      },
+      "elapsed_s": 11.5063
+    },
+    {
+      "id": "code-dev-04",
+      "domain": "code",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "Write a Python lambda taking integer n and returning True exactly when n is a positive power of two; otherwise False. Handle zero and negatives. Use only an expression; no explanation or Markdown."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "lambda",
+        "tests": [
+          {
+            "args": [
+              0
+            ],
+            "expected": false
+          },
+          {
+            "args": [
+              -8
+            ],
+            "expected": false
+          },
+          {
+            "args": [
+              1
+            ],
+            "expected": true
+          },
+          {
+            "args": [
+              1024
+            ],
+            "expected": true
+          },
+          {
+            "args": [
+              1023
+            ],
+            "expected": false
+          }
+        ]
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nWrite a Python lambda taking integer n and returning True exactly when n is a positive power of two; otherwise False. Handle zero and negatives. Use only an expression; no explanation or Markdown.<turn|>\n<|turn>model\n",
+      "answer": "lambda n: n > 0 and (n & (n - 1)) == 0",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "lambda n: n > 0 and (n & (n - 1)) == 0"
+            }
+          }
+        ],
+        "created": 1794208026,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 21,
+          "prompt_tokens": 86,
+          "total_tokens": 107,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-1Bf0ZZOwmyt89hwB0mmiiEZTwB11fDQw",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 47,
+          "prompt_ms": 2845.919,
+          "prompt_per_token_ms": 60.55146808510638,
+          "prompt_per_second": 16.51487621397517,
+          "predicted_n": 21,
+          "predicted_ms": 7969.162,
+          "predicted_per_token_ms": 398.4581,
+          "predicted_per_second": 2.50967416649329
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": true,
+        "tests": [
+          {
+            "correct": true,
+            "actual": false,
+            "expected": false
+          },
+          {
+            "correct": true,
+            "actual": false,
+            "expected": false
+          },
+          {
+            "correct": true,
+            "actual": true,
+            "expected": true
+          },
+          {
+            "correct": true,
+            "actual": true,
+            "expected": true
+          },
+          {
+            "correct": true,
+            "actual": false,
+            "expected": false
+          }
+        ]
+      },
+      "elapsed_s": 11.0131
+    },
+    {
+      "id": "code-dev-05",
+      "domain": "code",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "Write a Python lambda taking a list xs of integers and returning the smallest missing nonnegative integer. For [0,1,3] return 2. Use only an expression; no explanation or Markdown."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "lambda",
+        "tests": [
+          {
+            "args": [
+              []
+            ],
+            "expected": 0
+          },
+          {
+            "args": [
+              [
+                0,
+                1,
+                3
+              ]
+            ],
+            "expected": 2
+          },
+          {
+            "args": [
+              [
+                -1,
+                1,
+                1
+              ]
+            ],
+            "expected": 0
+          },
+          {
+            "args": [
+              [
+                3,
+                1,
+                0,
+                2,
+                2
+              ]
+            ],
+            "expected": 4
+          }
+        ]
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nWrite a Python lambda taking a list xs of integers and returning the smallest missing nonnegative integer. For [0,1,3] return 2. Use only an expression; no explanation or Markdown.<turn|>\n<|turn>model\n",
+      "answer": "lambda xs: (lambda s: next((i for i in range(len(s) + 1) if i not in s), len(s) + 1))(sorted(list(set(xs))))",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "lambda xs: (lambda s: next((i for i in range(len(s) + 1) if i not in s), len(s) + 1))(sorted(list(set(xs))))"
+            }
+          }
+        ],
+        "created": 1794208048,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 46,
+          "prompt_tokens": 88,
+          "total_tokens": 134,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-zD3ODvAYzrLqMdZQMBMyu8LrgVAYkIE9",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 49,
+          "prompt_ms": 2856.709,
+          "prompt_per_token_ms": 58.300183673469384,
+          "prompt_per_second": 17.152604623012007,
+          "predicted_n": 46,
+          "predicted_ms": 18283.823,
+          "predicted_per_token_ms": 406.3071777777778,
+          "predicted_per_second": 2.461192060325677
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": true,
+        "tests": [
+          {
+            "correct": true,
+            "actual": 0,
+            "expected": 0
+          },
+          {
+            "correct": true,
+            "actual": 2,
+            "expected": 2
+          },
+          {
+            "correct": true,
+            "actual": 0,
+            "expected": 0
+          },
+          {
+            "correct": true,
+            "actual": 4,
+            "expected": 4
+          }
+        ]
+      },
+      "elapsed_s": 21.4361
+    },
+    {
+      "id": "code-dev-06",
+      "domain": "code",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "Write a Python lambda taking strings s and t and returning True exactly when t is a subsequence of s (characters in order, not necessarily adjacent). Empty t is a subsequence. Use only an expression; no explanation or Markdown."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "lambda",
+        "tests": [
+          {
+            "args": [
+              "abc",
+              ""
+            ],
+            "expected": true
+          },
+          {
+            "args": [
+              "abc",
+              "ac"
+            ],
+            "expected": true
+          },
+          {
+            "args": [
+              "abc",
+              "ca"
+            ],
+            "expected": false
+          },
+          {
+            "args": [
+              "a",
+              "aa"
+            ],
+            "expected": false
+          },
+          {
+            "args": [
+              "banana",
+              "bna"
+            ],
+            "expected": true
+          }
+        ]
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nWrite a Python lambda taking strings s and t and returning True exactly when t is a subsequence of s (characters in order, not necessarily adjacent). Empty t is a subsequence. Use only an expression; no explanation or Markdown.<turn|>\n<|turn>model\n",
+      "answer": "lambda s, t: all(t[i] in s[j:] for i, j in enumerate(range(len(t)) if t else range(1)))",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "lambda s, t: all(t[i] in s[j:] for i, j in enumerate(range(len(t)) if t else range(1)))"
+            }
+          }
+        ],
+        "created": 1794208065,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 37,
+          "prompt_tokens": 93,
+          "total_tokens": 130,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-iXrNh3b193LKZTjmqA4wv07xQnrtrvnx",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 54,
+          "prompt_ms": 2946.191,
+          "prompt_per_token_ms": 54.55909259259259,
+          "prompt_per_second": 18.32875057998616,
+          "predicted_n": 37,
+          "predicted_ms": 14619.345,
+          "predicted_per_token_ms": 406.09291666666667,
+          "predicted_per_second": 2.462490624579966
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": false,
+        "error": "IndexError: string index out of range"
+      },
+      "elapsed_s": 17.7506
+    },
+    {
+      "id": "code-dev-07",
+      "domain": "code",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "Python 3 code: a=[[0]*2]*3; a[1][0]=9; print(sum(row[0] for row in a)). What integer is printed? Return only the integer."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "exact",
+        "expected": "27"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nPython 3 code: a=[[0]*2]*3; a[1][0]=9; print(sum(row[0] for row in a)). What integer is printed? Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "9",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "9"
+            }
+          }
+        ],
+        "created": 1794208071,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 2,
+          "prompt_tokens": 93,
+          "total_tokens": 95,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-x6jkPYSac286barmOMGnw6W9FUYEZGCZ",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 54,
+          "prompt_ms": 5335.972,
+          "prompt_per_token_ms": 98.81429629629629,
+          "prompt_per_second": 10.119993133397253,
+          "predicted_n": 2,
+          "predicted_ms": 419.369,
+          "predicted_per_token_ms": 419.369,
+          "predicted_per_second": 2.384534860707396
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 5.8007
+    },
+    {
+      "id": "code-dev-08",
+      "domain": "code",
+      "request": {
+        "model": "local",
+        "messages": [
+          {
+            "role": "system",
+            "content": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports."
+          },
+          {
+            "role": "user",
+            "content": "Python 3 code: funcs=[lambda x: x+i for i in range(4)]; print(sum(f(10) for f in funcs)). What integer is printed? Return only the integer."
+          }
+        ],
+        "max_tokens": 160,
+        "temperature": 0,
+        "seed": 42,
+        "stream": false,
+        "chat_template_kwargs": {
+          "enable_thinking": false
+        },
+        "thinking_budget_tokens": 0
+      },
+      "rule": {
+        "type": "exact",
+        "expected": "52"
+      },
+      "rendered_prompt": "<|turn>system\nSolve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.<turn|>\n<|turn>user\nPython 3 code: funcs=[lambda x: x+i for i in range(4)]; print(sum(f(10) for f in funcs)). What integer is printed? Return only the integer.<turn|>\n<|turn>model\n",
+      "answer": "30",
+      "finish_reason": "stop",
+      "response": {
+        "choices": [
+          {
+            "finish_reason": "stop",
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "30"
+            }
+          }
+        ],
+        "created": 1794208075,
+        "model": "/workspace/scratch/01602ea7d985/gemma-models/gemma-4-E4B_q4_0-it.gguf",
+        "system_fingerprint": "b12211-7d7f02875",
+        "object": "chat.completion",
+        "usage": {
+          "completion_tokens": 3,
+          "prompt_tokens": 94,
+          "total_tokens": 97,
+          "prompt_tokens_details": {
+            "cached_tokens": 39
+          }
+        },
+        "id": "chatcmpl-uTRXOe5FG9Isp0kI8FyFgxw8dFhj7J12",
+        "timings": {
+          "cache_n": 39,
+          "prompt_n": 55,
+          "prompt_ms": 3257.818,
+          "prompt_per_token_ms": 59.23305454545455,
+          "prompt_per_second": 16.882465502983898,
+          "predicted_n": 3,
+          "predicted_ms": 791.836,
+          "predicted_per_token_ms": 395.918,
+          "predicted_per_second": 2.5257755393793664
+        }
+      },
+      "error": null,
+      "score": {
+        "correct": false
+      },
+      "elapsed_s": 4.063
+    }
+  ],
+  "limitation": "Handcrafted small pilot, not MATH-500/HumanEval or evidence of general ability; CPU only"
+}
