@@ -1,10 +1,7 @@
-name: Korean trends six-hour snapshot
+name: Optional Korean trends snapshot (manual)
 
 on:
   workflow_dispatch:
-  schedule:
-    # 09:23, 15:23, 21:23, 03:23 KST. GitHub schedules may be delayed/skipped.
-    - cron: '23 0,6,12,18 * * *'
 
 permissions:
   contents: read
@@ -15,7 +12,8 @@ concurrency:
 
 jobs:
   collect:
-    # Scheduled updates and manual runs may write only from the default branch.
+    # This Korea-specific collector is optional, never part of the general-search default.
+    # Manual runs may write only from the default branch.
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -70,6 +68,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+# Manual opt-in only; no scheduled Korea-specific collection.
 # No model downloads, GGUF edits, fine-tuning, paid APIs, or article crawling.
 # The automatic GITHUB_TOKEN writes only the validated JSON path above. Protected
 # branch/permission failures remain failures; no force push or bypass is used.
