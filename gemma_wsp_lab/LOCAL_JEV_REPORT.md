@@ -20,7 +20,7 @@
 | --- | ---: | --- | --- |
 | `jev-linux-x64.tar.gz` | 27,185,191 bytes | `1ce77566405514ed2f20d64f8222cf9eba9b714d332f05f6296e0cad84dd7b04` | 일치 |
 | `jevos-v5-openvino-int8.zip` | 629,772,951 bytes | `0a1159c31b9c2abc484af9c866cdcfe5279fdf592b368636625c5a795f970acc` | 일치 |
-| Windows용 `jev-windows-x64.zip` | 19,864,863 bytes (미설치) | `6bbe5344aeb3beabf7b3fb50a459f6ba848e852d5ea192d945b97eed7db7f9eb` | 릴리스 목록 값, 로컬 파일 검증 없음 |
+| Windows용 `jev-windows-x64.zip` | 19,864,863 bytes (미설치) | `6bbe5344aeb3beabf7b3fb50a459f6ba848e852d5ea192d945b97eed7db7f9eb` | 다운로드 후 해시 및 압축 내부 `jev/jev.exe` 구조 확인; Windows 실행 미검증 |
 
 실제 Linux 설치 위치는 작업 환경의 `jev-local/runtime/jev/`. 모델 폴더의 압축 해제 크기는 약 699 MB, 서버 실행 파일과 OpenVINO 의존성도 추가된다. 사용자 Windows PC에 설치된 것은 아니다.
 
@@ -55,7 +55,7 @@ python local_jev_benchmark.py \
 1. https://github.com/feder-cr/jev/releases/download/jevos-v5/jev-windows-x64.zip
 2. https://github.com/feder-cr/jev/releases/download/jevos-v5/jevos-v5-openvino-int8.zip
 
-PowerShell에서 `Get-FileHash` 결과를 위 릴리스의 SHA-256과 대조한 뒤, Windows ZIP의 `jev/` 폴더에 모델 ZIP의 `model/` 폴더를 넣는다.
+PowerShell에서 `Get-FileHash` 결과를 위 릴리스의 SHA-256과 대조한 뒤, Windows ZIP의 `jev/` 폴더에 모델 ZIP의 `model/` 폴더를 넣는다. [`install_local_jev_windows.ps1`](install_local_jev_windows.ps1)은 이 다운로드·해시 검사·압축 해제를 자동화하고 기존 설치 디렉터리가 있으면 덮어쓰지 않는다.
 
 ```powershell
 cd path\to\jev
