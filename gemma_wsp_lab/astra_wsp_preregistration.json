@@ -1,0 +1,12 @@
+{
+  "frozen_before_first_inference": true,
+  "model_source_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "suite": "original, handcrafted 16-item development and 16-item held-out pilot; NOT MATH-500/HumanEval",
+  "sampling": {"temperature": 0, "seed": 42, "max_tokens": 160, "thinking": false},
+  "system_prompt": "Solve the requested math or Python task accurately. Return only the requested answer, without explanation or Markdown. Python lambda expressions may use ordinary Python built-ins but no imports.",
+  "candidate_budget": "At most two hand-reasoned FFN-up channel-damping candidates; at most four channels each, factor 0.75 or 0.875. No gradients, optimizer, fitting, output-head/tokenizer edits, or knowledge injection.",
+  "selection": "Actual development-only intermediate activations and direct logit contribution may nominate channels. A forward causal damping check must precede the physical weight edit. Directional attribution alone is not causal evidence.",
+  "holdout": "Never run holdout or use its outputs for channel/dose selection. Select one candidate on development, then run one paired held-out check. No changes after observing holdout.",
+  "promotion_gate": "No deployment claim from this small pilot. A candidate must improve development correctness and held-out correctness with no category regression; even passing is exploratory and requires independent larger evaluation and target GPU checks.",
+  "stop": "If no repeatable localized defect or causal benefit is found, preserve official original and explicitly report no demonstrated improvement. Do not invent a weight edit merely to create a different hash."
+}
