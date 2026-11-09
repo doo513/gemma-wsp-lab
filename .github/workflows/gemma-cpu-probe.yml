@@ -1,0 +1,113 @@
+name: Gemma E4B real CPU generation baseline
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gemma-e4b-cpu-probe-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  baseline:
+    name: Pinned GGUF and pinned llama.cpp; 8 short cases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      HF_HOME: /tmp/gemma-hf-cache
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - name: Check out source code without stored credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run deterministic local tests
+        run: python -m unittest discover -s gemma_wsp_lab/tests -v
+        env:
+          PYTHONPATH: gemma_wsp_lab
+
+      - name: Check CPU runner resources
+        run: |
+          df -h "${RUNNER_TEMP}"
+          free -h
+          nproc
+          python -c 'import shutil,os,sys; x=shutil.disk_usage(os.environ["RUNNER_TEMP"]).free; print("disk_free_bytes",x); sys.exit(0 if x>=8_000_000_000 else 1)'
+
+      - name: Download official verified E4B QAT Q4_0 text model
+        run: |
+          python -m pip install --disable-pip-version-check 'huggingface_hub>=0.35,<2'
+          mkdir -p "${RUNNER_TEMP}/gemma-download"
+          python gemma_wsp_lab/download_model.py --size e4b --local-dir "${RUNNER_TEMP}/gemma-download" --sha256 \
+            --revision 4b4a2c1d584be7264f87aac328a1bc739ce81b6c
+
+      - name: Download pinned official llama.cpp CPU release with matching SHA-256
+        shell: bash
+        run: |
+          set -euo pipefail
+          release=b12211
+          archive="llama-${release}-bin-ubuntu-x64.tar.gz"
+          curl --fail --location --retry 3 --max-time 240 \
+            "https://github.com/ggml-org/llama.cpp/releases/download/${release}/${archive}" \
+            --output "${RUNNER_TEMP}/${archive}"
+          echo "962924b5431bc1237a9e5d26ba072d37b6fe05f79b495206e7ff6134887624c5  ${RUNNER_TEMP}/${archive}" | sha256sum --check
+          mkdir -p "${RUNNER_TEMP}/llama-cpu"
+          tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/llama-cpu"
+          server="$(find "${RUNNER_TEMP}/llama-cpu" -type f -name llama-server -print -quit)"
+          test -n "$server"
+          echo "LLAMA_SERVER=${server}" >> "$GITHUB_ENV"
+          echo "LLAMA_LIB_DIR=$(dirname "$server")" >> "$GITHUB_ENV"
+          export LD_LIBRARY_PATH="$(dirname "$server"):${RUNNER_TEMP}/llama-cpu/lib:${LD_LIBRARY_PATH:-}"
+          "$server" --version
+
+      - name: Generate real Korean daily-assistant baseline answers
+        shell: bash
+        run: |
+          set -euo pipefail
+          model="${RUNNER_TEMP}/gemma-download/gemma-4-E4B_q4_0-it.gguf"
+          export LD_LIBRARY_PATH="${LLAMA_LIB_DIR}:${RUNNER_TEMP}/llama-cpu/lib:${LD_LIBRARY_PATH:-}"
+          python gemma_wsp_lab/cpu_probe.py \
+            --model "$model" \
+            --server "${LLAMA_SERVER}" \
+            --suite gemma_wsp_lab/benchmark/cpu_probe.jsonl \
+            --outdir "${RUNNER_TEMP}/gemma-probe" \
+            --expected-sha256 676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee \
+            --max-tokens 64 --ctx-size 2048 --threads 2
+
+      - name: Summarize actual CPU outcomes
+        if: success()
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          folder = pathlib.Path(os.environ['RUNNER_TEMP'])/'gemma-probe'
+          report = json.loads((folder/'cpu_baseline.json').read_text())
+          env = json.loads((folder/'cpu_environment.json').read_text())
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as fh:
+              fh.write('## CPU inference only — not a weight improvement or 8GB GPU benchmark\n\n')
+              fh.write(f"- Official SHA256: `{env['model_sha256']}`\n")
+              fh.write(f"- Pinned engine executable SHA256: `{env['llama_server_sha256']}`\n")
+              fh.write(f"- Cold startup: {env['server_startup_seconds']}s; total: {env['total_seconds']}s\n")
+              for group, stats in report['summary'].items():
+                  fh.write(f"- {group}: {stats['completed']}/{stats['cases']} completed, auto-accuracy {stats['auto_accuracy']}\n")
+              fh.write('\nThe fixture suite is tiny and publicly known. Results require human review.\n')
+          PY
+
+      - name: Save small CPU outputs only (never model or executables)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gemma-e4b-cpu-baseline
+          path: |
+            ${{ runner.temp }}/gemma-probe/cpu_baseline.json
+            ${{ runner.temp }}/gemma-probe/cpu_environment.json
+          retention-days: 1
+          if-no-files-found: error
