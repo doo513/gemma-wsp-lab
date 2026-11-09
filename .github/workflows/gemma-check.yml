@@ -28,7 +28,7 @@ jobs:
     env:
       PYTHONPATH: gemma_wsp_lab
       HF_HUB_DISABLE_TELEMETRY: "1"
-      HF_HOME: ${{ runner.temp }}/hf-cache
+      HF_HOME: /tmp/gemma-hf-cache
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
       - name: Check out source only
