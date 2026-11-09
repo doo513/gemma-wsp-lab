@@ -1,4 +1,4 @@
-# Gemma Daily Lab — 8GB VRAM 일상 비서 실험 키트 (v2)
+# Gemma Daily Lab — 8GB VRAM 일상 비서와 한국 트렌드 동향 갱신 실험 키트 (v3)
 
 **목표:** 한글 일상 대화에서 짧은 응답을 빠르게 시작하고, 최신 정보에만 검색을 붙이며,
 복잡한 질문에서만 추가 추론을 쓰는 개인용 로컬 비서. CTF·코드 문제 해결은 최적화 목표가 아닙니다.
@@ -7,8 +7,10 @@
 >
 > - Astra Max / Sol 6.1 Max / Terra 6.1 Ultra의 독립 설계·비판 검토를 반영했습니다.
 > - Python 구성품의 단위·모의 HTTP 통합 테스트는 통과했습니다.
-> - **실제 Gemma 모델 본체는 이 실행 환경의 Hugging Face 연결 제한으로 다운로드하지 못했습니다.**
->   모델 가중치·8GB GPU 실측·실제 답변 품질 평가 결과는 이 압축 파일에 없습니다.
+> - **공식 Gemma 4 E4B QAT Q4_0 모델(5,154,941,280바이트)을 GitHub Actions CPU 러너에 실제 다운로드·해시 검증하고 추론했습니다.**
+>   개발용 8문항에서 실행 성공 8/8, 자동채점 가능한 정확 응답 6/6이었습니다.
+>   [실행 기록](https://github.com/doo513/gemma-wsp-lab/actions/runs/42553779459) · [상세 보고서](CPU_BASELINE_REPORT.md).
+>   **이 수치는 CPU 기능 확인으로, 8GB GPU 측정이나 일반 능력 비교가 아닙니다.**
 > - 기존에 제공된 `mmproj-gemma-4-12B-it-QAT-BF16.gguf`는 이미지 관련 **projection 모델**이며,
 >   일상 대화용 12B 모델 본체가 아닙니다.
 > - **프론티어 모델 수준의 품질이나 응답 속도는 아직 달성·검증되지 않았습니다.**
@@ -87,7 +89,9 @@ python daily_assistant.py --search auto --stats
 나 > 최신 Gemma 업데이트 알려줘      # 최신성 신호 -> 검색 시도
 나 > /search 지금 환율 관련 뉴스 찾아줘  # 검색 강제
 나 > /local 대화하듯이 조언해줘      # 검색 금지
-나 > /think 이직과 대학원 장단점을 조건별로 비교해줘  # 추론 모드 요청
+나 > 요즘 한국에서 화제인 주제 3개 알려줘  # 24시간 이내 한국 RSS 인덱스에서 검색
+나 > /think 이직과 대학원 장단점을 조건별로 비교해줘  # 가벼운 추론 모드
+나 > /deep 이직·대학원 선택의 불확실성과 반례도 검토해줘 # 깊은 추론 요청
 나 > /quit
 ```
 
@@ -98,13 +102,16 @@ python daily_assistant.py --search auto --stats
 - 검색 실패: 실패 사유를 모델에 전달하고 **최신 사실을 확인했다고 주장하지 않게** 구성했습니다.
   특히 위키백과만 설정된 경우 날씨·환율·최신 뉴스 요청은 **검증 불가**로 처리합니다.
 - 결과 하단의 검색 번호와 URL은 반환된 발췌자료의 출처입니다. 원문과 일치하는지는 **별도 확인이 필요**합니다.
-- `/think`는 샘플링/템플릿 모드 요청입니다. 프론티어 모델 수준의 추론 능력을 새로 만들지는 않습니다.
+- `/think`는 가벼운 사고 요청, `/deep`는 깊은 사고 요청(기본 최대 1,024토큰)입니다.
+  실제 Gemma 4의 사고 토큰 출력을 지원하는 서버가 필요하며, 더 느려지고 답변이 길어질 수 있습니다.
+  **프론티어 모델 수준의 추론 능력을 새로 만드는 기능은 아닙니다.**
 
 ### 검색 제공자 — 정확한 기능 차이
 
 | 설정 | 가능한 범위 | 추가 준비 |
 |---|---|---|
-| `--provider auto` | SearXNG 설정 시 우선 사용 → Brave 키 → 그 외 한국어 위키백과 | 없음(위키백과만 사용하면 무료) |
+| `--provider auto` | SearXNG 설정 시 우선 사용 → Brave 키 → 한국 최신 트렌드 질문은 갱신된 RSS 인덱스 → 그 외 한국어 위키백과 | 트렌드 질문에는 유효한 인덱스 필요 |
+| `--provider trends` | 한국 관련 검색 관심도와 뉴스 제목의 유한한 RSS 스냅샷; **전체 웹·사실검증 아님** | `python korean_trends.py refresh --out data/korean-trends.json` |
 | `--provider wikipedia` | 한국어 위키백과 항목·요약; 실시간 뉴스/환율/가격 **불가** | 없음 |
 | `--provider searxng` | 설정한 SearXNG 인스턴스에 따라 일반 웹 검색 | 신뢰 가능한 서버, JSON 출력 활성화, `SEARXNG_URL` |
 | `--provider brave` | Brave Web Search API의 일반 웹 검색 | 개인 API 키 `BRAVE_SEARCH_API_KEY`, 제공 조건에 따른 비용 가능 |
@@ -120,6 +127,26 @@ python daily_assistant.py --provider searxng --search auto --stats
 **주의:** 검색 사이트의 내용은 신뢰되지 않는 데이터입니다. 도구가 제공한 요약만으로는
 사실 여부·날짜·출처의 품질을 보증할 수 없습니다. 제공자 API가 자동 생성한 발췌문에
 프롬프트 인젝션 지시가 섞일 수 있다는 점도 고려해야 합니다.
+
+### 한국 최신 트렌드 갱신
+
+```powershell
+# Google 트렌드 대한민국 + 연합뉴스 RSS 등, 고정 출처의 날짜 표시 정보만 보관
+python korean_trends.py sources
+python korean_trends.py refresh --out data/korean-trends.json
+python korean_trends.py query --index data/korean-trends.json --query "요즘 한국에서 뭐가 유행하나요?"
+
+# Gemma 서버가 실행 중이면 실제 검색 자료를 모델의 근거로 전달
+python daily_assistant.py --provider trends --stats
+```
+
+- GitHub Actions의 **주기적 RSS 수집**이 성공하면 저장소의 `gemma_wsp_lab/data/korean-trends.json`이 갱신되도록 구성합니다.
+  로컬에서는 `git pull`로 최신 파일을 가져오거나 `refresh`를 직접 실행해야 합니다.
+- 기본 24시간보다 오래된 자료는 최신 근거로 사용하지 않습니다. 피드 장애·갱신 실패·검색어 불일치 시 명시적으로 자료 부족을 알립니다.
+- Google의 급상승 관심도는 전체 국민의 관심사를 대표하는 여론조사가 아니며,
+  RSS 기사 제목·요약만으로 내용의 참/거짓을 확정할 수 없습니다.
+- 수집은 **가중치 학습이 아니며**, 모델이 스스로 인터넷에 상시 접속해 생각하는 것도 아닙니다.
+  일상 대화는 추가 검색 없이 빠르게 답하고 최신성이 필요한 요청만 외부 근거를 참조합니다.
 
 ## 4. 속도·품질 A/B/C 실험
 
