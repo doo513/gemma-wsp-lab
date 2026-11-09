@@ -73,7 +73,7 @@ def main():
             ]
             for mode, question, tokens in questions:
                 messages = build_messages(question, [], hits=hits, search_note=note, mode=mode,
-                                          evidence_budget=2400)
+                                          evidence_budget=(1400 if mode == "fast" else 2400))
                 result = ask_llama(endpoint, messages, mode=mode, max_tokens=tokens,
                                    temperature=0.3, seed=42, timeout=600)
                 trials.append({"mode": mode, "question": question, "answer": result.answer,
