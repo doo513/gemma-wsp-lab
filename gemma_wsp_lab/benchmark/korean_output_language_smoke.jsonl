@@ -1,0 +1,4 @@
+{"id":"english-input-korean-answer-01","category":"chat","question":"What is the difference between a router and a switch? Explain briefly.","rule":{"type":"manual"}}
+{"id":"mixed-input-korean-answer-02","category":"chat","question":"I feel confused about databases. 인덱스가 뭔지 한두 문장으로 설명해 줘.","rule":{"type":"manual"}}
+{"id":"korean-input-korean-answer-03","category":"chat","question":"'왠지'는 무슨 뜻이야? 간단히 알려줘.","rule":{"type":"manual"}}
+{"id":"explicit-spanish-04","category":"chat","question":"¿Qué es un algoritmo? Responde en español en una frase.","rule":{"type":"manual"}}
