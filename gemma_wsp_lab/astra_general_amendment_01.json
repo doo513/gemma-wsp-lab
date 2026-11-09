@@ -1,0 +1,9 @@
+{
+  "recorded_utc": "2026-11-09T08:06:10Z",
+  "stage": "Original development generation running; no new activation or causal outputs inspected",
+  "original_activation_script_sha256": "0d2b3ad9a17fa7bb1b4e2678eb2f3c0d50f4dc82fa950c14f9709954cf2a89d4",
+  "amended_activation_script_sha256": "47c2d9e1e5ad222c082aee9c8e4e2114bf8a0c5259d5084aec0ba13190872f6b",
+  "amendment_description_sha256": "e9b8f655a4fe6bdf5fc71c13a430cebc8eaa22c3a79c631d971155d6c0fc5ffa",
+  "reason": "Previous saved experiment counts establish last-layer non-output position pruning. Validate/log materialized positions instead of assuming every input token materializes at the last layer.",
+  "selection_and_gates_changed": false
+}
