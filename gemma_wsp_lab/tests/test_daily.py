@@ -4,8 +4,9 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from daily_assistant import SearchHit, build_messages, choose_provider, fetch_sources, format_evidence, needs_search, parse_sse_lines, safe_text, safe_url
+from daily_assistant import SearchHit, ask_llama, build_messages, choose_provider, fetch_sources, format_evidence, needs_search, parse_sse_lines, safe_text, safe_url
 from daily_bench import grade, percentile, read_cases, sha256_json, summarise
 
 
@@ -16,6 +17,8 @@ class TestDailyAssistant(unittest.TestCase):
         self.assertFalse(needs_search("안녕 반가워", "auto"))
         self.assertFalse(needs_search("오늘 좀 힘들어. 이야기해줘", "auto"))
         self.assertTrue(needs_search("오늘 뉴스 찾아줘", "auto"))
+        self.assertTrue(needs_search("요즘 한국에서 뭐가 유행해?", "auto"))
+        self.assertTrue(needs_search("국내 최신 트렌드", "auto"))
         self.assertTrue(needs_search("오늘 서울 기온은 몇 도야?", "auto"))
 
     def test_encyclopedia_not_presented_as_live_web_search(self):
@@ -54,6 +57,29 @@ class TestDailyAssistant(unittest.TestCase):
         self.assertNotIn("hidden", result.answer)
         self.assertEqual(result.usage["completion_tokens"], 5)
 
+    def test_reasoning_depth_request_payload(self):
+        class StubResponse:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def __iter__(self):
+                return iter([b'data: {"choices":[{"delta":{"content":"ok"}}]}\n', b'data: [DONE]\n'])
+
+        requests = []
+
+        def fake_urlopen(request, timeout=None):
+            requests.append(json.loads(request.data))
+            return StubResponse()
+
+        with mock.patch("daily_assistant.urllib.request.urlopen", side_effect=fake_urlopen):
+            for mode in ("fast", "reason", "deep"):
+                self.assertEqual(ask_llama("http://127.0.0.1:8080", [{"role":"user","content":"질문"}], mode=mode).answer, "ok")
+        self.assertEqual([r["reasoning_effort"] for r in requests], ["none", "low", "high"])
+        self.assertEqual([r["chat_template_kwargs"]["enable_thinking"] for r in requests], [False, True, True])
+
     def test_benchmark_inputs_and_scoring(self):
         path = Path(__file__).resolve().parent.parent / "benchmark" / "daily_dev.jsonl"
         cases = read_cases(path)
@@ -64,6 +90,18 @@ class TestDailyAssistant(unittest.TestCase):
         self.assertTrue(grade("10:25", {"type": "exact", "expected": "10:25"}))
         self.assertNotEqual(sha256_json(cases), sha256_json(cases[:-1]))
         self.assertEqual(percentile([1, 2, 3], 0.5), 2)
+
+    def test_failed_auto_grade_case_is_scored_wrong(self):
+        rows = [
+            {"category": "search", "auto_gradeable": True, "auto_correct": True,
+             "error": None, "ttft_s": 0.1, "elapsed_s": 1.0},
+            {"category": "search", "auto_gradeable": True, "auto_correct": None,
+             "error": "timeout", "ttft_s": None, "elapsed_s": None},
+        ]
+        scores = summarise(rows)["search"]
+        self.assertEqual(scores["errored"], 1)
+        self.assertEqual(scores["auto_graded"], 2)
+        self.assertEqual(scores["auto_accuracy"], 0.5)
 
 
 if __name__ == "__main__":
