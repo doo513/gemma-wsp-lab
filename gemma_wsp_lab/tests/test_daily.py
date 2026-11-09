@@ -37,6 +37,22 @@ class TestDailyAssistant(unittest.TestCase):
         sys_prompt = build_messages("이거 맞는 말이야?", [], hits=[], search_note="")[0]["content"]
         self.assertIn("국립국어원", sys_prompt)
 
+    def test_korean_output_with_selectable_private_reasoning_language(self):
+        fast = build_messages("Explain hashing", [], hits=[], search_note="", mode="fast")[0]["content"]
+        self.assertIn("답변의 기본 언어는 한국어", fast)
+        self.assertNotIn("prefer English in your private reasoning", fast)
+        deep = build_messages("수학 문제를 풀어줘", [], hits=[], search_note="", mode="deep")[0]["content"]
+        self.assertIn("prefer English in your private reasoning", deep)
+        self.assertIn("final user-visible answer in Korean", deep)
+        korean = build_messages("알고리즘 설명", [], hits=[], search_note="", mode="reason",
+                                reasoning_language="korean")[0]["content"]
+        self.assertIn("중간 사고 과정도 한국어", korean)
+        automatic = build_messages("알고리즘 설명", [], hits=[], search_note="", mode="reason",
+                                   reasoning_language="auto")[0]["content"]
+        self.assertIn("정확한 언어를 스스로 선택", automatic)
+        with self.assertRaises(ValueError):
+            build_messages("질문", [], hits=[], search_note="", reasoning_language="french")
+
     def test_encyclopedia_not_presented_as_live_web_search(self):
         # Must not even issue a network request in these cases.
         for question in ("오늘 환율 얼마야", "최신 뉴스 검색", "지금 서울 날씨"):
