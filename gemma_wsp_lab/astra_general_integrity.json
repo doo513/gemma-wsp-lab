@@ -1,0 +1,133 @@
+{
+  "verified_utc": "2026-11-09T08:19:45.325816+00:00",
+  "all_frozen_files_verified_with_versioned_amendment": true,
+  "frozen_hashes": {
+    "astra_general_suite.py": "f1807c4d19716db8bba16a8c50b9f8ced126b7baa0b99ba80c821fffad1730d5",
+    "astra_general_benchmark.py": "2374a1474fbbb2d8c65040cab1e5dd7509f110358cb036d439cc866a84892e83",
+    "astra_general_activation.py": "47c2d9e1e5ad222c082aee9c8e4e2114bf8a0c5259d5084aec0ba13190872f6b",
+    "astra_general_protocol.md": "a07d595f8bc50ee6c3a8d145848d214dc2983ad88f4cdff386cd14d86154e735",
+    "astra_general_suites/dev.jsonl": "301326a0536712f5ee075dec80d5f0759efac02aac10b19b86b33ac6c2c0f360",
+    "astra_general_suites/holdout.jsonl": "cdc7465a6d7438c6d5aa1d10cedef3acf723f96604769affcc840d0fa2fcf573"
+  },
+  "source_model_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "original_model_unchanged": true,
+  "scores_and_selection_reproduced": true,
+  "strict_baseline": {
+    "logic": {
+      "n": 8,
+      "correct": 3,
+      "errors": 0,
+      "truncated": 0
+    },
+    "quant": {
+      "n": 8,
+      "correct": 3,
+      "errors": 0,
+      "truncated": 0
+    },
+    "code": {
+      "n": 8,
+      "correct": 0,
+      "errors": 0,
+      "truncated": 0
+    },
+    "causal": {
+      "n": 8,
+      "correct": 7,
+      "errors": 0,
+      "truncated": 0
+    },
+    "all": {
+      "n": 32,
+      "correct": 13,
+      "errors": 0,
+      "truncated": 0
+    }
+  },
+  "capitalization_only_failures": [
+    "logic-dev-08",
+    "causal-dev-07"
+  ],
+  "case_insensitive_sensitivity_correct": 15,
+  "probe_server_disagreement_ids": [
+    "quant-dev-07"
+  ],
+  "observations": 32,
+  "causal_forward_evaluations": 160,
+  "hypothesis_groups": 3,
+  "matched_control_groups": 1,
+  "causal_summaries": [
+    {
+      "layer": 35,
+      "control": false,
+      "passes_discrete_gate": false,
+      "fixed_ids": [
+        "quant-dev-02"
+      ],
+      "lost_ids": [],
+      "server_failed_fix_ids": [
+        "quant-dev-02"
+      ],
+      "fixed_domains": [
+        "quant"
+      ],
+      "net_discrete_fixes": 1,
+      "mean_margin_change": 0.17807534337043762,
+      "changed_top_ids": [
+        "logic-dev-03",
+        "quant-dev-02"
+      ]
+    },
+    {
+      "layer": 38,
+      "control": false,
+      "passes_discrete_gate": false,
+      "fixed_ids": [
+        "logic-dev-01"
+      ],
+      "lost_ids": [],
+      "server_failed_fix_ids": [
+        "logic-dev-01"
+      ],
+      "fixed_domains": [
+        "logic"
+      ],
+      "net_discrete_fixes": 1,
+      "mean_margin_change": 0.23524439334869385,
+      "changed_top_ids": [
+        "logic-dev-01"
+      ]
+    },
+    {
+      "layer": 41,
+      "control": false,
+      "passes_discrete_gate": false,
+      "fixed_ids": [],
+      "lost_ids": [],
+      "server_failed_fix_ids": [],
+      "fixed_domains": [],
+      "net_discrete_fixes": 0,
+      "mean_margin_change": 0.34538573026657104,
+      "changed_top_ids": [
+        "code-dev-05"
+      ]
+    },
+    {
+      "layer": 38,
+      "control": true,
+      "passes_discrete_gate": false,
+      "fixed_ids": [],
+      "lost_ids": [],
+      "server_failed_fix_ids": [],
+      "fixed_domains": [],
+      "net_discrete_fixes": 0,
+      "mean_margin_change": -0.01162707805633545,
+      "changed_top_ids": []
+    }
+  ],
+  "mechanical_physical_candidate_gate": false,
+  "effective_gate_after_capitalization_veto": false,
+  "full_answer_generations": 32,
+  "holdout_outputs_queried": false,
+  "warning": "Provenance and negative-result integrity check; never an improvement claim"
+}
