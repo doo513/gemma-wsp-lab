@@ -1,0 +1,12 @@
+{
+  "experiment_id": "gemma4-first-evidence-based-edit",
+  "hypothesis": "TODO: 실측된 반복/형식오류가 특정 다운프로젝션 회로에 의해 증폭된다는 가설",
+  "diagnostic_evidence": "TODO: layer/column/activation 진단 결과, base SHA256, dev 사례 및 실패 재현 기록",
+  "edit": {
+    "type": "project_out",
+    "tensor": "blk.0.ffn_down.weight",
+    "columns": [0],
+    "strength": 0.25,
+    "direction_file": "measured_direction.json"
+  }
+}

@@ -1,0 +1,115 @@
+name: Gemma 4 GGUF download and validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Official Gemma 4 QAT text backbone (one model per run)"
+        type: choice
+        required: true
+        default: e4b
+        options:
+          - e2b
+          - e4b
+          - 12b
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gemma-download-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    name: Download, verify, and inspect official GGUF
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PYTHONPATH: gemma_wsp_lab
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      HF_HOME: ${{ runner.temp }}/hf-cache
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - name: Check out source only
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Use Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests before downloading gigabytes
+        run: python -m unittest discover -s gemma_wsp_lab/tests -v
+
+      - name: Install official Hugging Face downloader
+        run: python -m pip install --disable-pip-version-check 'huggingface_hub>=0.35,<2'
+
+      - name: Check temporary disk space
+        shell: bash
+        run: |
+          df -h "${RUNNER_TEMP}"
+          python -c 'import shutil,os,sys; free=shutil.disk_usage(os.environ["RUNNER_TEMP"]).free; print(f"Free temp bytes: {free}"); sys.exit(0 if free>=8_000_000_000 else 1)'
+
+      - name: Download and SHA-256 check official text model
+        shell: bash
+        run: |
+          mkdir -p "${RUNNER_TEMP}/gemma-download"
+          python gemma_wsp_lab/download_model.py \
+            --size "${{ inputs.model }}" \
+            --local-dir "${RUNNER_TEMP}/gemma-download" \
+            --sha256
+
+      - name: Check GGUF metadata without loading the model
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          folder = pathlib.Path(os.environ["RUNNER_TEMP"]) / "gemma-download"
+          receipt = json.loads((folder / "download_receipt.json").read_text(encoding="utf-8"))
+          result = subprocess.run(
+              [sys.executable, "gemma_wsp_lab/wsp_lab.py", "inspect", "--model", receipt["path"], "--limit", "5"],
+              capture_output=True, text=True, check=True,
+          )
+          inspection = json.loads(result.stdout)
+          if inspection["architecture"] == "clip" or inspection["tensor_count"] < 100:
+              raise SystemExit("Refusing a projector/tiny GGUF instead of the language model")
+          (folder / "gguf_inspection.json").write_text(
+              json.dumps(inspection, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+          )
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(
+                  "## Official Gemma GGUF inspection\n\n"
+                  f"- Model: `{receipt['model']}`\n"
+                  f"- Revision: `{receipt['revision']}`\n"
+                  f"- File size: `{receipt['size_bytes']}` bytes\n"
+                  f"- SHA-256: `{receipt['sha256']}`\n"
+                  f"- Published SHA-256 matched: `{receipt['verified_file_content']}`\n"
+                  f"- Architecture: `{inspection['architecture']}`\n"
+                  f"- Tensors: `{inspection['tensor_count']}`\n\n"
+                  "**No GPU benchmark or weight improvement was performed.**\n"
+              )
+          print(json.dumps({
+              "model": receipt["model"], "bytes": receipt["size_bytes"],
+              "sha256": receipt["sha256"], "published_hash_verified": receipt["verified_file_content"],
+              "architecture": inspection["architecture"], "tensor_count": inspection["tensor_count"],
+          }, indent=2))
+          PY
+
+      - name: Upload small receipts, never model weights
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gemma-${{ inputs.model }}-inspection
+          path: |
+            ${{ runner.temp }}/gemma-download/download_receipt.json
+            ${{ runner.temp }}/gemma-download/gguf_inspection.json
+          retention-days: 1
+          if-no-files-found: error
