@@ -1,0 +1,23 @@
+{
+  "frozen_utc": "2026-11-09T08:03:50Z",
+  "status_at_registration": "No new original, candidate, or held-out inference has run",
+  "source_model_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "llama_server_sha256": "8afc02770c629ac70518a73a61cc20eaf425b4f3f5510a5f961a8094471bae0c",
+  "probe_library_sha256": "6bacdf62dc2050b04e84b91b9537ed7cc5e51167c2d2a93a3b210dd510972e83",
+  "frozen_files_sha256": {
+    "astra_general_suite.py": "f1807c4d19716db8bba16a8c50b9f8ced126b7baa0b99ba80c821fffad1730d5",
+    "astra_general_benchmark.py": "2374a1474fbbb2d8c65040cab1e5dd7509f110358cb036d439cc866a84892e83",
+    "astra_general_activation.py": "0d2b3ad9a17fa7bb1b4e2678eb2f3c0d50f4dc82fa950c14f9709954cf2a89d4",
+    "astra_general_protocol.md": "a07d595f8bc50ee6c3a8d145848d214dc2983ad88f4cdff386cd14d86154e735",
+    "astra_general_suites/dev.jsonl": "301326a0536712f5ee075dec80d5f0759efac02aac10b19b86b33ac6c2c0f360",
+    "astra_general_suites/holdout.jsonl": "cdc7465a6d7438c6d5aa1d10cedef3acf723f96604769affcc840d0fa2fcf573"
+  },
+  "suite": {"dev": 32, "holdout": 32, "domains": ["logic", "quant", "code", "causal"], "per_domain_per_split": 8, "independence": "in-family procedural and hand-authored pilot; not representative"},
+  "sampler": {"temperature": 0, "seed": 42, "max_tokens": 128, "thinking": false, "ctx_size": 2048, "threads": 2, "batch": 128, "ubatch": 64},
+  "hypotheses": {"layers": [35, 38, 41], "channels_per_layer": 16, "factor": 0, "maximum_groups": 3, "maximum_controls": 1, "maximum_physical_candidates": 1},
+  "causal_gate": {"minimum_server_failed_discrete_fixes": 2, "minimum_fixed_domains": 2, "maximum_discrete_regressions": 0, "minimum_net_fixes": 2, "must_strictly_exceed_control_net_fixes": true},
+  "dev_full_answer_gate": {"minimum_net_fixes": 3, "minimum_improved_domains": 2, "maximum_domain_net_regressions": 0},
+  "holdout_promotion_gate": {"minimum_net_fixes": 6, "one_sided_paired_sign_test_max_p": 0.05, "minimum_improved_domains": 3, "maximum_domain_net_regressions": 0, "maximum_request_errors": 0, "maximum_truncations": 0, "maximum_korean_smoke_regressions": 0},
+  "stop_rule": "If no causal group passes, no physical model is constructed and holdout is not queried. Margin shifts alone do not pass. No channel or factor refinement after causal outputs.",
+  "scope": "Direct weight-space hypothesis only; no gradients, training, optimizer, adapters or production-time steering. A pilot pass would not establish general reasoning improvement."
+}
