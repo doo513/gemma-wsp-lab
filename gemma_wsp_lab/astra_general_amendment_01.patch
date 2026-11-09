@@ -1,0 +1,15 @@
+--- a/astra_general_activation.py
++++ b/astra_general_activation.py
+@@ -175,2 +175,10 @@
+-                if result["actual_intervened_activation_values"] != len(row["tokens"])*CHANNEL_COUNT:
+-                    raise ValueError("Intervention did not affect every selected token/channel exactly once")
++                changes = result["actual_intervened_activation_values"]
++                # The engine may prune non-output positions in the final layer.
++                # The unchanged C++ callback loops over every materialized
++                # position and all selected channels; it records one change
++                # per position/channel. Do not mistake pruned tokens for a
++                # missing intervention. See preregistration amendment 1.
++                if changes < CHANNEL_COUNT or changes > len(row["tokens"])*CHANNEL_COUNT or changes % CHANNEL_COUNT:
++                    raise ValueError("Invalid materialized-position/channel intervention count")
++                result["materialized_positions_intervened"] = changes//CHANNEL_COUNT
++                result["input_token_count"] = len(row["tokens"])
