@@ -244,6 +244,13 @@ python -m py_compile daily_assistant.py daily_bench.py download_model.py wsp_lab
 
 ### 출처 (1차 자료)
 
+2026-11-09 추가 검증: [한국어 출력·영어 사고 선호·Astra Max WSP 실제 시험 보고서](VERIFICATION_2026-11-09.md),
+[Astra Max 가중치 직접 변경 결과](astra_wsp_actual_report.md)를 참고하세요.
+실제 가중치 패치 후보는 **개발·미사용 32문항의 출력이 원본과 동일**해 채택하지 않았습니다.
+영어 사고는 지시로 유도할 뿐 실제 영어 재학습이나 사고 언어 고정이 아닙니다.
+국립국어원 근거 사본을 특정 어휘 질문에 연결해 발견된 오류 하나를 수정했고,
+일상 검색의 지역 제한은 없습니다. **CPU 추론 속도는 아직 실사용 목표에 미달**했습니다.
+
 - [Google Gemma 4 공식 자료](https://ai.google.dev/gemma/docs/core)
 - [공식 E4B 모델 카드](https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf)
 - [공식 llama.cpp 서버](https://github.com/ggml-org/llama.cpp/tree/master/tools/server)
