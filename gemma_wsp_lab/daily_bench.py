@@ -76,11 +76,13 @@ def summarise(rows):
         if not current:
             continue
         measured = [r for r in current if r["error"] is None]
-        judged = [r for r in measured if r["auto_correct"] is not None]
+        # Score failed/errored auto-gradeable cases as incorrect, not silently
+        # discard them: exclusion would reward a model that fails harder items.
+        judged = [r for r in current if r.get("auto_gradeable", r["auto_correct"] is not None)]
         out[category] = {
             "cases": len(current), "completed": len(measured), "errored": len(current) - len(measured),
             "auto_graded": len(judged),
-            "auto_accuracy": round(sum(r["auto_correct"] for r in judged) / len(judged), 4) if judged else None,
+            "auto_accuracy": round(sum(r["auto_correct"] is True for r in judged) / len(judged), 4) if judged else None,
             "ttft_visible_p50_s": percentile([r["ttft_s"] for r in measured if r["ttft_s"] is not None], 0.5),
             "ttft_visible_p95_s": percentile([r["ttft_s"] for r in measured if r["ttft_s"] is not None], 0.95),
             "wall_p50_s": percentile([r["elapsed_s"] for r in measured], 0.5),
@@ -111,12 +113,14 @@ def run(args):
                      "prompt_hash": prompt_hash, "answer": output.answer,
                      "ttft_s": output.ttft_s, "elapsed_s": round(output.elapsed_s, 4),
                      "finish_reason": output.finish_reason, "server_timings": output.timings,
-                     "usage": output.usage, "auto_correct": grade(output.answer, c["rule"]), "error": None}
+                     "usage": output.usage, "auto_gradeable": c["rule"]["type"] != "manual",
+                     "auto_correct": grade(output.answer, c["rule"]), "error": None}
         except Exception as exc:
             entry = {"id": c["id"], "category": c["category"], "input_hash": sha256_json(c),
                      "prompt_hash": prompt_hash, "answer": "", "ttft_s": None,
                      "elapsed_s": None, "finish_reason": None, "server_timings": {},
-                     "usage": {}, "auto_correct": None, "error": f"{type(exc).__name__}: {exc}"}
+                     "usage": {}, "auto_gradeable": c["rule"]["type"] != "manual",
+                     "auto_correct": None, "error": f"{type(exc).__name__}: {exc}"}
         rows.append(entry)
         print(f"{pos}/{len(chosen)} {c['id']}: {'ERROR' if entry['error'] else 'DONE'}", file=sys.stderr)
     report = {
@@ -165,7 +169,7 @@ def main():
     p.add_argument("--profile", required=True)
     p.add_argument("--model-identity", required=True, help="Exact model filename/hash or stable identifier")
     p.add_argument("--search", choices=["on", "off"], default="on", help="Use frozen search fixtures")
-    p.add_argument("--mode", choices=["fast", "reason"], default="fast")
+    p.add_argument("--mode", choices=["fast", "reason", "deep"], default="fast")
     p.add_argument("--temperature", type=float, default=0.0)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--max-tokens", type=int, default=384)
