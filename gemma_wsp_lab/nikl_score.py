@@ -16,9 +16,12 @@ import re
 
 
 LEADING_CHOICE = re.compile(r"^\s*([AB])(?=$|[\s:：,.()\-]|[가은는을])", re.I)
+NEGATED_CHOICE = re.compile(r"^\s*[AB]\s*(?:가|는|은)?\s*(?:아니|틀리|잘못|오답)", re.I)
 
 
 def semantic_choice(answer: str) -> str | None:
+    if NEGATED_CHOICE.match(answer):
+        return None  # e.g. "A가 아니라 B" does not endorse A
     match = LEADING_CHOICE.match(answer)
     return match.group(1).upper() if match else None
 
