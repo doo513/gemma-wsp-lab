@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from daily_assistant import SearchHit, ask_llama, build_messages, choose_provider, fetch_sources, format_evidence, needs_search, parse_sse_lines, safe_text, safe_url
+from daily_assistant import SearchHit, ask_llama, build_messages, choose_provider, fetch_sources, format_evidence, needs_search, parse_sse_lines, safe_text, safe_url, search_searxng, search_brave, wikipedia_language
 from daily_bench import grade, percentile, read_cases, sha256_json, summarise
 
 
@@ -20,6 +20,22 @@ class TestDailyAssistant(unittest.TestCase):
         self.assertTrue(needs_search("요즘 한국에서 뭐가 유행해?", "auto"))
         self.assertTrue(needs_search("국내 최신 트렌드", "auto"))
         self.assertTrue(needs_search("오늘 서울 기온은 몇 도야?", "auto"))
+
+    def test_region_neutral_search_and_korean_language_understanding(self):
+        with mock.patch.dict("daily_assistant.os.environ", {}, clear=True):
+            self.assertEqual(choose_provider("auto", "요즘 한국 트렌드"), "wikipedia")
+        self.assertEqual(choose_provider("trends", "한국"), "trends")  # legacy opt-in only
+        self.assertEqual(wikipedia_language("국립국어원 GPT prompt"), "ko")
+        self.assertEqual(wikipedia_language("日本の最新ニュース"), "ja")
+        self.assertEqual(wikipedia_language("Latest global news"), "en")
+        with mock.patch("daily_assistant.get_json", return_value={"results": []}) as get:
+            search_searxng("global model launch", base_url="https://search.example.org")
+            self.assertNotIn("ko-KR", get.call_args.args[0])
+        with mock.patch("daily_assistant.get_json", return_value={"web": {"results": []}}) as get:
+            search_brave("news", key="test-only")
+            self.assertNotIn("search_lang=", get.call_args.args[0])
+        sys_prompt = build_messages("이거 맞는 말이야?", [], hits=[], search_note="")[0]["content"]
+        self.assertIn("국립국어원", sys_prompt)
 
     def test_encyclopedia_not_presented_as_live_web_search(self):
         # Must not even issue a network request in these cases.
