@@ -38,6 +38,11 @@ LIVE_DATA_RE = re.compile(
     re.IGNORECASE,
 )
 DEFAULT_TREND_INDEX = Path(__file__).resolve().parent / "data" / "korean-trends.json"
+NIKL_WAENJI_URL = "https://www.korean.go.kr/front/mcfaq/mcfaqView.do?mcfaq_seq=6103"
+NIKL_LEXICAL_INTENT = re.compile(
+    r"뜻|의미|표기|맞춤법|철자|어원|준말|줄임말|줄어|어떻게\s*써|뭐(?:야|지|예요)|"
+    r"meaning|spell|etymology|correct", re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -56,6 +61,22 @@ class ChatResult:
     usage: dict
     timings: dict
     finish_reason: str | None
+
+
+def official_nikl_hits(query: str) -> list[SearchHit]:
+    """Tiny locally cached *official* facts, not model training or broad NIKL coverage.
+
+    Only a source-checked lexical question triggers a reference. Other searches
+    remain language/region neutral. Expand only after verifying NIKL sources.
+    """
+    if ("왠지" in query or "웬지" in query) and NIKL_LEXICAL_INTENT.search(query):
+        return [SearchHit(
+            "국립국어원 상담 사례: ‘왠지’, ‘웬지’의 표기",
+            NIKL_WAENJI_URL,
+            "‘왠지’는 ‘왜인지’가 줄어든 말이다. ‘왜 그런지 모르게, 뚜렷한 이유도 없이’라는 뜻이며, ‘웬지’는 잘못된 표기다.",
+            "nikl-official-cached",
+        )]
+    return []
 
 
 def safe_text(value: object, limit: int = 700) -> str:
@@ -229,6 +250,12 @@ def build_messages(question: str, history: list[dict], *, hits: list[SearchHit],
                    today: str | None = None, reasoning_language: str = "english") -> list[dict]:
     if reasoning_language not in ("english", "auto", "korean"):
         raise ValueError("Unsupported internal reasoning-language preference")
+    # Verified Korean orthography reference is specific to language questions;
+    # this does not modify the general search engine's geographic scope.
+    verified = official_nikl_hits(question)
+    if verified:
+        seen = {h.url for h in verified}
+        hits = verified + [h for h in hits if h.url not in seen]
     date = today or datetime.now(ZoneInfo("Asia/Seoul")).strftime("%Y-%m-%d")
     system = (
         "당신은 언어를 인식하여 답하는 간결하고 정확한 개인 비서입니다. "
@@ -346,6 +373,11 @@ def respond(question: str, *, endpoint: str, provider: str, search_policy: str,
     selected = needs_search(question, search_policy)
     started = time.monotonic()
     hits, note = search_impl(question, provider=provider) if selected else ([], "")
+    verified = official_nikl_hits(question)
+    if verified:
+        seen = {h.url for h in verified}
+        hits = verified + [h for h in hits if h.url not in seen]
+        note = (note + "; " if note else "") + "국립국어원 공식 자료의 로컬 검증 사본"
     search_elapsed = time.monotonic() - started
     # Fast mode gets a compact evidence window. Deeper comparison may consume
     # more evidence and spend more time thinking; these are explicit trade-offs.
