@@ -1,0 +1,80 @@
+{
+  "status": "actual_model_and_live_feed_integration_smoke_not_quality_proof",
+  "model_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "engine_sha256": "8afc02770c629ac70518a73a61cc20eaf425b4f3f5510a5f961a8094471bae0c",
+  "index_sha256": "6f1ad3db4be3362e130b383785bbc95e2498e464def722da10e80e156ef46830",
+  "engine": "Linux-6.18.57-x86_64-with-glibc2.41",
+  "python": "3.12.14",
+  "recorded_utc": "2026-11-09T03:40:56.436473+00:00",
+  "retrieval_note": "trends: offline RSS snapshot; evidence <= 24h; oldest selected fetch 2026-11-09 12:24 KST; headlines/search interest only, not verified facts or comprehensive live web search",
+  "evidence_count": 4,
+  "evidence": [
+    {
+      "title": "한남더힐 아파트",
+      "url": "https://trends.google.com/trending/rss?geo=KR",
+      "provider": "trends:google_trends_kr"
+    },
+    {
+      "title": "파주시",
+      "url": "https://trends.google.com/trending/rss?geo=KR",
+      "provider": "trends:google_trends_kr"
+    },
+    {
+      "title": "알 테오 젠",
+      "url": "https://trends.google.com/trending/rss?geo=KR",
+      "provider": "trends:google_trends_kr"
+    },
+    {
+      "title": "노점상",
+      "url": "https://trends.google.com/trending/rss?geo=KR",
+      "provider": "trends:google_trends_kr"
+    }
+  ],
+  "server_startup_s": 10.165,
+  "total_s": 349.367,
+  "trials": [
+    {
+      "mode": "fast",
+      "question": "오늘 한국에서 주목받는 주제 두 가지를 근거에 나온 출처 번호와 함께 간결히 알려줘.",
+      "answer": "주목받는 주제 두 가지는 다음과 같습니다.\n\n1.  **한남더힐 아파트 경매 사태:** '옥주현 한남더힐 경매 사태...' 관련 기사가 언급되었습니다. [1]\n2.  **파주시장 관련 발언:** 파주시장이 한강 터널 굴진식과 관련하여 파주·김포 상생발전을 강조했다는 내용이 있습니다. [2]",
+      "answer_nonempty": true,
+      "ttft_visible_s": 43.52940878500158,
+      "wall_s": 78.609,
+      "finish_reason": "stop",
+      "usage": {},
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 1065,
+        "prompt_ms": 43504.789,
+        "prompt_per_token_ms": 40.849567136150235,
+        "prompt_per_second": 24.480063562657435,
+        "predicted_n": 95,
+        "predicted_ms": 35084.94,
+        "predicted_per_token_ms": 373.2440425531915,
+        "predicted_per_second": 2.6792122203999775
+      }
+    },
+    {
+      "mode": "deep",
+      "question": "제공된 한국 트렌드 자료만으로 두 가지 흐름을 비교해. 확인된 보도와 아직 불확실한 해석을 구별해서 결론을 알려줘.",
+      "answer": "제공된 자료를 바탕으로 두 가지 주요 흐름(부동산/사회적 이슈 vs. 정책/경제적 이슈)을 비교하고, 사실과 해석을 구분하여 정리했습니다.\n\n### 1. 주요 흐름 비교\n\n| 구분 | 흐름 1: 부동산 및 사회적 이슈 (한남더힐) | 흐름 2: 정책 및 경제적 이슈 (파주시, 알테오젠) |\n| :--- | :--- | :--- |\n| **주요 관심사** | 특정 고가 아파트의 경매 사태, 개인의 자산 변동 및 법적 문제. | 지역 상생 발전 정책 (파주), 기업의 시장 반응 및 재무 상황 (알테오젠). |\n| **검색 관심도** | 매우 높음 (2000+ 근사값) | 파주 (500+), 알테오젠 (200+) |\n| **성격** | **드라마적, 개인적, 자산 관련 이슈** | **정책적, 거시적, 기업 재무 관련 이슈** |\n\n---\n\n### 2. 사실과 불확실한 해석 구분\n\n**✅ 확인된 사실 (검색 데이터에 명시된 현상)**\n\n*   **한남더힐:** 해당 아파트와 관련된 경매 사태 및 고액 자산 관련 기사가 급상승 검색어에 노출됨.\n*   **파주시:** 파주 시장이 한강 터널 굴진식과 관련하여 파주 및 김포와의 상생 발전을 강조하는 보도가 검색됨.\n*   **알테오젠:** 알테오젠 주가가 미국 약가 협상 및 특허 분쟁 관련 이슈로 급락했다는 보도가 검색됨.\n*   ",
+      "answer_nonempty": true,
+      "ttft_visible_s": 125.397960151,
+      "wall_s": 260.161,
+      "finish_reason": "length",
+      "usage": {},
+      "timings": {
+        "cache_n": 0,
+        "prompt_n": 1085,
+        "prompt_ms": 35348.025,
+        "prompt_per_token_ms": 32.57882488479263,
+        "prompt_per_second": 30.6947842206177,
+        "predicted_n": 640,
+        "predicted_ms": 224696.011,
+        "predicted_per_token_ms": 351.6369499217527,
+        "predicted_per_second": 2.8438422077728833
+      }
+    }
+  ],
+  "limitations": "CPU-only; live RSS headline snippets are not independently verified; no human ratings / 8GB GPU data"
+}
