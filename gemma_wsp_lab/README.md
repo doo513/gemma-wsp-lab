@@ -1,7 +1,9 @@
-# Gemma Daily Lab — 8GB VRAM 일상 비서와 한국 트렌드 동향 갱신 실험 키트 (v3)
+# Gemma Daily Lab — 8GB VRAM 한국어 언어 처리·범용 검색·WSP 실험 키트 (v4)
 
-**목표:** 한글 일상 대화에서 짧은 응답을 빠르게 시작하고, 최신 정보에만 검색을 붙이며,
-복잡한 질문에서만 추가 추론을 쓰는 개인용 로컬 비서. CTF·코드 문제 해결은 최적화 목표가 아닙니다.
+**목표:** 한국어와 한국어·영어 혼합 질문을 자연스럽게 이해하고, 국립국어원의 어문 규범을
+표준어·띄어쓰기 판단의 기준으로 삼는 개인용 로컬 비서. **인터넷 검색은 한국에 한정하지 않으며**
+최신 정보가 필요할 때만 범용 검색을 사용합니다. 복잡한 질문에만 추가 추론을 쓰고,
+CTF·코드 문제 해결은 최적화 목표가 아닙니다.
 
 > **2026-11-09 검증 상태**
 >
@@ -16,6 +18,12 @@
 > - **프론티어 모델 수준의 품질이나 응답 속도는 아직 달성·검증되지 않았습니다.**
 > - 2026-11-09 실제 한국 RSS와 E4B 모델 연동: fast 답변 완성, deep 모드 장애 재현·수정 후
 >   **완결 답변까지 확인**. [원본 시험·실패 내역과 한계](KOREAN_TRENDS_ACTUAL_MODEL_REPORT.md).
+> - **국립국어원 기준 WSP 실제 실행:** 공식 Gemma E4B GGUF에서 2개 가중치 수정 후보를 실제 생성·CPU 추론했습니다.
+>   개발용 14문항과 독립 확인용 12문항에서 **원본과 수정본의 모든 답변이 동일하여 성능 향상은 입증되지 않았습니다.**
+>   별도 문항의 엄격 형식 점수 6/12, 의미상 정답 선택 10/12입니다. **원본 모델을 그대로 기본값으로 유지**합니다.
+>   [실제 실험 보고서](NIKL_WSP_ACTUAL_EXPERIMENT.md).
+> - 한국어·영어 혼합 질문, 한국어 단독, 영어 단독, 일본어 단독을 포함한 **실제 모델 5문항 수동 확인**에서
+>   의도한 언어로 답변이 생성됐습니다. 다만 **표본이 5건뿐이고 언어 품질 벤치마크는 아닙니다.**
 
 ## 1. 선택한 방향
 
@@ -53,7 +61,7 @@ llama-server -hf google/gemma-4-E4B-it-qat-q4_0-gguf:Q4_0 `
   --host 127.0.0.1 --port 8080 --metrics
 ```
 
-위의 줄 끝 역따옴표는 **PowerShell** 전용입니다. Linux/WSL에서는 역따옴표 대신 `\\`로 이어 쓰거나
+위의 줄 끝 역따옴표는 **PowerShell** 전용입니다. Linux/WSL에서는 역따옴표 대신 `\`로 이어 쓰거나
 명령어를 한 줄로 합치세요. `-ngl 99`는 가능한 한 GPU에 올린다는 설정이지, 8GB 적합을 보장하지 않습니다.
 `--reasoning auto`는 필요할 때 `/think` 기능을 시험하려는 설정입니다.
 일상 대화만 쓰고 싶다면 `--reasoning off`를 시험할 수 있지만 `/think`가 비활성화될 수 있습니다.
@@ -91,7 +99,9 @@ python daily_assistant.py --search auto --stats
 나 > 최신 Gemma 업데이트 알려줘      # 최신성 신호 -> 검색 시도
 나 > /search 지금 환율 관련 뉴스 찾아줘  # 검색 강제
 나 > /local 대화하듯이 조언해줘      # 검색 금지
-나 > 요즘 한국에서 화제인 주제 3개 알려줘  # 24시간 이내 한국 RSS 인덱스에서 검색
+나 > 요즘 한국에서 화제인 주제 3개 알려줘  # 범용 웹 검색 설정 시 전세계 자료 검색
+나 > /search Latest AI breakthroughs worldwide  # 특정 국가 제한 없이 검색
+나 > /local '왠지'와 '웬지' 중 올바른 표기는? # 한국어 표기 판단
 나 > /think 이직과 대학원 장단점을 조건별로 비교해줘  # 가벼운 추론 모드
 나 > /deep 이직·대학원 선택의 불확실성과 반례도 검토해줘 # 깊은 추론 요청
 나 > /quit
@@ -101,6 +111,11 @@ python daily_assistant.py --search auto --stats
   **LLM 호출 1회/질문**, SSE 스트리밍으로 첫 글자를 빠르게 출력합니다.
 - 검색: 최신성 관련 간단한 정규식으로만 자동 분기합니다. **잘못 분류할 수 있으니**
   `/search`와 `/local`로 직접 수정할 수 있습니다.
+- **국가·언어 분리:** 한국어로 질문했다고 한국 뉴스만 검색하지 않습니다. SearXNG/Brave에는
+  한국어·한국 지역 제한을 걸지 않으며, 모델은 한국어와 영어가 섞인 사용자 질문도 한국어로 답합니다.
+  영어·일본어 등 한국어가 아닌 질문은 해당 언어로 응답하도록 지시합니다.
+- **국립국어원 기준:** 규범 표기·의존 명사 띄어쓰기 등은 국립국어원의 어문 규범·공식 답변을 기준으로
+  평가합니다. 사투리·구어체를 무조건 오류로 교정하지 않습니다.
 - 검색 실패: 실패 사유를 모델에 전달하고 **최신 사실을 확인했다고 주장하지 않게** 구성했습니다.
   특히 위키백과만 설정된 경우 날씨·환율·최신 뉴스 요청은 **검증 불가**로 처리합니다.
 - 결과 하단의 검색 번호와 URL은 반환된 발췌자료의 출처입니다. 원문과 일치하는지는 **별도 확인이 필요**합니다.
@@ -115,11 +130,11 @@ python daily_assistant.py --search auto --stats
 
 | 설정 | 가능한 범위 | 추가 준비 |
 |---|---|---|
-| `--provider auto` | SearXNG 설정 시 우선 사용 → Brave 키 → 한국 최신 트렌드 질문은 갱신된 RSS 인덱스 → 그 외 한국어 위키백과 | 트렌드 질문에는 유효한 인덱스 필요 |
-| `--provider trends` | 한국 관련 검색 관심도와 뉴스 제목의 유한한 RSS 스냅샷; **전체 웹·사실검증 아님** | `python korean_trends.py refresh --out data/korean-trends.json` |
-| `--provider wikipedia` | 한국어 위키백과 항목·요약; 실시간 뉴스/환율/가격 **불가** | 없음 |
-| `--provider searxng` | 설정한 SearXNG 인스턴스에 따라 일반 웹 검색 | 신뢰 가능한 서버, JSON 출력 활성화, `SEARXNG_URL` |
-| `--provider brave` | Brave Web Search API의 일반 웹 검색 | 개인 API 키 `BRAVE_SEARCH_API_KEY`, 제공 조건에 따른 비용 가능 |
+| `--provider auto` | SearXNG 설정 시 우선 사용 → Brave 키 → 다국어 위키백과(문자의 언어 기반); **지역 제한 없음** | 최신 범용 검색에는 SearXNG 또는 Brave 필요 |
+| `--provider trends` | **사용자가 직접 선택하는 경우에만** 한국 관련 RSS 스냅샷; 전체 웹·사실검증 아님 | `python korean_trends.py refresh --out data/korean-trends.json` |
+| `--provider wikipedia` | 한국어·영어·일본어·중국어 쿼리에 맞춘 백과사전 항목·요약; 실시간 뉴스/환율/가격 **불가** | 없음 |
+| `--provider searxng` | 언어·국가 제한을 걸지 않는 일반 웹 검색 | 신뢰 가능한 서버, JSON 출력 활성화, `SEARXNG_URL` |
+| `--provider brave` | 언어·국가 제한을 걸지 않는 일반 웹 검색 | 개인 API 키 `BRAVE_SEARCH_API_KEY`, 제공 조건에 따른 비용 가능 |
 | `--provider none` | 검색 비활성화 | 없음 |
 
 Windows PowerShell SearXNG 예시 (서버를 **미리 설치·실행**해야 함):
@@ -133,7 +148,7 @@ python daily_assistant.py --provider searxng --search auto --stats
 사실 여부·날짜·출처의 품질을 보증할 수 없습니다. 제공자 API가 자동 생성한 발췌문에
 프롬프트 인젝션 지시가 섞일 수 있다는 점도 고려해야 합니다.
 
-### 한국 최신 트렌드 갱신
+### 선택 사항: 한국 최신 트렌드 RSS 갱신
 
 ```powershell
 # Google 트렌드 대한민국 + 연합뉴스 RSS 등, 고정 출처의 날짜 표시 정보만 보관
@@ -145,7 +160,9 @@ python korean_trends.py query --index data/korean-trends.json --query "요즘 �
 python daily_assistant.py --provider trends --stats
 ```
 
-- GitHub Actions의 **주기적 RSS 수집**이 성공하면 저장소의 `gemma_wsp_lab/data/korean-trends.json`이 갱신되도록 구성합니다.
+- **이 수집은 한국어 학습이나 기본 검색 제공자가 아닙니다.** 예전에 만든 지역 전용 자료 저장기로,
+  필요할 때 명시적으로 `--provider trends`를 지정한 경우에만 사용합니다.
+- 한국 전용 RSS의 **예약 수집은 중지**하고, 해당 GitHub Actions를 **수동 실행하는 경우에만** `gemma_wsp_lab/data/korean-trends.json`을 갱신하도록 변경했습니다.
   로컬에서는 `git pull`로 최신 파일을 가져오거나 `refresh`를 직접 실행해야 합니다.
 - 기본 24시간보다 오래된 자료는 최신 근거로 사용하지 않습니다. 피드 장애·갱신 실패·검색어 불일치 시 명시적으로 자료 부족을 알립니다.
 - Google의 급상승 관심도는 전체 국민의 관심사를 대표하는 여론조사가 아니며,
@@ -190,7 +207,7 @@ python daily_bench.py compare A-e4b-local.json B-e4b-search.json C-12b-search.js
 
 ## 5. 실제 WSP와 이번 개선의 구분
 
-이번 v2의 주력은 **모델 선택 + 추론 설정 + 선택적 검색 + 스트리밍 + 테스트**입니다.
+기존 v2의 주력은 **모델 선택 + 추론 설정 + 선택적 검색 + 스트리밍 + 테스트**였습니다.
 이는 응용 계층의 엔지니어링이지, 가중치 프로그래밍 성공 사례가 아닙니다.
 
 기존 `wsp_lab.py`, `patch_plan.template.json`, `RESEARCH_WSP_README.md`는
@@ -198,12 +215,19 @@ python daily_bench.py compare A-e4b-local.json B-e4b-search.json C-12b-search.js
 특정 문제가 재현되고, 레이어/가중치 수정 방향의 인과 증거를 얻고,
 실제 Gemma GPU 실험에서 개선과 부작용이 검증된 경우에만 WSP를 채택합니다.
 WSP가 일반 지능이나 GPU 토큰 생성 속도를 자동으로 끌어올린다는 증거는 없습니다.
+이후 한국어 특화 실험에서는 국립국어원 정답 문항으로 원본 모델의 *실제 실패*를 찾은 다음,
+토큰 임베딩 차이로 가중치 행을 탐색해 FP16 스케일을 소량 수정하는 **WSP 후보**를 작성합니다.
+이것은 파인튜닝이 아니며, 새로운 문법 규칙을 가중치에 학습시킨 것으로 간주하지 않습니다.
+실제로 이 절차로 두 후보를 생성하고 원본·수정본·미사용 문항을 비교한 결과 **동일 답변**이었습니다.
+기술적으로 가중치 변경과 원본 해시 보호는 성공했지만 성능 개선은 실패하였으므로 **채택하지 않았습니다.**
+실험 코드 `korean_wsp_probe.py`, 실제 바이트 패치 `experiments/`, 실행 기록 `results/`,
+엄격/의미 채점기 `nikl_score.py` 및 [상세 보고서](NIKL_WSP_ACTUAL_EXPERIMENT.md)를 참고하세요.
 
 ## 6. 이 환경에서 완료한 테스트
 
 ```powershell
 python -m unittest discover -s tests -v
-python -m py_compile daily_assistant.py daily_bench.py download_model.py wsp_lab.py
+python -m py_compile daily_assistant.py daily_bench.py download_model.py wsp_lab.py korean_wsp_probe.py nikl_score.py
 ```
 
 - 단위 시험: 검색 분기·검색 발췌 정리·SSE 스트리밍 파서·스냅샷 해시·GGUF 인코더/편집 경계.
@@ -220,3 +244,5 @@ python -m py_compile daily_assistant.py daily_bench.py download_model.py wsp_lab
 - [공식 llama.cpp 서버](https://github.com/ggml-org/llama.cpp/tree/master/tools/server)
 - [llama.cpp CLI](https://github.com/ggml-org/llama.cpp/tree/master/tools/cli)
 - [Weight-Space Programming 원 연구](https://rikiyat.github.io/blog/weight-space-programming/)
+- [국립국어원 한국어 어문 규범](https://www.korean.go.kr/kornorms/main/main.do)
+- [국립국어원 한국어기초사전 개발 지원](https://krdict.korean.go.kr/kor/openApi/openApiInfo)
