@@ -1,0 +1,5 @@
+{"id":"ko-mixed-01","category":"reasoning","question":"I don't get it. 'bias' in ML을 한국어로 쉽게 설명해줘. 두 문장으로.","rule":{"type":"manual"}}
+{"id":"ko-tech-02","category":"reasoning","question":"VPN이랑 프록시 차이를 나 같은 입문자에게 한국어 한두 문장으로 알려줘.","rule":{"type":"manual"}}
+{"id":"en-only-03","category":"reasoning","question":"Explain the difference between encryption and hashing in one English sentence.","rule":{"type":"manual"}}
+{"id":"ja-only-04","category":"reasoning","question":"暗号化とハッシュ化の違いを日本語で一文で教えてください。","rule":{"type":"manual"}}
+{"id":"ko-norm-05","category":"reasoning","question":"'왠지'와 '웬지' 중 어느 쪽이 표준 표기야? 이유도 짧게 설명해줘.","rule":{"type":"manual"}}
