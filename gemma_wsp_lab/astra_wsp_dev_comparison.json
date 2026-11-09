@@ -1,0 +1,23 @@
+{
+  "model_original_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "model_candidate_sha256": "891b0221251e0b44946423cb03c3d63fc5ef2dd5839dcc21f077463a5eacf856",
+  "conditions_identical_except_weights": true,
+  "domains": {
+    "math": {
+      "cases": 8,
+      "original_correct": 0,
+      "candidate_correct": 0,
+      "improvements": [],
+      "regressions": [],
+      "text_changes": []
+    },
+    "code": {
+      "cases": 8,
+      "original_correct": 5,
+      "candidate_correct": 5,
+      "improvements": [],
+      "regressions": [],
+      "text_changes": []
+    }
+  }
+}
