@@ -10,10 +10,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import pathlib
 import platform
-import signal
 import subprocess
 import sys
 import time
@@ -66,6 +64,7 @@ def main():
     parser.add_argument("--outdir", type=pathlib.Path, required=True)
     parser.add_argument("--expected-sha256", required=True)
     parser.add_argument("--label", default="official-e4b-cpu-baseline")
+    parser.add_argument("--mode", choices=["fast", "reason", "deep"], default="fast")
     parser.add_argument("--max-tokens", type=int, default=64)
     parser.add_argument("--ctx-size", type=int, default=2048)
     parser.add_argument("--threads", type=int, default=2)
@@ -99,7 +98,7 @@ def main():
             benchmark = [sys.executable, str(pathlib.Path(__file__).with_name("daily_bench.py")),
                          "run", "--endpoint", endpoint, "--cases", str(args.suite),
                          "--out", str(report_path), "--profile", args.label,
-                         "--model-identity", model_hash, "--search", "on", "--mode", "fast",
+                         "--model-identity", model_hash, "--search", "on", "--mode", args.mode,
                          "--max-tokens", str(args.max_tokens), "--temperature", "0", "--seed", "42",
                          "--timeout", str(args.request_timeout), "--evaluation-date", "2026-11-09"]
             result = subprocess.run(benchmark, check=False, timeout=1800)
@@ -118,7 +117,7 @@ def main():
         "python": sys.version.split()[0],
         "platform": platform.platform(),
         "ctx_size": args.ctx_size, "threads": args.threads,
-        "max_tokens": args.max_tokens, "server_startup_seconds": warmup,
+        "max_tokens": args.max_tokens, "mode": args.mode, "server_startup_seconds": warmup,
         "total_seconds": round(time.monotonic() - started, 3),
         "recorded_utc": datetime.now(timezone.utc).isoformat(),
     }
