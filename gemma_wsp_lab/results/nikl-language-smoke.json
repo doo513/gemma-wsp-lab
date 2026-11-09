@@ -1,0 +1,155 @@
+{
+  "profile": "ko-language-style-smoke",
+  "suite_hash": "3415d63b0374866879087c6ea23993e3ee480904bfb320376c0c53c15ba8cbdb",
+  "endpoint": "http://127.0.0.1:18081",
+  "model_identity": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "search_fixtures": "on",
+  "mode": "fast",
+  "evaluation_date": "2026-11-09",
+  "sampling": {
+    "temperature": 0.0,
+    "max_tokens": 128,
+    "seed": 42
+  },
+  "summary": {
+    "reasoning": {
+      "cases": 5,
+      "completed": 5,
+      "errored": 0,
+      "auto_graded": 0,
+      "auto_accuracy": null,
+      "ttft_visible_p50_s": 1.4945,
+      "ttft_visible_p95_s": 10.6609,
+      "wall_p50_s": 17.4567,
+      "wall_p95_s": 22.998
+    }
+  },
+  "results": [
+    {
+      "id": "ja-only-04",
+      "category": "reasoning",
+      "input_hash": "fb84f7e493a307c461103bc8e8f1dd19b0783e568bbe264b258a8efd2bb44b73",
+      "prompt_hash": "ed2c1adb96a1228b6b61060fa5573c773974bd1f17669aef27406c7ba949f1a0",
+      "answer": "暗号化はデータを元の形式に戻せるように変換するのに対し、ハッシュ化はデータを一方向の不可逆的な文字列に変換します。",
+      "ttft_s": 12.90426326799934,
+      "elapsed_s": 23.7074,
+      "finish_reason": "stop",
+      "server_timings": {
+        "cache_n": 0,
+        "prompt_n": 275,
+        "prompt_ms": 12885.14,
+        "prompt_per_token_ms": 46.85505454545454,
+        "prompt_per_second": 21.34241459541767,
+        "predicted_n": 32,
+        "predicted_ms": 10802.17,
+        "predicted_per_token_ms": 348.45709677419353,
+        "predicted_per_second": 2.8697937544030507
+      },
+      "usage": {},
+      "auto_gradeable": false,
+      "auto_correct": null,
+      "error": null
+    },
+    {
+      "id": "ko-tech-02",
+      "category": "reasoning",
+      "input_hash": "7a246974c02b98f94dc2201173bc4dd94c253a884f1cb1011b96b86be1711f0b",
+      "prompt_hash": "6524e2d97b1edaf49856a6eea51d122314e4d9d2334739a7d3032c62295d56e1",
+      "answer": "VPN은 사용자의 인터넷 연결 전체를 암호화하고 다른 서버를 통해 우회하는 반면, 프록시는 주로 특정 애플리케이션의 요청만 대리하여 IP 주소를 숨겨주는 역할을 합니다.",
+      "ttft_s": 1.6874369230026787,
+      "elapsed_s": 17.4567,
+      "finish_reason": "stop",
+      "server_timings": {
+        "cache_n": 249,
+        "prompt_n": 32,
+        "prompt_ms": 1681.107,
+        "prompt_per_token_ms": 52.53459375,
+        "prompt_per_second": 19.035076291990933,
+        "predicted_n": 47,
+        "predicted_ms": 15768.536,
+        "predicted_per_token_ms": 342.7942608695652,
+        "predicted_per_second": 2.9172016983694617
+      },
+      "usage": {},
+      "auto_gradeable": false,
+      "auto_correct": null,
+      "error": null
+    },
+    {
+      "id": "en-only-03",
+      "category": "reasoning",
+      "input_hash": "6694d2521aae905c340e55178bbf883e0ac751ce66b08d05239af2d6de4dc44c",
+      "prompt_hash": "b700645a817564da5c61f6de88f7f7a85b8827dc47724d56c9eb10e2ae9d539c",
+      "answer": "Encryption is a two-way process that transforms data into ciphertext which can be decrypted with a key, whereas hashing is a one-way function that converts data into a fixed-size string of characters (a hash) which cannot be reversed.",
+      "ttft_s": 0.980312228002731,
+      "elapsed_s": 14.4398,
+      "finish_reason": "stop",
+      "server_timings": {
+        "cache_n": 249,
+        "prompt_n": 21,
+        "prompt_ms": 974.439,
+        "prompt_per_token_ms": 46.40185714285714,
+        "prompt_per_second": 21.550861572658732,
+        "predicted_n": 49,
+        "predicted_ms": 13459.354,
+        "predicted_per_token_ms": 280.40320833333334,
+        "predicted_per_second": 3.5662930033640547
+      },
+      "usage": {},
+      "auto_gradeable": false,
+      "auto_correct": null,
+      "error": null
+    },
+    {
+      "id": "ko-norm-05",
+      "category": "reasoning",
+      "input_hash": "73e6ee6a4b8c8d41aaa8605ba20c9eb9cf31ec068e68e881bed4eb0124aec215",
+      "prompt_hash": "9a931968b3ad9bb9c14ddf70702037328738615ad6bbf2286498a06e7c04afd0",
+      "answer": "'왠지'가 표준 표기입니다. '왠지'는 '왜인지'의 준말이고, '웬지'는 잘못된 표기입니다.",
+      "ttft_s": 1.4945334330004698,
+      "elapsed_s": 11.4809,
+      "finish_reason": "stop",
+      "server_timings": {
+        "cache_n": 249,
+        "prompt_n": 35,
+        "prompt_ms": 1489.529,
+        "prompt_per_token_ms": 42.55797142857143,
+        "prompt_per_second": 23.49736057505426,
+        "predicted_n": 36,
+        "predicted_ms": 9986.141,
+        "predicted_per_token_ms": 285.3183142857143,
+        "predicted_per_second": 3.5048573818455
+      },
+      "usage": {},
+      "auto_gradeable": false,
+      "auto_correct": null,
+      "error": null
+    },
+    {
+      "id": "ko-mixed-01",
+      "category": "reasoning",
+      "input_hash": "3b6f68631a7f0218370277a4691912543ac265946340935f206a41d9819432a8",
+      "prompt_hash": "abbe60b2dc273cb14bfb0be95664cbed99e8acdd5e7015a0f09e17ff90156ddc",
+      "answer": "머신러닝에서 '편향(bias)'이란 모델이 데이터의 실제 패턴을 과도하게 단순하게 가정하여 발생하는 오류를 의미합니다. 즉, 모델이 너무 단순해서 데이터의 복잡한 관계를 제대로 학습하지 못하는 경향을 말합니다.",
+      "ttft_s": 1.4626972869991732,
+      "elapsed_s": 20.1606,
+      "finish_reason": "stop",
+      "server_timings": {
+        "cache_n": 249,
+        "prompt_n": 34,
+        "prompt_ms": 1456.369,
+        "prompt_per_token_ms": 42.83438235294118,
+        "prompt_per_second": 23.345731747929268,
+        "predicted_n": 58,
+        "predicted_ms": 18697.753,
+        "predicted_per_token_ms": 328.03075438596494,
+        "predicted_per_second": 3.048494650667382
+      },
+      "usage": {},
+      "auto_gradeable": false,
+      "auto_correct": null,
+      "error": null
+    }
+  ],
+  "limitations": "Offline frozen search fixtures; manual scoring needed for open-ended quality; no external search latency"
+}
