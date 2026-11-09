@@ -1,0 +1,14 @@
+{
+  "original_sha256": "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee",
+  "candidate_sha256": "891b0221251e0b44946423cb03c3d63fc5ef2dd5839dcc21f077463a5eacf856",
+  "model_bytes": 5154941280,
+  "changed_bytes": 638,
+  "changed_q4_blocks": 320,
+  "reconstructed_weights_affected": 10240,
+  "all_changed_offsets_match_signed_plan": true,
+  "unrelated_byte_differences": 0,
+  "all_original_quantized_nibbles_preserved": true,
+  "actual_scale_ratio_min": 0.75,
+  "actual_scale_ratio_max": 0.75,
+  "warning": "Integrity proof only, not evidence of improved model quality"
+}
