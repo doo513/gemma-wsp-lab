@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<title>AIRI 움직임 확인</title>
+<style>
+  body { margin: 8vh 8vw; font: 24px "Malgun Gothic", sans-serif; color: #16312a; }
+  h1 { font-size: clamp(48px, 9vw, 100px); }
+  #track { position: relative; height: 96px; background: #eff2ed; }
+  #shape { width: 80px; height: 80px; position: absolute; top: 8px; }
+</style>
+<h1 id="scene"></h1>
+<div id="track"><div id="shape"></div></div>
+<script>
+  const started = performance.now()
+  const scene = document.getElementById('scene')
+  const track = document.getElementById('track')
+  const shape = document.getElementById('shape')
+  function draw(now) {
+    const elapsed = now - started
+    const number = Math.floor(elapsed / 8000)
+    const reverse = number % 2 === 1
+    const progress = elapsed % 8000 / 8000
+    scene.textContent = '장면 ' + (number + 1)
+    shape.style.background = reverse ? '#2468ce' : '#d74032'
+    shape.style.borderRadius = reverse ? '50%' : '0'
+    shape.style.left = (track.clientWidth - 80) * (reverse ? 1 - progress : progress) + 'px'
+    requestAnimationFrame(draw)
+  }
+  requestAnimationFrame(draw)
+</script>
+</html>

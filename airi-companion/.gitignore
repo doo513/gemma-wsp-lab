@@ -1,0 +1,9 @@
+/node_modules/
+/src-tauri/target/
+/src-tauri/gen/
+__pycache__/
+.ruff_cache/
+/dist/
+/web/public/mediapipe/
+/web/vendor/
+/src-tauri/models/

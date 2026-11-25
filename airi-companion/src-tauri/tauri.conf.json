@@ -1,0 +1,42 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "AIRI Companion",
+  "version": "0.1.0",
+  "identifier": "com.local.airi-companion",
+  "build": {
+    "beforeDevCommand": "npm run ui:dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run ui:build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "AIRI Companion",
+        "width": 1080,
+        "height": 780,
+        "minWidth": 720,
+        "minHeight": 560,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      },
+      "csp": "default-src 'self'; connect-src 'self' http://tauri.localhost ipc: http://ipc.localhost http://127.0.0.1:9931 http://localhost:9931 http://127.0.0.1:9933 http://localhost:9933 asset: http://asset.localhost; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' blob:; worker-src 'self' blob: asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' asset: http://asset.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "windows": { "nsis": { "compression": "zlib" } },
+    "resources": {
+      "models/ggml-small-q5_1.bin": "models/ggml-small-q5_1.bin",
+      "../node_modules/@mediapipe/tasks-decision/wasm/decision_wasm_internal.js": "mediapipe/wasm/decision_wasm_internal.js",
+      "../node_modules/@mediapipe/tasks-decision/wasm/decision_wasm_internal.wasm": "mediapipe/wasm/decision_wasm_internal.wasm"
+    }
+  }
+}

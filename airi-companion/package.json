@@ -1,0 +1,24 @@
+{
+  "name": "airi-companion",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "pwsh -NoProfile -File scripts/build-windows.ps1 -Dev",
+    "build": "pwsh -NoProfile -File scripts/build-windows.ps1",
+    "ui:dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
+    "ui:build": "vite build",
+    "test:screen": "node --test tests/*.test.mjs",
+    "copy:mediapipe": "node scripts/copy-mediapipe-assets.mjs",
+    "preui:dev": "npm run copy:mediapipe",
+    "preui:build": "npm run copy:mediapipe"
+  },
+  "devDependencies": {
+    "@mediapipe/tasks-decision": "1.2.3",
+    "@tauri-apps/cli": "^2.9.4",
+    "vite": "7.3.8"
+  },
+  "dependencies": {
+    "@mediapipe/tasks-audio": "^1.2.3",
+    "mediabunny": "1.66.4"
+  }
+}
