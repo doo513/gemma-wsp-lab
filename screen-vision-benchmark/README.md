@@ -1,5 +1,37 @@
 # Screen vision benchmark
 
+## Chrome observation coverage
+
+This replay measures how much of a selected Chrome window reaches the observer while Companion is answering a question. It uses the local model configured for the test, a separate Companion acceptance profile and a temporary Chrome profile. Use the same prepared WebM and annotation file for each comparison.
+
+From the workspace root, build the acceptance app with `pwsh -NoProfile -File airi-companion/scripts/build-windows.ps1 -Acceptance`. The replay needs Windows Chrome, FFmpeg on PATH, Python 3.11+, Pillow and Playwright. Start the desired local model server before running the benchmark.
+
+```powershell
+cd screen-vision-benchmark
+$exe = Join-Path $env:LOCALAPPDATA 'AiriCompanionBuild/x86_64-pc-windows-msvc/release/airi-companion-acceptance.exe'
+python chrome_coverage.py prepare --video artifacts/cues-v1.webm
+python chrome_coverage.py run --video artifacts/cues-v1.webm --exe $exe --endpoint http://127.0.0.1:9931 --label E4B --out artifacts/e4b-01
+python coverage_metrics.py score artifacts/e4b-01/run.json
+```
+
+Reuse that video with another server or model and a fresh output directory. Use `--model` for endpoints exposing several IDs. Compare the resulting reports with `python coverage_metrics.py compare artifacts/e4b-01/score.json artifacts/other-01/score.json`.
+
+- Playback starts after the app displays the first streamed answer text. Chrome's video frame callbacks timestamp presented cues on the same PC clock as the app. The fixed question contains none of the marker codes.
+- **During-reply recall** counts distinct markers fully presented while the answer was streaming and correctly recorded by its end. **After-grace recall** gives the same markers another 15 seconds after the answer ends by default. A match needs the actual visual code, the correct source/crop and a corresponding image time or overlapping video span. A hidden or unpresented cue, and a cue crossing the answer boundary, is reported separately. A zero denominator yields no rate.
+- **Freshness** is the age of the newest captured visual description already committed at that time. It is measured at the initial question, at 1 Hz during playback and at a second screen question after the recovery deadline. A missing record has no age. Rechecking identical pixels does not change the original semantic timestamp. A model request can include a record about an earlier frame that finished becoming available during question preparation.
+- Comparison requires identical replay bytes, annotations, viewport, question and timing budgets. Recall is also reported over the intersection of eligible cues because models finish answers at different times. The literal code check measures brief visible labels; narrative understanding requires separate annotated cases.
+- `run.json` contains timestamps, session observations, presented frames' media times and coverage flags. `score.json` contains counts and matched evidence IDs. An interruption after the scored interval checks how the app records unavailable capture and that its coverage can be reopened. The fixture video and run outputs stay under the ignored `artifacts` directory.
+
+**Local E4B reference, November 25, 2026.** The three trials used Gemma 4 E4B Q4_K_M, two llama.cpp slots, one 10-second video and three fully presented events per streamed answer. The follow-up question ran after the player had stopped and the 15-second recovery allowance had passed.
+
+| Trial | Recorded by answer end | Recovered by deadline | Median age during playback | Age at follow-up question |
+| --- | ---: | ---: | ---: | ---: |
+| [1](baselines/brief-screen-events-v1/e4b-run-1.json) | 2/3 | 2/3 | 6.35 s | 22.98 s |
+| [2](baselines/brief-screen-events-v1/e4b-run-2.json) | 2/3 | 2/3 | 5.64 s | 21.18 s |
+| [3](baselines/brief-screen-events-v1/e4b-run-3.json) | 1/3 | 2/3 | 5.92 s | 22.25 s |
+
+At the initial question all three trials had captured pixels and no completed visual description yet. The 0.5-second marker was read during one of the three answers. Each missed marker had captured samples. These are literal-label results on this fixture. The committed score files can be supplied directly to the comparison command.
+
 This standalone Windows diagnostic compares three local Gemma GGUF configurations through llama.cpp.
 It also checks a separate EmbeddingGemma 2 GGUF conversion for image retrieval and finite-label scoring.
 It does not use Google Decision Maker, Jev, or a hosted inference API.

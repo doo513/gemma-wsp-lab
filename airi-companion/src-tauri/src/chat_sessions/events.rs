@@ -45,6 +45,8 @@ enum EventState {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VisualEvidence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    scope_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     confirmed_through: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     change_from: Option<String>,
@@ -127,7 +129,7 @@ enum AudioSource {
     Transcript,
 }
 
-fn valid_id(id: &str) -> bool {
+pub(super) fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 120
         && id
@@ -153,6 +155,7 @@ fn validate(event: &ConversationEvent) -> Result<(), String> {
     }
     if event.visual.as_ref().is_some_and(|view| {
         view.at != event.at
+            || view.scope_id.as_ref().is_some_and(|s| !valid_id(s))
             || view
                 .confirmed_through
                 .is_some_and(|through| through < view.at)

@@ -1421,6 +1421,7 @@ fn main() {
         .manage(app_audio::AppAudio::default())
         .manage(chat_sessions::ChatSessions::default())
         .manage(chat_sessions::events::ConversationEventFiles::default())
+        .manage(chat_sessions::coverage::CoverageFiles::default())
         .manage(initiative::Initiative::default())
         .manage(session_record::SessionRecords::default())
         .manage(harness::Harness::default())
@@ -1514,6 +1515,8 @@ fn main() {
             chat_sessions::select_chat_session,
             chat_sessions::save_session_messages,
             chat_sessions::events::load_conversation_events,
+            chat_sessions::coverage::load_observation_coverage,
+            chat_sessions::coverage::save_observation_coverage,
             chat_sessions::events::save_conversation_events,
             chat_sessions::personal::session_personal_memory,
             chat_sessions::personal::other_session_preferences,

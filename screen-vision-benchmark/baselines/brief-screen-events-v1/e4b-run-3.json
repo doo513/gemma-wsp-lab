@@ -1,0 +1,154 @@
+{
+  "protocol": {
+    "version": 2,
+    "followup": "지금 공유 중인 화면에 표시된 내용을 한 문장으로 말해 줘.",
+    "videoSha256": "1723da515fbe338f5e709bbf43da9f79fb4e728f5dbffc67995034ae1314780e",
+    "scenarioSha256": "889239f688862e0b1d34404d57d3012b6801b45be7ff89724cff56c27130cfe1",
+    "question": "조용한 동네 산책 코스를 설계하는 방법을 18개의 번호가 붙은 문장으로 설명해 줘. 각 문장은 다른 구체적인 예를 들어 줘.",
+    "prerollMs": 5000,
+    "graceMs": 15000,
+    "source": "Chrome app window",
+    "geometry": {
+      "width": 884,
+      "height": 561,
+      "dpr": 1,
+      "mediaWidth": 768,
+      "mediaHeight": 432,
+      "durationMs": 10000
+    },
+    "audio": false,
+    "proactive": false
+  },
+  "model": "Gemma4 E4B Q4_K_M",
+  "runId": "2437d4ba-1c49-4ee9-adc4-df34b06b0411",
+  "runtime": {
+    "servedModel": "e4b-coverage",
+    "slots": 2,
+    "context": 6144,
+    "appSha256": "54c2bc612b2741e06d75800bbc2e013ddd80df160dd77611aa5897134f1d2759"
+  },
+  "cues": [
+    {
+      "id": "dispatch",
+      "code": "ORBIT 47",
+      "eligible": true,
+      "eligibility": "during-reply",
+      "recordedDuringReply": false,
+      "recovered": true,
+      "start": 1795602182564,
+      "end": 1795602184059,
+      "presentedFrames": 18,
+      "capture": {
+        "bins": 7,
+        "received": 7,
+        "image": 2,
+        "same": 0,
+        "videoSpan": 0,
+        "skipped": 0,
+        "unreviewed": 5,
+        "unavailable": 0,
+        "noSample": 0
+      },
+      "matchedEventIds": [
+        "c88fd626-b48f-4e0c-85ad-b3239e176d5a"
+      ]
+    },
+    {
+      "id": "signal",
+      "code": "MINT 82",
+      "eligible": true,
+      "eligibility": "during-reply",
+      "recordedDuringReply": false,
+      "recovered": false,
+      "start": 1795602185059,
+      "end": 1795602185561,
+      "presentedFrames": 6,
+      "capture": {
+        "bins": 3,
+        "received": 3,
+        "image": 0,
+        "same": 0,
+        "videoSpan": 0,
+        "skipped": 0,
+        "unreviewed": 3,
+        "unavailable": 0,
+        "noSample": 0
+      },
+      "matchedEventIds": []
+    },
+    {
+      "id": "checkpoint",
+      "code": "NOVA 63",
+      "eligible": true,
+      "eligibility": "during-reply",
+      "recordedDuringReply": true,
+      "recovered": true,
+      "start": 1795602187063,
+      "end": 1795602189059,
+      "presentedFrames": 24,
+      "capture": {
+        "bins": 9,
+        "received": 9,
+        "image": 2,
+        "same": 0,
+        "videoSpan": 0,
+        "skipped": 0,
+        "unreviewed": 7,
+        "unavailable": 0,
+        "noSample": 0
+      },
+      "matchedEventIds": [
+        "bd986a96-fcff-4527-993d-5a8744155018",
+        "839534f4-6a77-47ed-9809-4ea57617eaad"
+      ]
+    }
+  ],
+  "eligible": 3,
+  "timely": 1,
+  "recovered": 2,
+  "duringReplyRecall": 0.3333333333333333,
+  "afterGraceRecall": 0.6666666666666666,
+  "freshnessDuringPlayback": {
+    "samples": 10,
+    "medianMs": 5921.5,
+    "p95Ms": 8667,
+    "ticks": 10,
+    "withoutRecord": 0
+  },
+  "captureDuringPlayback": {
+    "bins": 41,
+    "received": 41,
+    "image": 10,
+    "same": 1,
+    "videoSpan": 0,
+    "skipped": 0,
+    "unreviewed": 30,
+    "unavailable": 0,
+    "noSample": 0
+  },
+  "questionObservationAgeMs": null,
+  "actualQuestions": [
+    {
+      "position": "beforePlayback",
+      "submittedAt": 1795602179326,
+      "ageMs": null,
+      "captureAgeMs": 125,
+      "inputRecordCount": 1,
+      "firstTextMs": 2055
+    },
+    {
+      "position": "afterPlayback",
+      "submittedAt": 1795602213948,
+      "ageMs": 22247,
+      "captureAgeMs": 498,
+      "inputRecordCount": 4,
+      "firstTextMs": 9416
+    }
+  ],
+  "firstTextMs": 2055,
+  "captureToRecord": {
+    "samples": 7,
+    "medianMs": 4809,
+    "p95Ms": 16521
+  }
+}

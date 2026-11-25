@@ -4,6 +4,7 @@ import { ScreenSharingSession, regionFromPreview, verifyScreenModels } from './s
 import { AppSound } from './app-sound.js'
 import { ProactiveDirector, videoNominationIssue } from './proactive-agent.mjs'
 import { SceneTimeline, fitScreenRequest, formatScreenContext } from './scene-timeline.mjs'
+import { ObservationCoverage } from './observation-coverage.mjs'
 import { audioSample, commentExpiry, currentSample, freshForComment, mediaNow, questionFrames, LIVE_AUDIO_WINDOW_MS } from './media-time.mjs'
 import { visualSequenceParts } from './visual-sequence.mjs'
 import { createProactiveTrace } from './proactive-trace.mjs'
@@ -144,7 +145,8 @@ function personalContext() {
 }
 
 function eventScope(shareId = screenShare.sessionToken) {
-  return { shareId, source: screenShare.lastWindowTitle || state.screenState.sourceName || '공유 화면' }
+  return { shareId, source: screenShare.lastWindowTitle || state.screenState.sourceName || '공유 화면',
+    scopeId: shareId && shareId === screenShare.sessionToken ? screenShare.liveVideo?.scopeId : undefined }
 }
 
 const personal = new PersonalCompanion({
@@ -281,7 +283,15 @@ const screenShare = new ScreenSharingSession(invoke, screenState => {
 })
 screenShare.memorySearchEnabled = Boolean(state.useScreenMemory)
 screenShare.onVideoReady = () => { if (canObserveShare()) void runSilentPerception() }
-screenShare.onVideoGap = (start, end) => timeline?.markVisualGap(start, end)
+screenShare.onCoverageScope = scope => state.coverage?.begin(scope)
+screenShare.onCaptureSample = (id, at, available) => {
+  if (available) state.coverage?.capture(id, at)
+  else state.coverage?.unavailable(id, at)
+}
+screenShare.onVideoGap = (start, end, reason, id) => {
+  timeline?.markVisualGap(start, end)
+  if (reason === 'skipped') state.coverage?.skipped(id, end)
+}
 screenShare.onRegionChange = () => {
   cancelPerception('visual')
   cancelDecision(null, 'region_changed')
@@ -290,8 +300,13 @@ screenShare.onRegionChange = () => {
   state.events?.cut(screenShare.sessionToken, mediaNow())
 }
 
+function trackConfirmedPixels(events, shareId, sample, scopeId) {
+  const span = events?.trackVisible(shareId, sample, scopeId)
+  if (span?.scopeId) state.coverage?.identical(span.scopeId, span.from, span.through)
+}
+
 screenShare.onSample = sample => {
-  state.events?.trackVisible(screenShare.sessionToken, sample)
+  trackConfirmedPixels(state.events, screenShare.sessionToken, sample, screenShare.liveVideo?.scopeId)
   if (screenShare.liveVideo && canObserveShare()) {
     screenShare.liveVideo.observer.offer(sample.frame, sample.at)
     if (screenShare.liveVideo.observer.pending) void runSilentPerception()
@@ -373,6 +388,7 @@ screenShare.onCaptureStop = (stopped) => {
   pendingAudio = []
   audioPull = null
   state.events?.endShare(stopped?.token)
+  const saveCoverage = state.coverage?.end(stopped?.token, at)
   void state.events?.flush().catch(() => {})
   // Keep autonomous proactive agent running when screen sharing stops; clear only visual/media memory.
   director.onScreenShareStopped()
@@ -387,8 +403,12 @@ screenShare.onCaptureStop = (stopped) => {
   const stopAudio = sound.stop()
   if (record) finishRecording(record, snapshot || { stoppedAt: at, scenes: [] }, stopAudio)
   updateMindStrip()
-  return stopAudio
+  return Promise.all([stopAudio, saveCoverage])
 }
+
+window.addEventListener('pagehide', () => {
+  if (screenShare.active) void state.coverage?.end(screenShare.sessionToken, mediaNow())
+})
 
 async function changeRecording(enabled) {
   if (!enabled) {
@@ -495,6 +515,8 @@ function listeningStatus() {
     (hypothesis ? ' · 추측: ' + hypothesis : '')
 }
 
+const coverageClock = new Intl.DateTimeFormat('ko-KR', { hour:'2-digit', minute:'2-digit', second:'2-digit', fractionalSecondDigits:2, hour12:false })
+
 function renderSceneProgress() {
   const audioNote = $('#auxiliary-listening')
   if (audioNote) audioNote.textContent = listeningStatus()
@@ -504,6 +526,22 @@ function renderSceneProgress() {
     node.textContent = [`화면 대기 ${screenShare.liveVideo?.observer.pending || 0} · 화면 관찰 ${recorded} · 미확인 ${timeline.dropped}`, perceptionIssue].filter(Boolean).join(' · ')
   }
   const recordStatus = $('#record-status')
+  const coverageNode = $('#screen-coverage')
+  if (coverageNode?.closest('details').open) {
+    const summary = state.coverage?.recent(mediaNow())
+    const rangeNode = $('#screen-coverage-gaps')
+    if (summary) {
+      const c = summary.counts
+      coverageNode.textContent = `최근 ${Math.ceil((summary.until-summary.start)/1000)}초 · 0.25초 칸 기준 · 이미지 확인 ${c.image} · 동일 화면 ${c.same} · 영상 입력 ${c.clip} · 수신 후 미해석 ${c.unreviewed} · 건너뜀 ${c.skipped} · 수신 없음 ${c.noSample + c.unavailable}`
+      const clock = at => at == null ? '없음' : coverageClock.format(at)
+      const label = { unreviewed:'해석 미확인', skipped:'건너뜀', noSample:'표본 없음', unavailable:'수신 불가' }
+      rangeNode.textContent = [`마지막 수신 ${clock(summary.lastCaptureAt)} · 최신 해석의 화면 시각 ${clock(summary.lastObservationAt)}`,
+        ...summary.recentGaps.map(g => `${clock(g.start)}–${clock(g.end)} ${label[g.status]}`)].join(' / ')
+    } else {
+      coverageNode.textContent = '저장된 관찰 범위가 없습니다.'
+      rangeNode.textContent = ''
+    }
+  }
   if (recordStatus) recordStatus.textContent = state.recordingMessage || ''
   const recordingToggle = $('#save-scene-notes')
   if (recordingToggle) recordingToggle.checked = Boolean(recording)
@@ -820,7 +858,7 @@ async function runSilentPerception({ spareAudio = false } = {}) {
   const frame = batch ? screenShare.frames.findLast(f => f.importanceScope === item.scope && f.capturedAt <= batch.end) : item?.frame
   if (item && !frame) return
   const samples = item && !batch ? [...(item.before ? [item.before] : []), { frame, at: item.at }] : []
-  const view = item && { frame, at: item.at, scope,
+  const view = item && { frame, at: item.at, scope, scopeId:video.scopeId,
     ...(batch ? { video: { start: batch.start, end: batch.end, frames: batch.frames, segments: batch.blocks.length,
       ...(screenShare.videoRegion ? { cropped: true } : {}) } } : {
       coverage: { frames: samples.map(s => ({ frameId: s.frame.id, at: s.at })), skipped: Math.min(60,
@@ -914,10 +952,11 @@ async function runSilentPerception({ spareAudio = false } = {}) {
       book?.recordView(view, perception.fact, { id: event?.id || id, committedAt: receivedAt,
         withAudio: false, change: perception.change })
       recorded = Boolean(event)
+      if (recorded) state.coverage?.observe(video.scopeId, view, Boolean(event.visual?.text))
       if (recorded && !historical) {
         video.observer.lastConfirmed = view
         for (const captured of screenShare.samples) {
-          if (captured.at >= view.at) events.trackVisible(scope.shareId, captured)
+          if (captured.at >= view.at) trackConfirmedPixels(events, scope.shareId, captured, video.scopeId)
         }
         screenShare.confirmVisual(frame, perception)
         lastVisualReason = batch ? '동작 영상 ' + ((batch.end - batch.start) / 1000).toFixed(1) + '초' :
@@ -961,7 +1000,7 @@ async function runSilentPerception({ spareAudio = false } = {}) {
     trace('observation', nominationIssue || 'observer_result', { enabled: isProactiveActive(), rawCandidate,
       nominated: !nominationIssue, change: perception.change, priorCount: prior.length, samePixels,
       settingOn: state.settings.proactiveEnabled !== false, shareMode: state.sessionWatchMode || 'default',
-      delta: perception.commentDelta || '', inputKind: item.kind, inputFrames: batch?.frames ?? samples.length,
+      delta: perception.commentDelta || '', inputKind: item.kind, inputFrames: batch?.frames ?? samples.length, scopeId:video.scopeId,
       beforeAt: start, requestStartedAt: now, cropped: Boolean(screenShare.videoRegion) })
     if (nominationIssue) {
       director.onSensoryPerception(perception, receivedAt, { observedAt, nominationIssue })
@@ -1531,6 +1570,16 @@ async function applyChatSession(session) {
     perceptionIssue = '사건 저장 재시도 대기 · ' + String(error).slice(0, 120)
     updateMindStrip()
   })
+  const sessionId = state.chatSessionId
+  const ledger = state.coverage = new ObservationCoverage(
+    updates => invoke('save_observation_coverage', { sessionId, updates }),
+    error => { perceptionIssue = '관찰 범위 저장 지연 · ' + String(error).slice(0,100) })
+  const coverage = await invoke('load_observation_coverage', { sessionId, recentOnly:true }).catch(error => {
+    toast('관찰 범위를 열지 못했습니다. ' + String(error).slice(0,100))
+    return []
+  })
+  if (screenShare.active && screenShare.liveVideo?.coverageScope) ledger.begin(screenShare.liveVideo.coverageScope)
+  else ledger.restore(coverage)
   sessionChatStart = state.messages.length
   await personal.load(session)
   renderHistory()
@@ -1548,6 +1597,7 @@ async function openChatSession(sessionId, create = false) {
     if (screenShare.active) await screenShare.stop()
     await saveSessionMessages(currentId)
     await state.events?.flush()
+    await state.coverage?.flush()
     const session = await invoke('select_chat_session', { sessionId, create })
     state.events?.releaseImages()
     director = new ProactiveDirector(mediaNow())
@@ -1717,6 +1767,7 @@ function screenSharePanel() {
     '<label class="field">응답에 최근 원음 포함<select id="reply-audio-mode" ' + (!sound.token || !sound.liveAudioEnabled ? 'disabled' : '') + '><option value="auto">질문에 따라 자동</option><option value="include" ' + (sound.includeReplyAudio ? 'selected' : '') + '>현재 화면 질문에 항상 포함</option></select></label>' +
     (active ? '<div class="actions"><button data-action="video-region">' + (screenShare.videoRegion ? '전체 창으로 복원' : '영상 본편 영역 지정') + '</button><span class="hint" id="region-instruction">' + (screenShare.videoRegion ? '선택 영역 관찰 중' : '') + '</span></div>' : '') + preview +
     '<p class="hint" id="scene-progress"></p>' +
+    '<details><summary>관찰 범위와 공백</summary><p class="hint" id="screen-coverage"></p><p class="hint" id="screen-coverage-gaps"></p></details>' +
     '<p class="hint">공유 중 15분마다 이 대화에 관찰 내용을 요약해 저장합니다.</p>' +
     '<label class="checkline"><input type="checkbox" id="save-scene-notes" ' + (recording ? 'checked ' : '') + (!screenShare.stream ? 'disabled' : '') + '>공유 종료 후 장면·전사 텍스트 저장</label>' +
     '<p id="record-status" class="hint" aria-live="polite">' + escapeHtml(state.recordingMessage || '') + '</p>' +
@@ -1742,6 +1793,7 @@ function screenSharePanel() {
     actions + '</div>'
   const footer = '<footer class="settings-footer"><span class="hint">화면을 공유해도 E4B 대화 모델은 바뀌지 않습니다.</span><div class="actions"><button data-action="close">닫기</button><button data-route="settings/models">모델 역할 설정</button></div></footer>'
   $('#overlay').innerHTML = frame('사용자 화면 공유', body, footer)
+  $('#screen-coverage').closest('details').addEventListener('toggle', renderSceneProgress)
   $('#overlay .close').focus()
 }
 
@@ -2052,6 +2104,8 @@ async function submitChat(overrideText = null) {
   const submittedSamples = screenShare.samples.slice()
   const submittedView = state.screenState.status !== 'delayed' && currentSample(submittedSamples, submittedTime)
   const submittedSession = screenShare.active ? screenShare.sessionToken : null
+  const coverageAtSend = submittedSession && state.coverage?.scope?.shareId === submittedSession
+    ? state.coverage.recent(submittedTime) : null
   // A question displaces background summarization and proactive output.
   const book = timeline
   book?.split(submittedTime)
@@ -2158,6 +2212,7 @@ async function submitChat(overrideText = null) {
         ].filter(Boolean).join('\n\n')
         const parts = [{ type: 'text', text: content }]
         situation = conversation?.situation(questionScope, submittedTime, outstanding, hasAudio, { recipient: 'chat', knownBy: mediaNow() })
+        if (situation && coverageAtSend) situation.coverageAtQuestion = coverageAtSend
         if (situation) parts.push(...situationParts(situation))
         if (contextSections) parts.push({ type: 'text', text: contextSections })
         if (duringReply.length) {
@@ -2352,6 +2407,9 @@ async function submitChat(overrideText = null) {
         if (!existing.has(record.id)) answerSources.push(conversation.source(record))
       }
       beginTrace(submittedSession, requestId, submittedTime, modelRequestedAt)('answer_input', 'completed', {
+        ...(coverageAtSend?.lastCaptureAt != null ? { questionCaptureAt:coverageAtSend.lastCaptureAt } : {}),
+        ...(coverageAtSend?.lastObservationAt != null ? { questionObservationAt:coverageAtSend.lastObservationAt } : {}),
+        ...(questionScope.scopeId ? { scopeId:questionScope.scopeId } : {}),
         detail: JSON.stringify({ route: turnPlan.evidence, day: turnPlan.day, corrected: turnPlan.corrected, recall: Boolean(turnPlan.recall), sessionRecall: activeRecallUsed }),
         recordKeys, requestStartedAt: modelRequestedAt, ...(state.firstReplyAt ? { firstTextAt: state.firstReplyAt } : {}),
         ...(situation?.latestVisualAt != null ? { latestVisualAt: situation.latestVisualAt } : {}),

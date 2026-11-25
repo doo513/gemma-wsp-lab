@@ -21,6 +21,7 @@ use tauri::State;
 #[derive(Default)]
 pub struct ChatSessions(Mutex<()>);
 
+pub mod coverage;
 pub mod events;
 pub mod personal;
 

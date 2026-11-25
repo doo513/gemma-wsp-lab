@@ -293,13 +293,18 @@ export class ScreenSharingSession {
     }
   }
 
-  startVideoCapture() {
+  startVideoCapture(at = mediaNow()) {
     this.liveVideo?.close()
+    const scopeId = crypto.randomUUID()
     this.liveVideo = new LiveVideo(
       () => this.onVideoReady?.(),
-      (start, end) => this.onVideoGap?.(start, end),
+      (start, end, reason) => this.onVideoGap?.(start, end, reason, scopeId),
       error => this.emit({ videoError: error }),
     )
+    this.liveVideo.scopeId = scopeId
+    this.liveVideo.coverageScope = { id:scopeId, shareId:this.sessionToken, start:at,
+      source:(this.lastWindowTitle || this.windowSource?.title || this.state.sourceName || '공유 화면').slice(0,180) }
+    this.onCoverageScope?.(this.liveVideo.coverageScope)
     this.emit({ videoError: '' })
   }
 
@@ -554,7 +559,10 @@ export class ScreenSharingSession {
     const region = this.videoRegion
     const recovering = this.state.status === 'delayed'
     const current = () => this.active && this.sessionToken === token && this.videoRegion === region
-    if (!source && (!this.video || this.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)) return
+    if (!source && (!this.video || this.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)) {
+      this.onCaptureSample?.(this.liveVideo?.scopeId, mediaNow(), false)
+      return
+    }
     if (source && this.windowCaptureDone) {
       if (!force) return
       await this.windowCaptureDone
@@ -581,6 +589,7 @@ export class ScreenSharingSession {
         })
         if (!current()) return
         if (!captured) {
+          this.onCaptureSample?.(this.liveVideo?.scopeId, sampledAt, true)
           this.rememberSample(this.frames.at(-1), sampledAt)
           if (this.lastPixels) this.motionTracker.update({ data: this.lastPixels, width: 96, height: 54, capturedAt: sampledAt })
           return this.frames.at(-1)
@@ -594,7 +603,7 @@ export class ScreenSharingSession {
             const oldTitle = this.lastWindowTitle
             this.lastWindowTitle = nextTitle
             this.importance = new VisualImportance()
-            this.startVideoCapture()
+            this.startVideoCapture(sampledAt)
             this.pendingImportanceContext = null
             this.pendingEmbeddingFrame = null
             this.onWindowTitleChange?.(nextTitle, oldTitle, sampledAt)
@@ -634,6 +643,7 @@ export class ScreenSharingSession {
       if (!sampleContext) throw new Error('화면 변화 감지용 캔버스를 준비하지 못했습니다.')
       sampleContext.drawImage(drawSource, 0, 0, 96, 54)
       const pixels = new Uint8ClampedArray(sampleContext.getImageData(0, 0, 96, 54).data)
+      this.onCaptureSample?.(this.liveVideo?.scopeId, sampledAt, true)
       const motion = this.motionTracker.update({ data: pixels, width: 96, height: 54, capturedAt: sampledAt })
       const hash = sampleHash(pixels)
       // Every eligible video frame reaches the encoder before any thumbnail deduplication.
@@ -677,6 +687,7 @@ export class ScreenSharingSession {
     }
     catch (error) {
       if (!current()) return
+      this.onCaptureSample?.(this.liveVideo?.scopeId, mediaNow(), false)
       this.liveVideo?.interrupt(mediaNow())
       const message = error?.message || String(error)
       if (source && error?.code === 'closed') await this.stop(message)

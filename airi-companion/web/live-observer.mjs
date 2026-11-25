@@ -58,7 +58,7 @@ export class LiveObserver {
     if (this.changes.length > 4) {
       const index = this.changes.findIndex(candidate => !candidate.transient && !candidate.retried)
       const [displaced] = this.changes.splice(Math.max(0, index), 1)
-      this.onGap(displaced.before.at, displaced.at)
+      this.onGap(displaced.before.at, displaced.at, 'skipped')
     }
   }
 
@@ -86,7 +86,10 @@ export class LiveObserver {
         return retry.item
       }
     }
-    if (this.motion && now - this.motion.at > 6500) this.motion = null
+    if (this.motion && now - this.motion.at > 6500) {
+      this.onGap(this.motion.at, this.motion.at, 'skipped')
+      this.motion = null
+    }
     if (this.motion) {
       const batch = ring.around(this.motion.at, this.motion.scope)
       if (batch) {
@@ -97,7 +100,7 @@ export class LiveObserver {
     }
     while (this.changes.length && now - this.changes[0].at > 22_000) {
       const old = this.changes.shift()
-      this.onGap(old.before.at, old.at)
+      this.onGap(old.before.at, old.at, 'skipped')
     }
     // Keep a brief scene change even when the camera immediately returns. A newer ordinary
     // sample remains available on the following turn.
@@ -129,10 +132,12 @@ export class LiveObserver {
   }
 
   retry(item, now) {
-    if (item.retried) { this.onGap(item.before?.at ?? item.at, item.at); return }
-    if (item.kind === 'video') return
+    if (item.retried || item.kind === 'video') {
+      this.onGap(item.before?.at ?? item.at, item.at, 'skipped')
+      return
+    }
     item.retried = true
-    if (this.retrySlot) this.onGap(this.retrySlot.item.before?.at ?? this.retrySlot.item.at, this.retrySlot.item.at)
+    if (this.retrySlot) this.onGap(this.retrySlot.item.before?.at ?? this.retrySlot.item.at, this.retrySlot.item.at, 'skipped')
     this.retrySlot = { item, notBefore: now + 600, servedLive: false }
   }
 }

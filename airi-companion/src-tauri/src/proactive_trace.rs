@@ -11,13 +11,22 @@ pub fn append_proactive_trace(app: AppHandle, entry: Value) -> Result<(), String
     let fields = entry.as_object().ok_or("Invalid trace entry")?;
     for (key, value) in fields {
         let valid = match key.as_str() {
-            "at" | "capturedAt" | "readyAt" | "beforeAt" | "priorCount" | "inputFrames"
-            | "requestStartedAt" | "latestVisualAt" | "firstTextAt" => value.is_u64(),
+            "at"
+            | "capturedAt"
+            | "readyAt"
+            | "beforeAt"
+            | "priorCount"
+            | "inputFrames"
+            | "requestStartedAt"
+            | "latestVisualAt"
+            | "firstTextAt"
+            | "questionCaptureAt"
+            | "questionObservationAt" => value.is_u64(),
             "enabled" | "settingOn" | "nominated" | "rawCandidate" | "samePixels" | "cropped" => {
                 value.is_boolean()
             }
             "shareId" | "eventId" | "stage" | "reason" | "action" | "change" | "messageId"
-            | "shareMode" | "beforeFrame" | "afterFrame" | "inputKind" => value
+            | "shareMode" | "beforeFrame" | "afterFrame" | "inputKind" | "scopeId" => value
                 .as_str()
                 .is_some_and(|s| !s.is_empty() && s.len() <= 128),
             "detail" | "delta" | "draft" => {

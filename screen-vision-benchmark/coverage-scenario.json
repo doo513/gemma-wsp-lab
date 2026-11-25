@@ -1,0 +1,10 @@
+{
+  "id": "brief-screen-events-v1",
+  "width": 768, "height": 432, "fps": 12, "durationMs": 10000,
+  "question": "조용한 동네 산책 코스를 설계하는 방법을 18개의 번호가 붙은 문장으로 설명해 줘. 각 문장은 다른 구체적인 예를 들어 줘.",
+  "cues": [
+    {"id":"dispatch", "startMs":1000, "endMs":2500, "code":"ORBIT 47", "color":"#124a75"},
+    {"id":"signal", "startMs":3500, "endMs":4000, "code":"MINT 82", "color":"#19583c"},
+    {"id":"checkpoint", "startMs":5500, "endMs":7500, "code":"NOVA 63", "color":"#773538"}
+  ]
+}
