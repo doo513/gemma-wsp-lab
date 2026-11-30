@@ -1,0 +1,102 @@
+name: Lecture audio transcription
+
+on:
+  push:
+    branches:
+      - asr/lecture-transcription
+    paths:
+      - 'lecture_asr/recordings/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lecture-asr-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  transcribe:
+    name: Transcribe ${{ matrix.batch }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - batch: Tuesday-A
+            day: 화요일
+            files: '녹음 (3).m4a,녹음 (4).m4a,녹음 (7).m4a'
+          - batch: Tuesday-B
+            day: 화요일
+            files: '녹음 (11).m4a,녹음 (14).m4a'
+          - batch: Wednesday-A
+            day: 수요일
+            files: '녹음 (5).m4a,녹음 (6).m4a,녹음 (8).m4a,녹음 (9).m4a'
+          - batch: Wednesday-B
+            day: 수요일
+            files: '녹음 (12).m4a,녹음 (13).m4a,녹음 (15).m4a'
+          - batch: Thursday
+            day: 목요일
+            files: '녹음 (10).m4a'
+    steps:
+      - name: Checkout repository without downloading all LFS objects
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+          persist-credentials: true
+
+      - name: Install Git LFS and download only this batch's recordings
+        env:
+          BATCH_FILES: ${{ matrix.files }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git-lfs ffmpeg
+          git lfs install
+          INCLUDE=''
+          IFS=',' read -ra FILES <<< "$BATCH_FILES"
+          for FILE in "${FILES[@]}"; do
+            if [ -n "$INCLUDE" ]; then INCLUDE="$INCLUDE,"; fi
+            INCLUDE="${INCLUDE}lecture_asr/recordings/${FILE}"
+          done
+          git lfs pull --include="$INCLUDE"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install ASR runtime
+        run: python -m pip install --disable-pip-version-check 'faster-whisper>=1.1,<2'
+
+      - name: Transcribe original Korean speech
+        env:
+          DAY_NAME: ${{ matrix.day }}
+          FILES: ${{ matrix.files }}
+          BATCH_NAME: ${{ matrix.batch }}
+        run: |
+          python lecture_asr/transcribe.py \
+            --input-dir lecture_asr/recordings \
+            --output-dir "transcripts/${BATCH_NAME}" \
+            --files "$FILES" \
+            --day "$DAY_NAME" \
+            --model large-v3-turbo \
+            --threads 4
+
+      - name: Upload raw transcript text and timestamp files
+        uses: actions/upload-artifact@v4
+        with:
+          name: lecture-transcripts-${{ matrix.batch }}
+          path: transcripts/${{ matrix.batch }}/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Add batch result to job summary
+        if: always()
+        run: |
+          echo '## Lecture transcription' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Day: `${{ matrix.day }}`' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Batch: `${{ matrix.batch }}`' >> "$GITHUB_STEP_SUMMARY"
+          echo '- Output: raw transcript, SRT, JSON' >> "$GITHUB_STEP_SUMMARY"
+          echo '- No summarization, correction, or topic classification' >> "$GITHUB_STEP_SUMMARY"
