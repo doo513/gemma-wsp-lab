@@ -8,40 +8,37 @@
 - 결과: 파일별 TXT / SRT / JSON 및 요일별 배치 TXT
 - 전사 단계에서는 요약, 문장 교정, 보안 분야 분류를 하지 않습니다.
 
-## 입력 파일 배치
+## 입력 파일 업로드
 
-M4A 파일을 다음 위치에 넣으세요.
+M4A 파일 13개를 `lecture_asr/recordings/`에 넣고 Git LFS로 push해야 합니다. ChatGPT의 첨부 파일 저장소와 GitHub Actions runner는 별도 환경이므로, 첨부 파일이 GitHub runner에 자동으로 나타나지는 않습니다.
 
-```text
-lecture_asr/recordings/
-├── 녹음 (3).m4a
-├── 녹음 (4).m4a
-├── 녹음 (5).m4a
-├── 녹음 (6).m4a
-├── 녹음 (7).m4a
-├── 녹음 (8).m4a
-├── 녹음 (9).m4a
-├── 녹음 (10).m4a
-├── 녹음 (11).m4a
-├── 녹음 (12).m4a
-├── 녹음 (13).m4a
-├── 녹음 (14).m4a
-├── 녹음 (15).m4a
-```
-
-이 브랜치는 Git LFS를 사용하도록 설정되어 있습니다. WSL2에서:
+WSL2에서 저장소를 받고 업로드 스크립트를 실행합니다.
 
 ```bash
-git lfs install
-git lfs track "lecture_asr/recordings/*.m4a"
-mkdir -p lecture_asr/recordings
-cp "/path/to/녹음"*.m4a lecture_asr/recordings/
-git add .gitattributes lecture_asr/recordings
-git commit -m "Add lecture audio for transcription"
-git push origin asr/lecture-transcription
+git clone -b asr/lecture-transcription https://github.com/doo513/gemma-wsp-lab.git
+cd gemma-wsp-lab
+bash lecture_asr/push_recordings.sh "/path/to/recordings"
 ```
 
-저장소에 녹음 파일을 push하면 해당 파일이 포함된 배치의 GitHub Actions 작업이 자동 실행됩니다. Actions → Lecture audio transcription에서 진행 상태를 확인할 수 있습니다.
+인수로 전달하는 폴더에는 다음 원본 파일명이 있어야 합니다.
+
+```text
+녹음 (3).m4a
+녹음 (4).m4a
+녹음 (5).m4a
+녹음 (6).m4a
+녹음 (7).m4a
+녹음 (8).m4a
+녹음 (9).m4a
+녹음 (10).m4a
+녹음 (11).m4a
+녹음 (12).m4a
+녹음 (13).m4a
+녹음 (14).m4a
+녹음 (15).m4a
+```
+
+스크립트는 현재 브랜치가 `asr/lecture-transcription`인지 확인하고, 13개 파일을 복사한 뒤 Git LFS로 커밋·push합니다. 저장소에 녹음 파일을 push하면 해당 파일이 포함된 배치의 GitHub Actions 작업이 자동 실행됩니다. [Actions 실행 내역](https://github.com/doo513/gemma-wsp-lab/actions)에서 진행 상태를 확인할 수 있습니다.
 
 ## 파일별 날짜 그룹
 
