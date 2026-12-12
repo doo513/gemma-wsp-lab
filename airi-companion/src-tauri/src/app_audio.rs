@@ -1,7 +1,4 @@
-use crate::{
-    session_record::{capture_for_audio, CaptureRecord, SessionRecords},
-    transcription::{Language, Snapshot, Transcriber},
-};
+use crate::transcription::{Language, Snapshot, Transcriber};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
@@ -14,10 +11,12 @@ use std::{
 use tauri::{AppHandle, Manager, State};
 use wasapi::{AudioClient, Direction, SampleType, StreamMode, WaveFormat};
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HWND, LPARAM, RECT},
+    Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT},
     Graphics::Gdi::{
-        BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetWindowDC,
-        ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, SRCCOPY,
+        BitBlt, ClientToScreen, CombineRgn, CreateCompatibleDC, CreateDIBSection, CreateRectRgn,
+        DeleteDC, DeleteObject, GetDC, GetWindowDC, GetWindowRgn, OffsetRgn, ReleaseDC,
+        ScreenToClient, SelectClipRgn, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+        DIB_RGB_COLORS, ERROR as GDI_ERROR, HRGN, NULLREGION, RGN_DIFF, SRCCOPY,
     },
     Storage::Xps::PrintWindow,
     System::{
@@ -26,10 +25,13 @@ use windows_sys::Win32::{
         Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION},
     },
     UI::{
-        Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
+        Input::KeyboardAndMouse::{GetAsyncKeyState, GetLastInputInfo, LASTINPUTINFO, VK_LBUTTON},
         WindowsAndMessaging::{
-            EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowTextW,
-            GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+            EnumWindows, GetAncestor, GetClientRect, GetForegroundWindow, GetSystemMetrics,
+            GetWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+            IsWindowVisible, PostMessageW, ShowWindow, WindowFromPoint, GA_ROOT, GW_HWNDPREV,
+            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+            SW_MAXIMIZE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
         },
     },
 };
@@ -345,12 +347,12 @@ pub struct CapturedWindowFrame {
     pub captured_at: u64,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize)]
 pub struct CaptureRegion {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
 }
 
 impl CaptureRegion {
@@ -366,8 +368,8 @@ impl CaptureRegion {
             || self.y < 0.0
             || self.w < 0.06
             || self.h < 0.06
-            || self.x + self.w > 1.000001
-            || self.y + self.h > 1.000001
+            || self.x + self.w > 1.05
+            || self.y + self.h > 1.05
         {
             return Err("영상 영역이 선택한 창의 범위를 벗어났습니다.".into());
         }
@@ -413,6 +415,562 @@ pub async fn capture_window_frame(
     tauri::async_runtime::spawn_blocking(move || read_window_frame(window, pid, last_hash, region))
         .await
         .map_err(|_| WindowCaptureError::from("창 캡처 작업을 완료하지 못했습니다."))?
+}
+
+pub(crate) fn maximize_shared_window_hwnd(window: usize, pid: u32) -> Result<String, String> {
+    let hwnd = window as HWND;
+    if window == 0 || pid == 0 || pid_for(hwnd) != pid {
+        return Err("공유 대상 창이 닫혔거나 변경되어 확대할 수 없습니다.".into());
+    }
+    if unsafe { IsWindowVisible(hwnd) } == 0 {
+        return Err("공유 대상 창이 숨겨져 있어 확대할 수 없습니다.".into());
+    }
+    let title = window_title(hwnd);
+    unsafe {
+        ShowWindow(hwnd, SW_MAXIMIZE);
+    }
+    let label = if title.is_empty() {
+        "공유 창".to_owned()
+    } else {
+        title
+    };
+    Ok(format!("'{label}' 창을 최대화했습니다."))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SafeClickLabelVerdict {
+    Allowed,
+    CountdownNotReady,
+    ForbiddenHighRisk,
+    NotAllowedLabel,
+}
+
+/// Deterministic Tier-B safe-click label gate (cannot be bypassed by model prompts).
+/// Only explicit ad-skip / ad-close labels are allowed; payment/purchase/destructive/submit
+/// or active countdown labels are unconditionally rejected.
+pub(crate) fn validate_safe_click_label(raw: &str) -> SafeClickLabelVerdict {
+    let cleaned = raw
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || ('\u{ac00}'..='\u{d7a3}').contains(&c) || c.is_whitespace() {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>();
+    let normalized = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty() {
+        return SafeClickLabelVerdict::NotAllowedLabel;
+    }
+
+    // Layer 1: Hard denylist for irreversible / high-risk / payment / game / auth buttons
+    const FORBIDDEN_TOKENS: &[&str] = &[
+        "결제", "구매", "주문", "구독", "유료", "카드", "충전", "송금", "이체", "삭제", "제거",
+        "탈퇴", "제출", "전송", "승인", "동의", "로그인", "가입", "설치", "다운로드", "허용",
+        "확인", "저장", "공격", "발사", "취소", "닫기 및 저장",
+        "pay", "payment", "buy", "checkout", "purchase", "subscribe", "order", "billing",
+        "delete", "remove", "submit", "confirm", "approve", "allow", "install", "download",
+        "login", "log in", "sign in", "sign up", "register", "accept", "agree", "transfer",
+    ];
+    if FORBIDDEN_TOKENS.iter().any(|kw| {
+        if kw.is_ascii() {
+            normalized.split_whitespace().any(|w| w == *kw) || normalized.contains(&format!(" {kw} "))
+                || normalized == *kw
+                || normalized.starts_with(&format!("{kw} "))
+                || normalized.ends_with(&format!(" {kw}"))
+        } else {
+            normalized.contains(kw)
+        }
+    }) {
+        return SafeClickLabelVerdict::ForbiddenHighRisk;
+    }
+
+    // Layer 2: Countdown-not-ready check (e.g., "5초 후 건너뛰기", "Skip in 3", "광고 4초")
+    let has_digit = normalized.chars().any(|c| c.is_ascii_digit());
+    if has_digit
+        && (normalized.contains("초")
+            || normalized.contains("후")
+            || normalized.contains("skip in")
+            || normalized.contains("sec")
+            || normalized.contains("wait"))
+    {
+        return SafeClickLabelVerdict::CountdownNotReady;
+    }
+
+    // Layer 3: Strict allowlist for low-risk ad-skip buttons ONLY
+    let compact = normalized.replace(' ', "");
+    const ALLOWED_COMPACT: &[&str] = &[
+        "건너뛰기",
+        "광고건너뛰기",
+        "광고스킵",
+        "스킵",
+        "광고닫기",
+        "skip",
+        "skipad",
+        "skipads",
+        "skipadvertisement",
+        "closead",
+        "closeads",
+    ];
+    if ALLOWED_COMPACT.iter().any(|a| compact == *a) {
+        return SafeClickLabelVerdict::Allowed;
+    }
+
+    SafeClickLabelVerdict::NotAllowedLabel
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SafeClickCoords {
+    pub screen_x: i32,
+    pub screen_y: i32,
+    pub window_title: String,
+}
+
+static LAST_SAFE_CLICK_AT: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+const SAFE_CLICK_COOLDOWN: Duration = Duration::from_secs(3);
+
+fn crc32_ieee(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xedb8_8320u32 & mask);
+        }
+    }
+    !crc
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for &byte in data {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+fn push_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(chunk_type);
+    out.extend_from_slice(data);
+    let crc = crc32_ieee(&out[start..]);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+/// Zero-dependency lossless RGB PNG encoder (stored DEFLATE blocks) for crisp visual re-verification crops.
+pub(crate) fn encode_rgb_png(width: u32, height: u32, rgb: &[u8]) -> Vec<u8> {
+    let row_bytes = (width as usize) * 3;
+    let mut raw = Vec::with_capacity((row_bytes + 1) * (height as usize));
+    for y in 0..(height as usize) {
+        raw.push(0); // filter type 0 (None)
+        let start = y * row_bytes;
+        raw.extend_from_slice(&rgb[start..start + row_bytes]);
+    }
+
+    // Wrap raw scanlines in a valid zlib stream using uncompressed stored DEFLATE blocks (<= 65535 bytes each).
+    let mut zlib = Vec::with_capacity(raw.len() + 64);
+    zlib.push(0x78); // CMF: deflate, 32K window
+    zlib.push(0x01); // FLG: no dict, check bits valid (0x7801 % 31 == 0)
+    let mut offset = 0usize;
+    while offset < raw.len() {
+        let chunk_len = (raw.len() - offset).min(65535);
+        let is_final = offset + chunk_len >= raw.len();
+        zlib.push(if is_final { 1 } else { 0 });
+        let len16 = chunk_len as u16;
+        zlib.extend_from_slice(&len16.to_le_bytes());
+        zlib.extend_from_slice(&(!len16).to_le_bytes());
+        zlib.extend_from_slice(&raw[offset..offset + chunk_len]);
+        offset += chunk_len;
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+    let mut png = Vec::with_capacity(zlib.len() + 64);
+    png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    let mut ihdr = [0u8; 13];
+    ihdr[0..4].copy_from_slice(&width.to_be_bytes());
+    ihdr[4..8].copy_from_slice(&height.to_be_bytes());
+    ihdr[8] = 8; // bit depth
+    ihdr[9] = 2; // color type: RGB
+    push_png_chunk(&mut png, b"IHDR", &ihdr);
+    push_png_chunk(&mut png, b"IDAT", &zlib);
+    push_png_chunk(&mut png, b"IEND", &[]);
+    png
+}
+
+/// Captures a fresh lossless PNG zoom crop directly from the shared HWND's live pixels
+/// for 2-stage visual button verification right before clicking.
+pub(crate) fn capture_window_region_png(
+    window: usize,
+    pid: u32,
+    region: CaptureRegion,
+) -> Result<(String, usize, usize), String> {
+    let hwnd = window as HWND;
+    if window == 0 || pid == 0 || pid_for(hwnd) != pid {
+        return Err("공유 대상 창이 닫혔거나 변경되었습니다.".into());
+    }
+    if unsafe { IsWindowVisible(hwnd) } == 0 || unsafe { IsIconic(hwnd) } != 0 {
+        return Err("공유 대상 창이 숨겨져 있거나 최소화되어 있습니다.".into());
+    }
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+        return Err("공유 대상 창의 영역을 읽지 못했습니다.".into());
+    }
+    let src_w = (rect.right - rect.left).max(0);
+    let src_h = (rect.bottom - rect.top).max(0);
+    if src_w < 16 || src_h < 16 {
+        return Err("공유 대상 창 크기가 너무 작습니다.".into());
+    }
+    let (left, top, crop_w, crop_h) = region
+        .pixels(src_w as usize, src_h as usize)
+        .map_err(|e| e.message.to_owned())?;
+    unsafe {
+        let hdc_screen = GetDC(std::ptr::null_mut());
+        if hdc_screen.is_null() {
+            return Err("화면 DC를 열지 못했습니다.".into());
+        }
+        let hdc_mem = CreateCompatibleDC(hdc_screen);
+        if hdc_mem.is_null() {
+            ReleaseDC(std::ptr::null_mut(), hdc_screen);
+            return Err("메모리 DC를 생성하지 못했습니다.".into());
+        }
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: src_w,
+                biHeight: -src_h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [std::mem::zeroed()],
+        };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let hbmp = CreateDIBSection(
+            hdc_screen,
+            &bmi,
+            DIB_RGB_COLORS,
+            &mut bits,
+            std::ptr::null_mut(),
+            0,
+        );
+        if hbmp.is_null() || bits.is_null() {
+            DeleteDC(hdc_mem);
+            ReleaseDC(std::ptr::null_mut(), hdc_screen);
+            return Err("창 캡처 버퍼를 할당하지 못했습니다.".into());
+        }
+        let old = SelectObject(hdc_mem, hbmp);
+        let mut ok = PrintWindow(hwnd, hdc_mem, 2) != 0;
+        if !ok {
+            let hdc_win = GetWindowDC(hwnd);
+            if !hdc_win.is_null() {
+                ok = BitBlt(hdc_mem, 0, 0, src_w, src_h, hdc_win, 0, 0, SRCCOPY) != 0;
+                ReleaseDC(hwnd, hdc_win);
+            }
+        }
+        if !ok || pid_for(hwnd) != pid {
+            SelectObject(hdc_mem, old);
+            DeleteObject(hbmp);
+            DeleteDC(hdc_mem);
+            ReleaseDC(std::ptr::null_mut(), hdc_screen);
+            return Err("확인용 버튼 영역을 캡처하지 못했습니다.".into());
+        }
+        overlay_unoccluded_desktop_pixels(hwnd, &rect, src_w, src_h, hdc_screen, hdc_mem, &bmi);
+        let src_bytes =
+            std::slice::from_raw_parts(bits as *const u8, (src_w as usize) * (src_h as usize) * 4);
+        // Upscale tiny button regions cleanly (up to 2x within 640x400) for crisp visual text verification.
+        let scale = (640.0 / crop_w as f64).min(400.0 / crop_h as f64).min(2.0);
+        let dst_w = ((crop_w as f64 * scale).round() as usize).max(1);
+        let dst_h = ((crop_h as f64 * scale).round() as usize).max(1);
+        let mut rgb = vec![0u8; dst_w * dst_h * 3];
+        for y in 0..dst_h {
+            let sy = top + (y * crop_h / dst_h).min(crop_h - 1);
+            let src_row = sy * (src_w as usize) * 4;
+            for x in 0..dst_w {
+                let sx = left + (x * crop_w / dst_w).min(crop_w - 1);
+                let s = src_row + sx * 4;
+                let d = (y * dst_w + x) * 3;
+                rgb[d] = src_bytes[s + 2]; // R (BGRA -> RGB)
+                rgb[d + 1] = src_bytes[s + 1]; // G
+                rgb[d + 2] = src_bytes[s]; // B
+            }
+        }
+        SelectObject(hdc_mem, old);
+        DeleteObject(hbmp);
+        DeleteDC(hdc_mem);
+        ReleaseDC(std::ptr::null_mut(), hdc_screen);
+        let png = encode_rgb_png(dst_w as u32, dst_h as u32, &rgb);
+        Ok((
+            format!("data:image/png;base64,{}", encode_base64(&png)),
+            dst_w,
+            dst_h,
+        ))
+    }
+}
+
+/// Executes a bounded, client-area-verified, occlusion-checked HWND-scoped Win32 click strictly
+/// inside the shared HWND via PostMessageW (never moves or hijacks the user's physical cursor,
+/// and cannot accidentally click another popup window).
+pub(crate) fn safe_click_shared_window_hwnd(
+    window: usize,
+    pid: u32,
+    norm_x: f64,
+    norm_y: f64,
+) -> Result<SafeClickCoords, String> {
+    if !norm_x.is_finite() || !norm_y.is_finite() || !(0.04..=0.96).contains(&norm_x) || !(0.04..=0.96).contains(&norm_y) {
+        return Err("클릭 좌표가 공유 창의 안전 범위(0.04~0.96)를 벗어났습니다.".into());
+    }
+    let cooldown_lock = LAST_SAFE_CLICK_AT.get_or_init(|| Mutex::new(None));
+    {
+        let last = cooldown_lock.lock().unwrap();
+        if let Some(at) = *last {
+            if at.elapsed() < SAFE_CLICK_COOLDOWN {
+                return Err("안전 클릭 재실행 대기 시간(3초) 중입니다.".into());
+            }
+        }
+    }
+    let hwnd = window as HWND;
+    if window == 0 || pid == 0 || pid_for(hwnd) != pid {
+        return Err("공유 대상 창이 닫혔거나 변경되어 클릭을 중단했습니다.".into());
+    }
+    if unsafe { IsWindowVisible(hwnd) } == 0 || unsafe { IsIconic(hwnd) } != 0 {
+        return Err("공유 대상 창이 숨겨져 있거나 최소화되어 클릭할 수 없습니다.".into());
+    }
+    if unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } < 0 {
+        return Err("사용자가 마우스를 누르고 있어 자동 클릭을 건너뛰었습니다.".into());
+    }
+    let mut win_rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    if unsafe { GetWindowRect(hwnd, &mut win_rect) } == 0 {
+        return Err("공유 창 좌표를 읽지 못했습니다.".into());
+    }
+    let win_w = (win_rect.right - win_rect.left).max(0);
+    let win_h = (win_rect.bottom - win_rect.top).max(0);
+    if win_w < 64 || win_h < 64 {
+        return Err("공유 창 크기가 너무 작습니다.".into());
+    }
+    let mut client_rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    if unsafe { GetClientRect(hwnd, &mut client_rect) } == 0 {
+        return Err("공유 창의 클라이언트 영역을 읽지 못했습니다.".into());
+    }
+    let mut client_tl = POINT { x: client_rect.left, y: client_rect.top };
+    let mut client_br = POINT { x: client_rect.right, y: client_rect.bottom };
+    if unsafe { ClientToScreen(hwnd, &mut client_tl) } == 0
+        || unsafe { ClientToScreen(hwnd, &mut client_br) } == 0
+    {
+        return Err("공유 창의 화면 좌표를 변환하지 못했습니다.".into());
+    }
+
+    let screen_x = win_rect.left + ((norm_x * win_w as f64).round() as i32);
+    let screen_y = win_rect.top + ((norm_y * win_h as f64).round() as i32);
+    if screen_x <= client_tl.x + 2
+        || screen_x >= client_br.x - 2
+        || screen_y <= client_tl.y + 2
+        || screen_y >= client_br.y - 2
+    {
+        return Err("클릭 지점이 공유 창의 클라이언트 영역 밖(제목 표시줄·테두리·외부)이어서 차단했습니다.".into());
+    }
+
+    let resolve_unoccluded_target = || -> Result<HWND, String> {
+        let hit = unsafe { WindowFromPoint(POINT { x: screen_x, y: screen_y }) };
+        if hit.is_null() {
+            return Err("클릭 지점에 대상 창이 보이지 않습니다.".into());
+        }
+        let root = unsafe { GetAncestor(hit, GA_ROOT) };
+        if root != hwnd || pid_for(root) != pid {
+            return Err("클릭 지점이 다른 창에 가려져 있어 안전하게 클릭할 수 없습니다.".into());
+        }
+        Ok(hit)
+    };
+    let target_hwnd = resolve_unoccluded_target()?;
+
+    let mut target_pt = POINT { x: screen_x, y: screen_y };
+    if unsafe { ScreenToClient(target_hwnd, &mut target_pt) } == 0 {
+        return Err("공유 창 내부 클릭 좌표를 계산하지 못했습니다.".into());
+    }
+    let lparam = ((((target_pt.y as u32) & 0xFFFF) << 16) | ((target_pt.x as u32) & 0xFFFF)) as isize;
+    const MK_LBUTTON_WP: usize = 0x0001;
+
+    // Stamp cooldown before firing so concurrent calls cannot double-click.
+    *cooldown_lock.lock().unwrap() = Some(Instant::now());
+
+    if unsafe { PostMessageW(target_hwnd, WM_MOUSEMOVE, 0, lparam) } == 0 {
+        return Err("Win32 창 마우스 이동 메시지 전송에 실패했습니다.".into());
+    }
+    std::thread::sleep(Duration::from_millis(18));
+    // Re-verify ownership right before pressing left button!
+    let verified_hwnd = resolve_unoccluded_target()?;
+    if verified_hwnd != target_hwnd {
+        return Err("클릭 직전 대상 창 구조가 변경되어 클릭을 중단했습니다.".into());
+    }
+    if unsafe { PostMessageW(target_hwnd, WM_LBUTTONDOWN, MK_LBUTTON_WP, lparam) } == 0 {
+        return Err("Win32 창 클릭(Down) 메시지 전송에 실패했습니다.".into());
+    }
+    std::thread::sleep(Duration::from_millis(32));
+    if unsafe { PostMessageW(target_hwnd, WM_LBUTTONUP, 0, lparam) } == 0 {
+        return Err("Win32 창 클릭(Up) 메시지 전송에 실패했습니다.".into());
+    }
+
+    Ok(SafeClickCoords {
+        screen_x,
+        screen_y,
+        window_title: window_title(hwnd),
+    })
+}
+
+/// Overlays unoccluded DWM-composited desktop pixels onto a `PrintWindow` buffer so Chrome/Edge
+/// DirectComposition MPO hardware video overlays never freeze on a blank/stale frame, while any
+/// regions covered by higher-Z-order windows (including AIRI Companion's own shaped window) are
+/// strictly clipped out to preserve `PrintWindow` background pixels without privacy leaks.
+unsafe fn overlay_unoccluded_desktop_pixels(
+    hwnd: HWND,
+    win_rect: &RECT,
+    src_w: i32,
+    src_h: i32,
+    hdc_screen: *mut core::ffi::c_void,
+    hdc_dst: *mut core::ffi::c_void,
+    bmi: &BITMAPINFO,
+) {
+    let vx0 = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    let vy0 = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    let vx1 = vx0 + GetSystemMetrics(SM_CXVIRTUALSCREEN);
+    let vy1 = vy0 + GetSystemMetrics(SM_CYVIRTUALSCREEN);
+    let ix0 = win_rect.left.max(vx0);
+    let iy0 = win_rect.top.max(vy0);
+    let ix1 = win_rect.right.min(vx1);
+    let iy1 = win_rect.bottom.min(vy1);
+    if ix1 - ix0 < 16 || iy1 - iy0 < 16 {
+        return;
+    }
+
+    let vis_rgn: HRGN = CreateRectRgn(
+        ix0 - win_rect.left,
+        iy0 - win_rect.top,
+        ix1 - win_rect.left,
+        iy1 - win_rect.top,
+    );
+    if vis_rgn.is_null() {
+        return;
+    }
+
+    let mut fully_occluded = false;
+    let mut cur = GetWindow(hwnd, GW_HWNDPREV);
+    let mut guard = 0usize;
+    while !cur.is_null() && guard < 160 {
+        guard += 1;
+        if IsWindowVisible(cur) != 0 && IsIconic(cur) == 0 {
+            let mut r = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if GetWindowRect(cur, &mut r) != 0
+                && r.right > win_rect.left
+                && r.left < win_rect.right
+                && r.bottom > win_rect.top
+                && r.top < win_rect.bottom
+                && (r.right - r.left) > 0
+                && (r.bottom - r.top) > 0
+            {
+                let shaped = CreateRectRgn(0, 0, 0, 0);
+                let mut used_shaped = false;
+                if !shaped.is_null() {
+                    let kind = GetWindowRgn(cur, shaped);
+                    if kind != GDI_ERROR && kind != NULLREGION {
+                        OffsetRgn(shaped, r.left - win_rect.left, r.top - win_rect.top);
+                        if CombineRgn(vis_rgn, vis_rgn, shaped, RGN_DIFF) == NULLREGION {
+                            fully_occluded = true;
+                        }
+                        used_shaped = true;
+                    }
+                    DeleteObject(shaped);
+                }
+                if !used_shaped {
+                    let box_rgn = CreateRectRgn(
+                        r.left - win_rect.left,
+                        r.top - win_rect.top,
+                        r.right - win_rect.left,
+                        r.bottom - win_rect.top,
+                    );
+                    if !box_rgn.is_null() {
+                        if CombineRgn(vis_rgn, vis_rgn, box_rgn, RGN_DIFF) == NULLREGION {
+                            fully_occluded = true;
+                        }
+                        DeleteObject(box_rgn);
+                    }
+                }
+                if fully_occluded {
+                    break;
+                }
+            }
+        }
+        cur = GetWindow(cur, GW_HWNDPREV);
+    }
+
+    if !fully_occluded {
+        let hdc_tmp = CreateCompatibleDC(hdc_screen);
+        if !hdc_tmp.is_null() {
+            let mut tmp_bits: *mut core::ffi::c_void = std::ptr::null_mut();
+            let hbmp_tmp = CreateDIBSection(
+                hdc_screen,
+                bmi,
+                DIB_RGB_COLORS,
+                &mut tmp_bits,
+                std::ptr::null_mut(),
+                0,
+            );
+            if !hbmp_tmp.is_null() && !tmp_bits.is_null() {
+                let old_tmp = SelectObject(hdc_tmp, hbmp_tmp);
+                SelectClipRgn(hdc_tmp, vis_rgn);
+                let blt_ok = BitBlt(
+                    hdc_tmp,
+                    0,
+                    0,
+                    src_w,
+                    src_h,
+                    hdc_screen,
+                    win_rect.left,
+                    win_rect.top,
+                    SRCCOPY,
+                ) != 0;
+                SelectClipRgn(hdc_tmp, std::ptr::null_mut());
+                if blt_ok {
+                    let total_bytes = (src_w as usize) * (src_h as usize) * 4;
+                    let buf = std::slice::from_raw_parts(tmp_bits as *const u8, total_bytes);
+                    // Verify DWM desktop DC actually returned non-zero RGB (not a locked/headless black desktop).
+                    let step = (total_bytes / 512).max(4) & !3;
+                    let has_signal = (0..total_bytes)
+                        .step_by(step.max(4))
+                        .any(|i| buf[i] != 0 || buf[i + 1] != 0 || buf[i + 2] != 0);
+                    if has_signal {
+                        SelectClipRgn(hdc_dst, vis_rgn);
+                        let _ = BitBlt(hdc_dst, 0, 0, src_w, src_h, hdc_tmp, 0, 0, SRCCOPY);
+                        SelectClipRgn(hdc_dst, std::ptr::null_mut());
+                    }
+                }
+                SelectObject(hdc_tmp, old_tmp);
+                DeleteObject(hbmp_tmp);
+            }
+            DeleteDC(hdc_tmp);
+        }
+    }
+    DeleteObject(vis_rgn);
 }
 
 fn read_window_frame(
@@ -509,6 +1067,7 @@ fn read_window_frame(
                 Err("선택한 창 화면을 캡처하지 못했습니다.".into())
             };
         }
+        overlay_unoccluded_desktop_pixels(hwnd, &rect, src_w, src_h, hdc_screen, hdc_mem, &bmi);
         let captured_at = current_unix_ms();
         let src_bytes =
             std::slice::from_raw_parts(bits as *const u8, (src_w as usize) * (src_h as usize) * 4);
@@ -638,6 +1197,7 @@ pub struct LiveAudioClip {
 #[serde(rename_all = "camelCase")]
 pub struct LiveAudioStatus {
     pub active: bool,
+    pub whisper_active: bool,
     pub receiving_audio: bool,
     pub voiced_now: bool,
     pub kind: String,
@@ -864,6 +1424,7 @@ impl LiveAudioBuffer {
         };
         LiveAudioStatus {
             active: true,
+            whisper_active: false,
             receiving_audio: receiving,
             voiced_now: matches!(kind, "speech" | "sfx")
                 && now.saturating_sub(self.last_packet_ms) <= 800,
@@ -1147,8 +1708,112 @@ pub struct Samples {
     pending: VecDeque<(u64, Vec<i16>)>,
 }
 
+pub(crate) struct NativeBgraFrame {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+    pub title: String,
+    pub captured_at: u64,
+}
+
+/// Fast zero-serialization native BGRA window frame capture directly in Rust RAM
+/// (uses PrintWindow + unoccluded DWM overlay for Chrome/YouTube hardware-accelerated playback).
+pub(crate) fn capture_window_bgra_native(window: usize, pid: u32) -> Result<NativeBgraFrame, String> {
+    if window == 0 || pid == 0 {
+        return Err("대상 창이 지정되지 않았습니다.".into());
+    }
+    let hwnd = window as HWND;
+    unsafe {
+        if IsWindowVisible(hwnd) == 0 || pid_for(hwnd) != pid {
+            return Err("공유 대상 창이 종료됐거나 숨겨졌습니다.".into());
+        }
+        if IsIconic(hwnd) != 0 {
+            return Err("공유 대상 창이 최소화되어 있습니다.".into());
+        }
+        let mut rect: RECT = std::mem::zeroed();
+        if GetWindowRect(hwnd, &mut rect) == 0 {
+            return Err("창 좌표를 읽지 못했습니다.".into());
+        }
+        let src_w = rect.right - rect.left;
+        let src_h = rect.bottom - rect.top;
+        if src_w < 16 || src_h < 16 {
+            return Err("창 크기가 너무 작습니다.".into());
+        }
+        let hdc_screen = GetDC(std::ptr::null_mut());
+        if hdc_screen.is_null() {
+            return Err("화면 DC를 열지 못했습니다.".into());
+        }
+        let hdc_mem = CreateCompatibleDC(hdc_screen);
+        if hdc_mem.is_null() {
+            ReleaseDC(std::ptr::null_mut(), hdc_screen);
+            return Err("메모리 DC를 생성하지 못했습니다.".into());
+        }
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: src_w,
+                biHeight: -src_h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                biSizeImage: 0,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            bmiColors: [std::mem::zeroed()],
+        };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let hbmp = CreateDIBSection(
+            hdc_screen,
+            &bmi,
+            DIB_RGB_COLORS,
+            &mut bits,
+            std::ptr::null_mut(),
+            0,
+        );
+        if hbmp.is_null() || bits.is_null() {
+            DeleteDC(hdc_mem);
+            ReleaseDC(std::ptr::null_mut(), hdc_screen);
+            return Err("창 캡처 버퍼를 할당하지 못했습니다.".into());
+        }
+        let old = SelectObject(hdc_mem, hbmp);
+        let mut ok = PrintWindow(hwnd, hdc_mem, 2) != 0;
+        if !ok {
+            let hdc_win = GetWindowDC(hwnd);
+            if !hdc_win.is_null() {
+                ok = BitBlt(hdc_mem, 0, 0, src_w, src_h, hdc_win, 0, 0, SRCCOPY) != 0;
+                ReleaseDC(hwnd, hdc_win);
+            }
+        }
+        if !ok || pid_for(hwnd) != pid {
+            SelectObject(hdc_mem, old);
+            DeleteObject(hbmp);
+            DeleteDC(hdc_mem);
+            ReleaseDC(std::ptr::null_mut(), hdc_screen);
+            return Err("창 화면을 캡처하지 못했습니다.".into());
+        }
+        overlay_unoccluded_desktop_pixels(hwnd, &rect, src_w, src_h, hdc_screen, hdc_mem, &bmi);
+        let captured_at = current_unix_ms();
+        let total = (src_w as usize) * (src_h as usize) * 4;
+        let bgra = std::slice::from_raw_parts(bits as *const u8, total).to_vec();
+        let title = window_title(hwnd);
+        SelectObject(hdc_mem, old);
+        DeleteObject(hbmp);
+        DeleteDC(hdc_mem);
+        ReleaseDC(std::ptr::null_mut(), hdc_screen);
+        Ok(NativeBgraFrame {
+            width: src_w as u32,
+            height: src_h as u32,
+            bgra,
+            title,
+            captured_at,
+        })
+    }
+}
+
 type TranscriptionSlot = Mutex<Option<Arc<Mutex<Transcriber>>>>;
-type RecordSlot = Mutex<Option<Arc<CaptureRecord>>>;
 
 struct Session {
     token: String,
@@ -1156,7 +1821,6 @@ struct Session {
     latest: Arc<Mutex<Samples>>,
     live: Arc<Mutex<LiveAudioBuffer>>,
     speech: Arc<TranscriptionSlot>,
-    record: Arc<RecordSlot>,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 impl Drop for Session {
@@ -1170,15 +1834,6 @@ impl Drop for Session {
 #[derive(Default)]
 pub struct AppAudio(Mutex<Option<Session>>);
 
-impl AppAudio {
-    pub(super) fn attach_record(&self, token: &str, record: Arc<CaptureRecord>) {
-        let active = self.0.lock().unwrap();
-        if let Some(session) = active.as_ref().filter(|session| session.token == token) {
-            *session.record.lock().unwrap() = Some(record);
-        }
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AudioScope {
@@ -1186,16 +1841,49 @@ pub enum AudioScope {
     System,
 }
 
+fn clean_verbatim_model_path(p: std::path::PathBuf) -> std::path::PathBuf {
+    let raw = p.to_string_lossy();
+    if let Some(stripped) = raw.strip_prefix(r"\\?\UNC\") {
+        std::path::PathBuf::from(format!(r"\\{stripped}"))
+    } else if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        std::path::PathBuf::from(stripped)
+    } else {
+        p
+    }
+}
+
+fn resolve_whisper_model_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let mut candidates = Vec::new();
+    if let Ok(res) = app.path().resource_dir() {
+        candidates.push(res.join("models").join("ggml-small-q5_1.bin"));
+        candidates.push(res.join("ggml-small-q5_1.bin"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("models").join("ggml-small-q5_1.bin"));
+            candidates.push(dir.join("resources").join("models").join("ggml-small-q5_1.bin"));
+        }
+    }
+    candidates.push(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("models")
+            .join("ggml-small-q5_1.bin"),
+    );
+    for c in candidates {
+        let cleaned = clean_verbatim_model_path(c);
+        if cleaned.is_file() {
+            return Ok(cleaned);
+        }
+    }
+    Err("Whisper 모델 파일(models/ggml-small-q5_1.bin)을 찾지 못했습니다.".into())
+}
+
 fn audio_transcriber(
     app: &AppHandle,
     running: Arc<AtomicBool>,
     language: Language,
 ) -> Result<Arc<Mutex<Transcriber>>, String> {
-    let model = app
-        .path()
-        .resource_dir()
-        .map_err(|e| e.to_string())?
-        .join("models/ggml-small-q5_1.bin");
+    let model = resolve_whisper_model_path(app)?;
     let mut transcriber = Transcriber::new(model, running)?;
     transcriber.set_language(language);
     Ok(Arc::new(Mutex::new(transcriber)))
@@ -1205,14 +1893,12 @@ fn audio_transcriber(
 pub fn start_app_audio(
     app: AppHandle,
     state: State<AppAudio>,
-    records: State<SessionRecords>,
     token: String,
     window: usize,
     pid: u32,
     scope: AudioScope,
     language: Option<Language>,
     enable_whisper: Option<bool>,
-    record_id: Option<String>,
 ) -> Result<(), String> {
     match scope {
         AudioScope::System if window == 0 && pid == 0 => {}
@@ -1233,25 +1919,16 @@ pub fn start_app_audio(
     let running = Arc::new(AtomicBool::new(true));
     let latest = Arc::new(Mutex::new(Samples::default()));
     let live = Arc::new(Mutex::new(LiveAudioBuffer::default()));
-    let initial_speech = if enable_whisper.unwrap_or(false) {
-        Some(audio_transcriber(
-            &app,
-            running.clone(),
-            language.unwrap_or_default(),
-        )?)
+    let initial_speech = if enable_whisper.unwrap_or(true) {
+        audio_transcriber(&app, running.clone(), language.unwrap_or_default()).ok()
     } else {
         None
     };
     let speech = Arc::new(Mutex::new(initial_speech));
-    let record = Arc::new(Mutex::new(capture_for_audio(
-        &records,
-        record_id.as_deref(),
-    )));
     let worker_running = running.clone();
     let worker_latest = latest.clone();
     let worker_live = live.clone();
     let worker_speech = speech.clone();
-    let worker_record = record.clone();
     let worker = std::thread::Builder::new()
         .name("app-audio".into())
         .spawn(move || {
@@ -1262,7 +1939,6 @@ pub fn start_app_audio(
                 &worker_latest,
                 Some(&worker_live),
                 &worker_speech,
-                &worker_record,
             ) {
                 worker_running.store(false, Ordering::Release);
                 worker_latest.lock().unwrap().error = Some(e.to_string());
@@ -1275,7 +1951,6 @@ pub fn start_app_audio(
         latest,
         live,
         speech,
-        record,
         worker: Some(worker),
     };
     *active = Some(session);
@@ -1308,7 +1983,6 @@ fn capture(
     latest: &Mutex<Samples>,
     live: Option<&Mutex<LiveAudioBuffer>>,
     speech_slot: &TranscriptionSlot,
-    record_slot: &RecordSlot,
 ) -> Result<(), Box<dyn std::error::Error>> {
     wasapi::initialize_mta().ok()?;
     let system_mode = window == 0 && pid == 0;
@@ -1337,7 +2011,6 @@ fn capture(
     );
     let mut partial = VecDeque::new();
     let mut frame_end = 0u64;
-    let mut previous_record = None;
     let clock = AudioClock::anchor();
     client.start_stream()?;
     while running.load(Ordering::Acquire) {
@@ -1346,13 +2019,11 @@ fn capture(
         }
         let _ = event.wait_for_event(150);
         let speech = speech_slot.lock().unwrap().clone();
-        let record = record_slot.lock().unwrap().clone();
-        previous_record = record.clone();
         let now = current_unix_ms();
         while running.load(Ordering::Acquire) && capture.get_next_packet_size()?.unwrap_or(0) > 0 {
             let old_len = queue.len();
             let packet = capture.read_from_device_to_deque(&mut queue)?;
-            if live.is_some() || speech.is_some() || record.is_some() {
+            if live.is_some() || speech.is_some() {
                 let bytes = queue.len() - old_len;
                 let packet_start = clock
                     .as_ref()
@@ -1365,12 +2036,6 @@ fn capture(
                     if packet.flags.data_discontinuity
                         || (frame_end + partial.len() as u64 / 32).abs_diff(start) > 40
                     {
-                        if let Some(record) = record
-                            .as_ref()
-                            .filter(|_| packet.flags.data_discontinuity && frame_end != 0)
-                        {
-                            record.audio_gap(start.saturating_sub(frame_end).max(20));
-                        }
                         partial.clear();
                     }
                     frame_end = start.saturating_sub(partial.len() as u64 / 32);
@@ -1389,9 +2054,6 @@ fn capture(
                         .map(|b| i16::from_le_bytes([b[0], b[1]]))
                         .collect();
                     frame_end += 20;
-                    if let Some(record) = &record {
-                        record.audio(frame_end.saturating_sub(20), pid, &frame);
-                    }
                     let energy =
                         frame.iter().map(|&v| (v as f64).powi(2)).sum::<f64>() / frame.len() as f64;
                     // Reject digital silence and near-silent device startup noise even during VAD hangover.
@@ -1431,14 +2093,6 @@ fn capture(
             s.lock().unwrap().idle(drained_at);
         }
     }
-    if let Some(record) = previous_record {
-        let bytes: Vec<_> = partial.drain(..).collect();
-        let tail: Vec<_> = bytes
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]))
-            .collect();
-        record.audio(frame_end, pid, &tail);
-    }
     client.stop_stream()?;
     Ok(())
 }
@@ -1467,6 +2121,7 @@ pub fn recent_live_audio(
     token: String,
     max_ms: Option<u32>,
     since_ms: Option<u64>,
+    until_ms: Option<u64>,
 ) -> Option<LiveAudioClip> {
     let live = {
         let active = state.0.lock().unwrap();
@@ -1476,10 +2131,13 @@ pub fn recent_live_audio(
         .duration_since(UNIX_EPOCH)
         .ok()?
         .as_millis() as u64;
-    let clip =
-        live.lock()
-            .unwrap()
-            .recent_snapshot(max_ms.unwrap_or(3800), since_ms.unwrap_or(0), now);
+    let live = live.lock().unwrap();
+    let window = max_ms.unwrap_or(3800);
+    let start = since_ms.unwrap_or(0);
+    let clip = match until_ms {
+        Some(end) => live.slice_clip(u64::from(window.clamp(800, 6000)), start, end.min(live.ring_end_ms)),
+        None => live.recent_snapshot(window, start, now),
+    };
     clip
 }
 
@@ -1514,10 +2172,11 @@ pub fn pull_live_audio(
 
 #[tauri::command]
 pub fn live_audio_status(state: State<AppAudio>, token: String) -> Option<LiveAudioStatus> {
-    let (live, running) = {
+    let (live, running, has_whisper) = {
         let active = state.0.lock().unwrap();
         let session = active.as_ref().filter(|s| s.token == token)?;
-        (session.live.clone(), session.running.clone())
+        let has_w = session.speech.lock().unwrap().is_some();
+        (session.live.clone(), session.running.clone(), has_w)
     };
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1525,6 +2184,7 @@ pub fn live_audio_status(state: State<AppAudio>, token: String) -> Option<LiveAu
         .as_millis() as u64;
     let mut st = live.lock().unwrap().status(now);
     st.active = running.load(Ordering::Acquire);
+    st.whisper_active = has_whisper;
     Some(st)
 }
 
@@ -1939,7 +2599,6 @@ else:
                     &latest,
                     None,
                     &Mutex::new(speech),
-                    &Mutex::new(None),
                 )
                 .map_err(|e| e.to_string())
             })
@@ -1981,5 +2640,76 @@ else:
             heard,
             "expected a non-silent PCM block from the test player"
         );
+    }
+
+    #[test]
+    fn safe_click_policy_allows_only_ready_ad_skip_and_blocks_payment_countdown_and_bounds() {
+        for ok in [
+            "광고 건너뛰기",
+            "건너뛰기",
+            "Skip Ad",
+            "Skip Ads",
+            "SKIP",
+            "광고 닫기",
+            "광고 건너뛰기 ▶",
+        ] {
+            assert_eq!(
+                validate_safe_click_label(ok),
+                SafeClickLabelVerdict::Allowed,
+                "expected allowed for {ok}"
+            );
+        }
+        for dangerous in [
+            "결제하기",
+            "프리미엄 결제",
+            "구독하기",
+            "삭제",
+            "제출",
+            "Pay Now",
+            "Buy",
+            "Subscribe",
+            "Delete",
+            "Submit",
+            "Skip & Subscribe",
+            "광고 건너뛰기 결제",
+        ] {
+            assert_eq!(
+                validate_safe_click_label(dangerous),
+                SafeClickLabelVerdict::ForbiddenHighRisk,
+                "expected forbidden for {dangerous}"
+            );
+        }
+        for waiting in [
+            "5초 후 건너뛰기",
+            "3초 후 광고 건너뛰기",
+            "Skip in 4",
+            "4 seconds",
+        ] {
+            assert_eq!(
+                validate_safe_click_label(waiting),
+                SafeClickLabelVerdict::CountdownNotReady,
+                "expected countdown for {waiting}"
+            );
+        }
+        for unknown in ["", "다음 영상", "재생", "Play", "자세히 알아보기"] {
+            assert_eq!(
+                validate_safe_click_label(unknown),
+                SafeClickLabelVerdict::NotAllowedLabel,
+                "expected not-allowed for {unknown}"
+            );
+        }
+
+        // Lossless PNG encoder validity check
+        let png = encode_rgb_png(4, 3, &[128u8; 4 * 3 * 3]);
+        assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(&png[12..16], b"IHDR");
+        assert_eq!(u32::from_be_bytes([png[16], png[17], png[18], png[19]]), 4);
+        assert_eq!(u32::from_be_bytes([png[20], png[21], png[22], png[23]]), 3);
+        assert!(png.ends_with(b"IEND\xae\x42\x60\x82"));
+
+        // Out-of-bounds and invalid HWND must fail immediately without touching cursor
+        assert!(safe_click_shared_window_hwnd(0, 0, 0.5, 0.5).is_err());
+        assert!(safe_click_shared_window_hwnd(1, 1, 0.01, 0.5).is_err());
+        assert!(safe_click_shared_window_hwnd(1, 1, 0.99, 0.5).is_err());
     }
 }

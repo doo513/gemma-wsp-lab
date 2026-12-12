@@ -7,10 +7,7 @@
     "build": "pwsh -NoProfile -File scripts/build-windows.ps1",
     "ui:dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
     "ui:build": "vite build",
-    "test:screen": "node --test tests/*.test.mjs",
-    "copy:mediapipe": "node scripts/copy-mediapipe-assets.mjs",
-    "preui:dev": "npm run copy:mediapipe",
-    "preui:build": "npm run copy:mediapipe"
+    "test:screen": "node --test tests/*.test.mjs"
   },
   "devDependencies": {
     "@mediapipe/tasks-decision": "1.2.3",

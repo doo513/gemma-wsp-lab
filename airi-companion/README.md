@@ -1,6 +1,6 @@
 # AIRI Companion
 
-A standalone Windows desktop app for chatting with the locally running llama.cpp model. It uses the chat and settings layout developed for this project, hosted in Tauri v2.
+A standalone Windows desktop app for chatting with the locally running llama.cpp model. Its compact Tauri v2 shell has a bottom composer, a collapsible messenger to its right and a separate settings surface. Drag the header or composer grip to move it. Set a local responder photo under **대화와 말투**; the default is a neutral profile icon.
 
 ## Current behavior
 
@@ -18,10 +18,10 @@ A standalone Windows desktop app for chatting with the locally running llama.cpp
 - WebCodecs retains up to 30 seconds or 12 MiB of VP8 data locally. When the observer needs the middle of an action, it requests the matching short WebM clip (up to two adjoining blocks). Stopping sharing releases the buffer. EmbeddingGemma and MediaPipe can support older-scene search.
 - For a video inside a browser, select **영상 본편 영역 지정** and drag across the player in the share preview. Subsequent video, question images and preview use that rectangle. Selecting **전체 창으로 복원** starts a fresh sequence from the full window.
 - Keeps up to 30 seconds of recent frames and a 96 MiB keyframe budget. Low-resolution motion measurements are attached as evidence candidates alongside the captured images and time-stamped observations.
-- Uses separate E4B requests for observation and answers. The app-started llama.cpp server uses two slots. A question freezes its evidence at submission while new observations can commit during the streamed reply. Optional embedding and scene summaries yield to the live requests.
+- Uses separate E4B requests for observation and answers. The app-started llama.cpp server uses two slots. A question freezes its evidence at submission while enabled Tier-1 observations can commit during the streamed reply. Optional embedding and scene summaries yield to the live requests.
 - Stops the selected display stream and the app-owned embedding server when sharing ends. A screen-model diagnostic uses a synthetic image and never captures the desktop.
 
-During screen sharing, select an audio source and enable the audio toggle. Application loopback captures the selected process tree, which can include other tabs of the same browser. PC-wide audio requires selecting its dedicated option. Ending the share or closing a natively selected target window also stops its audio.
+In **사용자 화면 공유**, select a window and press **공유 시작**. The native window handle and PID bind both the picture and the app audio. Application loopback includes the process tree, which can include other tabs of the same browser. Use the chat badge to mute or resume just that audio. Closing the panel keeps sharing active. Stopping the share or closing the selected window stops both. A monitor share starts silently; its separate PC audio switch enables system loopback.
 
 E4B can receive up to 2.4 seconds of recent WAV audio during an ongoing utterance. Images and speech carry capture times. Older audio remains available to the scene archive with its own interval, and the latest image can be interpreted immediately. The observation loop continues with **먼저 말하기** turned off.
 
@@ -35,7 +35,7 @@ During a screen share, select a UTF-8 SRT or WebVTT file, enter the player's cur
 
 A share produces a text note in its conversation every 15 minutes. A period can also be sealed before trimming the model context or when the share ends. The output model writes a due note before starting the next answer. An answer already in progress finishes, and screen and audio observation continue during the write. Selecting another conversation ends the current share and associates its final note with the original conversation.
 
-The session record contains the capture time, completion time, and the frame IDs or clip span used for the observation. While captured pixels stay identical, the app can advance the verified time on the same record. The audio observer timestamps its own WAV and listening notes. Confirmed overlap can link a note to an image. A question pins the capture cutoff at send time and can include a subsequently completed interpretation of earlier footage. Each responder receives current evidence and a bounded group of important records it has yet to read. A successful chat response acknowledges only IDs that survived context fitting and request routing. The proactive decision has an independent receipt. Important preview images expire when switching conversations or closing the app.
+The session record contains the capture time, completion time, and the frame IDs or clip span used for the observation. While captured pixels stay identical, the app can advance the verified time on the same record. The audio observer timestamps its own WAV and listening notes. Confirmed overlap can link a note to an image. A question pins the capture cutoff at send time and can include a subsequently completed interpretation of earlier footage. Chat uses recent completed observations. Proactive decisions can also receive a bounded group of unread records. A successful chat response acknowledges only IDs that survived context fitting and request routing. The proactive decision has an independent receipt. Important preview images expire when switching conversations or closing the app.
 
 Enable **공유 종료 후 장면·전사 텍스트 저장** to export from that point in the share. Stopping the share seals the captured interval, runs CPU Whisper when audio was shared, and publishes `기록.md` and structured text under the app's local `screen-records/saved` directory. The report marks subtitles, speech recognition, and E4B observations by source. Temporary audio is cleaned up after publication. Earlier records can still open their saved images. A failed or interrupted draft can be retried from **저장한 기록**.
 
@@ -69,6 +69,14 @@ The local model server can be started from the chat settings. The default execut
 
 Screen-model files are discovered from a sibling `screen-vision-benchmark/artifacts` directory when the app is built or run in this workspace. The settings screen stores their local paths. **화면 모델 연결 확인** tests generated image inputs, retrieval and MediaPipe classification. Conditional motion review uses WebView2's VP8 encoder and a video-capable llama.cpp with FFmpeg and FFprobe on its PATH. Ordinary observations use JPEG images. Embedding and decision scores support optional scene retrieval.
 
+## Screen-sharing responses
+
+The output harness selects a dedicated response policy when the chat turn belongs to the registered live share. In **설정 → AI 모델 역할 → 화면 공유 중 말투**, select the normal companion voice register, informal Korean, or polite Korean. The setting applies to replies, unsolicited comments and verified watch notifications during sharing.
+
+Questions about a message or argument use the existing intent-routing call. The app can supply up to five distinct content excerpts (1,500 UTF-8 bytes in this selection) from visual facts, earlier relevant events, supplied captions and attributed listening notes. Capture times, the question cutoff and input receipts preserve provenance. Literal questions still request the specific fact. Ordinary shared replies stream with one short system policy in place of the general policy. Evidence, personal preferences and media still use context. The chat history contains the conversation instead of copies of the response policy.
+
+An unsolicited shared comment needs a stored event. The existing draft review checks whether its contribution is grounded and useful, whether it repeats a point and whether it follows the selected register. Plain descriptions normally stay silent. An explicit briefing can report a relevant new fact.
+
 ## Settings
 
 Type **코딩 중에는 먼저 말하지 마. Atlas.zip 다운로드가 완료되면 한 번 알려줘.** to set a conversation rule and request a one-time notification. Start sharing the relevant window. While the companion answers a question, the observation slot can keep evidence of the requested event. The output slot checks the target and event against that evidence. A confirmed notification has one persisted chat message ID, including after restart.
@@ -77,11 +85,13 @@ Open **대화 기록 → 대화 지시·맡긴 알림** to inspect the original 
 
 During a screen share, **먼저 말하기** controls optional Korean comments. The app checks the evidence's age, recent comments, user activity, and the active watch goal. A new question takes priority on the answer slot. Spoken comments wait while shared dialogue is active.
 
-Open **AI 모델 연결** from the chat title area. The server address, model id, and chat history are stored under Tauri's app config directory for `com.local.airi-companion`. The initial `9931` server remains owned by the process that started it.
+Open **설정 → 로컬 모델 연결** from the chat title bar. The server address, model id, and chat history are stored under Tauri's app config directory for `com.local.airi-companion`. The initial `9931` server remains owned by the process that started it.
 
 ## Agent tools
 
-Only typed chat submissions enter the Rust agent harness. Observation, proactive comments, scene summaries and model diagnostics keep their original tool-free paths. The local model first classifies the typed request; the host intersects that classification with the configured capabilities. It supplies native function schemas, checks the returned tool name and arguments, executes the tool, and feeds the result back under its call ID. Turns have bounded rounds, output and runtime. Escape cancels an active chat request.
+The response model receives the recent dialogue, current session instructions and brief observations already available at send time. It can answer or ask a question immediately. Enabled tools are optional. A tool call is validated and its result is fed back to the same conversation. Screen inspection uses the frame frozen at submission. Record retrieval and preference changes run when requested by the model or explicitly selected in the UI. In **설정 → 도구와 권한** the user can disable web, Edge and workspace tools within the host policy.
+
+Only typed chat submissions enter the Rust agent harness. Observation, proactive comments, scene summaries and model diagnostics keep their original tool-free paths. The host offers the tools permitted by the current settings and host policy. The model can stream an ordinary reply or select a function. The host validates the name and arguments, executes an allowed call, and returns its result under the same call ID. Turns have bounded rounds, output and runtime. Escape cancels an active chat request.
 
 The policy is read from `harness.json` beside `settings.json` at the beginning of each turn. Without a policy file only web/Edge capabilities are available. Example:
 

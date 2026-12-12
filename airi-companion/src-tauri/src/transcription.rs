@@ -51,12 +51,88 @@ pub struct Line {
     pub(super) start: u64,
     pub(super) end: u64,
     pub(super) text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) prosody: Vec<&'static str>,
+    pub(super) rms_dbfs: f32,
+}
+
+/// Zero-VRAM DSP prosody analyzer: extracts emphasis, fast cadence, and question tone directly
+/// from 16kHz PCM energy + speech duration so tone/intonation is preserved alongside Whisper text.
+pub(crate) fn analyze_dsp_prosody(
+    pcm: &[i16],
+    duration_ms: u64,
+    text: &str,
+) -> (Vec<&'static str>, f32) {
+    let rms_dbfs = if pcm.is_empty() {
+        -60.0f32
+    } else {
+        let sum_sq: f64 = pcm.iter().map(|&s| (s as f64 / 32768.0).powi(2)).sum();
+        let rms = (sum_sq / pcm.len() as f64).sqrt().max(1e-6);
+        ((20.0 * rms.log10()) as f32 * 10.0).round() / 10.0
+    };
+    let mut tags = Vec::new();
+    // Peak energy burst vs quiet baseline -> speaker emphasis / excitement
+    if rms_dbfs >= -15.5 {
+        let mut max_win_rms = 0.0f64;
+        for chunk in pcm.chunks(1600) {
+            let sq: f64 = chunk.iter().map(|&s| (s as f64 / 32768.0).powi(2)).sum();
+            let r = (sq / chunk.len().max(1) as f64).sqrt();
+            if r > max_win_rms {
+                max_win_rms = r;
+            }
+        }
+        let peak_db = 20.0 * max_win_rms.max(1e-6).log10();
+        if peak_db >= -10.5 {
+            tags.push("강조");
+        }
+    }
+    let clean_chars = text.chars().filter(|c| !c.is_whitespace()).count();
+    if duration_ms >= 900 && clean_chars >= 8 {
+        let cps = clean_chars as f64 / (duration_ms as f64 / 1000.0);
+        if cps >= 8.2 {
+            tags.push("빠름");
+        }
+    }
+    let trimmed = text.trim();
+    if trimmed.ends_with('?')
+        || trimmed.ends_with("그죠")
+        || trimmed.ends_with("맞죠")
+        || trimmed.ends_with("까요")
+        || trimmed.ends_with("나요")
+    {
+        tags.push("질문조");
+    }
+    (tags, rms_dbfs)
 }
 pub(super) fn cpu_context(path: &std::path::Path) -> Result<WhisperContext, String> {
     let mut options = WhisperContextParameters::default();
     options.use_gpu(false);
     WhisperContext::new_with_params(path, options)
         .map_err(|error| format!("Whisper 모델 로드 실패 · {error}"))
+}
+
+fn collapse_repeated_phrases(input: &str) -> String {
+    let words: Vec<&str> = input.split_whitespace().collect();
+    if words.len() < 6 {
+        return input.trim().to_string();
+    }
+    let mut out: Vec<&str> = Vec::with_capacity(words.len());
+    let mut i = 0usize;
+    while i < words.len() {
+        let mut collapsed = false;
+        for span in (2..=12).rev() {
+            if out.len() >= span && i + span <= words.len() && out[out.len() - span..] == words[i..i + span] {
+                i += span;
+                collapsed = true;
+                break;
+            }
+        }
+        if !collapsed {
+            out.push(words[i]);
+            i += 1;
+        }
+    }
+    out.join(" ")
 }
 
 pub(super) fn recognize(
@@ -70,6 +146,8 @@ pub(super) fn recognize(
     params.set_language(Some(job.language.code()));
     params.set_translate(false);
     params.set_no_context(true);
+    params.set_entropy_thold(2.4);
+    params.set_logprob_thold(-1.0);
     params.set_audio_ctx(((job.pcm.len() / 320 + 75).clamp(150, 400)) as i32);
     params.set_temperature_inc(0.0);
     params.set_max_tokens(72);
@@ -102,8 +180,16 @@ pub(super) fn recognize(
         let start = job.start + (segment.start_timestamp().max(0) as u64 * 10).min(duration);
         let end = job.start + (segment.end_timestamp().max(0) as u64 * 10).min(duration);
         let raw = segment.to_str_lossy().map_err(|e| e.to_string())?;
-        let text = raw.trim().to_string();
+        let text = collapse_repeated_phrases(raw.trim());
         if !text.is_empty() && end > start {
+            let seg_s0 = ((start.saturating_sub(job.start)) as usize * 16).min(job.pcm.len());
+            let seg_s1 = ((end.saturating_sub(job.start)) as usize * 16).min(job.pcm.len());
+            let slice = if seg_s1 > seg_s0 {
+                &job.pcm[seg_s0..seg_s1]
+            } else {
+                &job.pcm
+            };
+            let (prosody, rms_dbfs) = analyze_dsp_prosody(slice, end.saturating_sub(start), &text);
             lines.push(Line {
                 source: "transcript",
                 language,
@@ -111,6 +197,8 @@ pub(super) fn recognize(
                 start,
                 end,
                 text,
+                prosody,
+                rms_dbfs,
             });
         }
     }
@@ -317,7 +405,7 @@ impl Transcriber {
         }
         if self.quiet >= RATE / 2 {
             self.flush(false)
-        } else if self.pcm.len() >= RATE * 6 {
+        } else if self.pcm.len() >= RATE * 4 {
             self.flush(true)
         }
     }
@@ -430,6 +518,8 @@ mod tests {
                     start: 10000,
                     end,
                     text: end.to_string(),
+                    prosody: Vec::new(),
+                    rms_dbfs: -20.0,
                 });
             }
             r.done = 1;
@@ -437,6 +527,18 @@ mod tests {
         let snapshot = speech.snapshot(11000, seq);
         assert_eq!(snapshot.records.len(), 1);
         assert!(!snapshot.pending);
+    }
+
+    #[test]
+    fn dsp_prosody_tags_emphasis_fast_speech_and_questions_at_zero_vram() {
+        let loud: Vec<i16> = (0..16000)
+            .map(|i| ((i as f32 * 0.1).sin() * 24000.0) as i16)
+            .collect();
+        let (tags, db) = super::analyze_dsp_prosody(&loud, 1000, "이거 진짜 중요한 핵심 맞죠?");
+        assert!(db > -10.0);
+        assert!(tags.contains(&"강조"));
+        assert!(tags.contains(&"빠름"));
+        assert!(tags.contains(&"질문조"));
     }
 
     #[test]

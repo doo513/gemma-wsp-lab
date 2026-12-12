@@ -13,11 +13,16 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "AIRI Companion",
-        "width": 1080,
-        "height": 780,
-        "minWidth": 720,
-        "minHeight": 560,
+        "title": "AIRI Companion v2 — Local Multimodal",
+        "width": 1060,
+        "height": 700,
+        "minWidth": 460,
+        "minHeight": 420,
+        "center": true,
+        "decorations": true,
+        "transparent": false,
+        "shadow": true,
+        "backgroundColor": "#f4f6f2",
         "resizable": true
       }
     ],
@@ -34,9 +39,7 @@
     "targets": ["nsis"],
     "windows": { "nsis": { "compression": "zlib" } },
     "resources": {
-      "models/ggml-small-q5_1.bin": "models/ggml-small-q5_1.bin",
-      "../node_modules/@mediapipe/tasks-decision/wasm/decision_wasm_internal.js": "mediapipe/wasm/decision_wasm_internal.js",
-      "../node_modules/@mediapipe/tasks-decision/wasm/decision_wasm_internal.wasm": "mediapipe/wasm/decision_wasm_internal.wasm"
+      "models/ggml-small-q5_1.bin": "models/ggml-small-q5_1.bin"
     }
   }
 }
