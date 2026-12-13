@@ -47,7 +47,7 @@
           <img id="live-preview-img" class="live-preview" alt="공유 중인 화면 미리보기" hidden>
           <div id="preview-placeholder" class="preview-placeholder">
             <p><strong>함께 볼 창을 공유해 주세요</strong></p>
-            <p class="hint">어떤 창이든 전체 화면 100%(1280px Bilinear) + 연대기 기억(Slot A) + 실시간 대화(Slot B)로 함께 봅니다.</p>
+            <p class="hint">어떤 창이든 전체 화면 100%(768px 2컷 + 정밀 질문 시 1280px)과 실제 원음을 Gemma 4 E4B가 직접 보고 들으며 대화합니다.</p>
             <button type="button" class="btn primary" data-action="open-share">창 선택하기</button>
           </div>
         </div>
@@ -58,11 +58,11 @@
             <strong id="stat-playback">공유 안 함</strong>
           </div>
           <div class="stat-card">
-            <span class="stat-label">음성 · 자막 소스</span>
+            <span class="stat-label">인식 파이프라인</span>
             <strong id="stat-source">-</strong>
           </div>
           <div class="stat-card">
-            <span class="stat-label">1280px 버퍼 · 대사</span>
+            <span class="stat-label">프레임 · 장기기억</span>
             <strong id="stat-keyframes">0장 · 0줄</strong>
           </div>
           <div class="stat-card">
@@ -72,7 +72,7 @@
         </div>
 
         <div class="feed-head">
-          <span>실시간 센싱 피드 (자막 · 음성 · OCR · 컷)</span>
+          <span>실시간 센싱 피드 (컷 전환 · 장기기억 Whisper)</span>
           <span id="episode-title-text" class="hint truncate"></span>
         </div>
         <div class="sensing-feed" id="sensing-feed" aria-live="polite">

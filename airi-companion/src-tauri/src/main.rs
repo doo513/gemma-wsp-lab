@@ -852,6 +852,7 @@ fn main() {
             visual_sensing::v2_reset_visual_sensing,
             v2_brain::v2_chat_stream,
             v2_brain::v2_proactive_check,
+            v2_brain::v2_clear_media_cache,
             v2_brain::v2_abort_background,
             v2_brain::v2_cancel_brain,
             get_settings,

@@ -1,101 +1,114 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { EpisodeEngine, isCleanReadableLine } from '../web/episode-engine.mjs'
+import { EpisodeEngine, isCleanArchiveLine } from '../web/episode-engine.mjs'
 
-test('pure dialogue history: never bakes telemetry log dumps or fake banmal turn into recentTurns', () => {
+test('always attaches 2-frame vision + native audio on normal chat, upgrades to 1280px on detail queries, and skips distracting media on rebuttals', () => {
   const eng = new EpisodeEngine()
   eng.syncMedia({
-    title: '출하 만화 결말 총정리 - YouTube',
-    artist: '만화채널',
-    videoId: 'yt123456789',
+    title: '쿵푸팬더 전설의 마스터들의 흑역사 - YouTube',
+    artist: '애니리뷰',
+    videoId: 'ytKfp001234',
     durationMs: 600_000,
-    positionMs: 30_000,
+    positionMs: 15_000,
     playbackStatus: 'playing',
-    captionAvailable: true,
-  }, 1_000)
+  }, 10_000)
 
-  eng.ingestCaptions([
-    { startMs: 1_000, text: '소드마스터 야마토식 엔딩은 인기 하락으로 연재가 급하게 종료되는 출하 결말을 뜻합니다.' },
-    { startMs: 8_000, text: '작가에게 단 3페이지만 주고 모든 복선을 끝내라고 한 일화가 유명하죠.' },
-  ], 2_000)
+  // Normal question -> ALWAYS eyes + ears open (768px 2 frames + native audio!)
+  const t1 = eng.prepareUserTurn('지금 싸우는 장면 작화 어때?', 15_000)
+  assert.equal(t1.attachFrame, true)
+  assert.equal(t1.attachPair, true)
+  assert.equal(t1.hdDetail, false)
+  assert.equal(t1.attachAudio, true)
+  assert.equal(t1.usedArchive, false)
 
-  const t1 = eng.prepareUserTurn('급하게 마무리 되는 경우만을 말하는 거 아니야?', 3_000)
-  // No fake banmal assistant turn at index 1!
-  assert.equal(t1.messages.length, 1)
-  assert.equal(t1.messages[0].role, 'user')
-  // Spoken transcript already exists & question is conceptual -> must NOT hijack with distracting image!
-  assert.equal(t1.attachFrame, false)
-
-  eng.commitTurn(t1.cleanUserUtterance, '응 맞아, 인기 떨어져서 급하게 조기 종료당하는 경우를 말해.', {
-    maxJournalId: t1.maxJournalId,
-    nowMs: 3_500,
+  eng.commitTurn(t1.cleanUserUtterance, '방금 액션 연출 진짜 부드럽고 역동적이네!', {
+    newestFrameMs: 15_000,
+    newestAudioMs: 15_000,
+    mediaId: 'req-1',
+    nowMs: 15_500,
   })
 
-  // History MUST contain ONLY pure user & assistant dialogue, zero `[참고 배경]` or `[화면OCR]` dumps!
-  assert.equal(eng.recentTurns.length, 2)
-  assert.equal(eng.recentTurns[0].content, '급하게 마무리 되는 경우만을 말하는 거 아니야?')
-  assert.doesNotMatch(eng.recentTurns[0].content, /참고 배경|자막|OCR/)
-
-  // Next turn: user corrects/debates while a new scene cut flashed on screen
-  eng.ingestVisualTick({ capturedAt: 5_000, sceneCut: true, newOcrLines: ['완결편으로 나누어져 있습니다'] }, 5_000)
-  const t2 = eng.prepareUserTurn('나루토의 기원이 아니라 해당 작가의 신작이라는 말이잖아', 5_500)
-  // Rebuttal must NEVER attach a distracting new screen frame!
+  // Direct verbal rebuttal -> skips distracting new frame/audio to focus on user correction!
+  const t2 = eng.prepareUserTurn('나루토의 기원이 아니라 해당 작가의 신작이라는 말이잖아', 20_000)
   assert.equal(t2.attachFrame, false)
+  assert.equal(t2.attachAudio, false)
+  // Previous turn carries its mediaId for KV cache reuse
+  assert.equal(t2.messages[0].mediaId, 'req-1')
 
-  // Explicit visual question MUST attach 1280px screen frame!
-  const t3 = eng.prepareUserTurn('지금 화면 왼쪽 위 닉네임 뭐라고 적혀 있어?', 6_000)
+  // Explicit small-text / chart question -> upgrades to 1280px HD!
+  const t3 = eng.prepareUserTurn('지금 화면 왼쪽 그래프 2026년 수치가 몇 퍼센트라고 적혀 있어?', 25_000)
   assert.equal(t3.attachFrame, true)
+  assert.equal(t3.hdDetail, true)
+  assert.equal(t3.attachAudio, true)
 })
 
-test('filters broken garbled OCR jamo strings while preserving valid Korean text', () => {
-  assert.equal(isCleanReadableLine('울트라슈퍼 44빼그넖 일타맛!', 'ocr'), false)
-  assert.equal(isCleanReadableLine('ㅋㅋㅋ', 'ocr'), false)
-  assert.equal(isCleanReadableLine('소드마스터 야마토식 엔딩', 'ocr'), true)
+test('strictly isolates Whisper to long-term archive (>18s old) and filters Hanja/garbled lines', () => {
+  assert.equal(isCleanArchiveLine('습부는 그驪로 끝낫고'), false)
+  assert.equal(isCleanArchiveLine('울트라슈퍼 44빼그넖 일타맛!'), false)
+  assert.equal(isCleanArchiveLine('편집부가 작가에게 단 3페이지만 주고 끝내라고 통보했습니다.'), true)
+
+  const eng = new EpisodeEngine({ archiveMinAgeMs: 18_000 })
+  eng.syncMedia({ title: '출하 만화 결말 총정리', durationMs: 600_000, playbackStatus: 'playing' }, 1_000)
+
+  // Archived at t=5s (early) and t=50s (recent)
+  eng.ingestWhisperArchive([
+    { end: 5_000, text: '편집부가 작가에게 단 3페이지만 주고 모든 복선을 끝내라고 통보했습니다.' },
+    { end: 5_500, text: '습부는 그驪로 끝낫고' }, // Hanja noise must be dropped
+    { end: 50_000, text: '방금 나온 최근 10초 대사는 원음이 처리합니다.' },
+  ], 50_000)
+  assert.equal(eng.speechArchive.length, 2)
+
+  // Normal live turn at t=55s -> MUST NOT inject Whisper archive!
+  const liveTurn = eng.prepareUserTurn('지금 분위기 왜 이래?', 55_000)
+  assert.equal(liveTurn.usedArchive, false)
+  assert.doesNotMatch(liveTurn.messages.at(-1).content, /3페이지|방금 나온 최근 10초/)
+
+  // Past recall question at t=56s -> pulls ONLY older (>18s ago) archive, never the 6s-old recent line!
+  const pastTurn = eng.prepareUserTurn('근데 아까 초반에 몇 페이지 만에 끝내라고 통보받았었지?', 56_000)
+  assert.equal(pastTurn.usedArchive, true)
+  assert.match(pastTurn.messages.at(-1).content, /3페이지/)
+  assert.doesNotMatch(pastTurn.messages.at(-1).content, /방금 나온 최근 10초/)
 })
 
-test('enforces 10s short / 20s normal proactive cooldowns and skips incomplete dangling clauses', () => {
+test('retains mediaId on only the last 2 user turns for KV cache hits while keeping pure text history', () => {
+  const eng = new EpisodeEngine({ kvMediaTurns: 2 })
+  eng.syncMedia({ title: '애니메이션 1화', durationMs: 1_400_000, playbackStatus: 'playing' }, 1_000)
+
+  for (let i = 1; i <= 3; i += 1) {
+    eng.commitTurn(`질문 ${i}`, `답변 ${i}`, { mediaId: `mid-${i}`, nowMs: i * 10_000 })
+  }
+  const t4 = eng.prepareUserTurn('질문 4', 40_000)
+  const userMsgs = t4.messages.filter(m => m.role === 'user')
+  // userMsgs = [질문1, 질문2, 질문3, 질문4(active)] -> only 질문2 & 질문3 carry mediaId!
+  assert.equal(userMsgs[0].mediaId, undefined)
+  assert.equal(userMsgs[1].mediaId, 'mid-2')
+  assert.equal(userMsgs[2].mediaId, 'mid-3')
+})
+
+test('proactive gate respects 10s episode warmup, mid-speech pause wait, and 12s/20s cooldowns using native A/V signals', () => {
   const eng = new EpisodeEngine()
-  eng.syncMedia({
-    title: '일반 해설 영상',
-    durationMs: 600_000,
-    playbackStatus: 'playing',
-    captionAvailable: true,
-  }, 1_000)
+  eng.syncMedia({ title: '애니 리뷰', durationMs: 600_000, playbackStatus: 'playing' }, 10_000)
+  eng.ingestAudioStatus({ receivingAudio: true, voicedNow: false, kind: 'speech', lastSignalMs: 16_000 }, 16_000)
 
-  // Half-finished dangling clause ending in particle '이' while captions are streaming -> wait!
-  eng.ingestCaptions([{ startMs: 1_000, text: '독자는 당연히 지금까지 이어온 주인공들의 치열한 싸움이' }], 2_000)
-  assert.equal(eng.evaluateProactiveTrigger(2_500).reason, 'incomplete_clause')
+  // Before 10s warmup -> blocked!
+  assert.equal(eng.evaluateProactiveTrigger(17_000).reason, 'episode_warmup')
 
-  // Sentence finishes cleanly -> allowed!
-  eng.ingestCaptions([{ startMs: 3_000, text: '단 3페이지 만에 끝나버려서 모두 경악했습니다.' }], 3_000)
-  assert.equal(eng.evaluateProactiveTrigger(3_500).allow, true)
+  // After 10s warmup, while actively speaking (<11s continuous) -> waits for natural pause!
+  eng.ingestAudioStatus({ receivingAudio: true, voicedNow: true, kind: 'speech', lastSignalMs: 21_000 }, 21_000)
+  assert.equal(eng.evaluateProactiveTrigger(21_500).reason, 'mid_speech_wait')
 
-  const pro = eng.prepareProactiveTurn(3_500)
-  eng.commitTurn('', '헐 겨우 3페이지 만에 끝내버렸다고? 작가도 멘붕 왔겠네 ㅋㅋ', {
-    isProactive: true,
-    maxJournalId: pro.maxJournalId,
-    nowMs: 4_000,
-  })
+  // Speech pauses naturally -> allowed!
+  eng.ingestAudioStatus({ receivingAudio: true, voicedNow: false, kind: 'speech', lastSignalMs: 22_000 }, 22_000)
+  const gate = eng.evaluateProactiveTrigger(22_500)
+  assert.equal(gate.allow, true)
+  assert.equal(gate.reason, 'native_audio_beat')
 
-  // Normal video enforces 20s cooldown (blocks at +12s, allows at +21s)
-  eng.ingestCaptions([{ startMs: 15_000, text: '토리코의 후반부 급전개와 풀코스 결말은 팬들조차 당황하게 만들었습니다.' }], 16_000)
-  assert.equal(eng.evaluateProactiveTrigger(16_000).reason, 'cooldown')
-  assert.equal(eng.evaluateProactiveTrigger(25_000).allow, true)
-  eng.markProactiveSilent({ maxJournalId: eng.journal.at(-1).id, newestFrameMs: 25_000 })
+  const pro = eng.prepareProactiveTurn(22_500)
+  assert.equal(pro.attachFrame, true)
+  assert.equal(pro.attachAudio, true)
 
-  // 0ms CPU chapter-transition gate skips filler chapter introductions without burning GPU slot
-  eng.ingestCaptions([{ startMs: 30_000, text: '다음으로 살펴볼 두 번째 사례는 2019년에 연재를 시작한 SF 만화입니다.' }], 50_000)
-  assert.equal(eng.evaluateProactiveTrigger(50_500).reason, 'transition_filler')
-})
-
-test('preserves during-answer speech without loss when proactive stays silent', () => {
-  const eng = new EpisodeEngine()
-  eng.syncMedia({ title: '애니 리뷰', durationMs: 45_000, playbackStatus: 'playing', captionAvailable: true }, 1_000)
-  eng.ingestCaptions([{ startMs: 1_000, text: '하치마루는 사무라이 에이트의 주인공입니다.' }], 1_500)
-
-  const pro = eng.prepareProactiveTurn(2_000)
-  eng.markProactiveSilent({ maxJournalId: pro.maxJournalId, newestFrameMs: 2_000 })
-
-  const userTurn = eng.prepareUserTurn('주인공 이름이 누구라고?', 3_000)
-  assert.match(userTurn.messages.at(-1).content, /하치마루/)
+  eng.markProactiveSilent({ newestFrameMs: 22_500, newestAudioMs: 22_000, nowMs: 22_500 })
+  // Immediately inside 20s cooldown -> blocked!
+  eng.ingestAudioStatus({ receivingAudio: true, voicedNow: false, kind: 'speech', lastSignalMs: 30_000 }, 30_000)
+  assert.equal(eng.evaluateProactiveTrigger(30_500).reason, 'cooldown')
 })

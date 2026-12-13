@@ -14,7 +14,7 @@ use whisper_rs::{
 };
 
 const RATE: usize = 16000;
-const PREROLL: usize = 3200;
+const PREROLL: usize = 9600; // 0.6s boundary overlap for clean 5-8s sentence-level archive chunks
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
@@ -148,9 +148,9 @@ pub(super) fn recognize(
     params.set_no_context(true);
     params.set_entropy_thold(2.4);
     params.set_logprob_thold(-1.0);
-    params.set_audio_ctx(((job.pcm.len() / 320 + 75).clamp(150, 400)) as i32);
+    params.set_audio_ctx(((job.pcm.len() / 320 + 75).clamp(150, 650)) as i32);
     params.set_temperature_inc(0.0);
-    params.set_max_tokens(72);
+    params.set_max_tokens(120);
     params.set_print_progress(false);
     params.set_print_realtime(false);
     params.set_print_timestamps(false);
@@ -403,10 +403,11 @@ impl Transcriber {
         } else {
             self.quiet += frame.len();
         }
-        // Low-latency streaming flush: 320ms pause OR 1.8s continuous speech (eliminates 5-7s audio lag!)
-        if self.quiet >= RATE * 32 / 100 {
+        // Relaxed long-term archive batching: 0.75s natural pause OR 6.5s full-sentence window
+        // (live 0-12s hearing is handled natively by Gemma 4 E4B `input_audio`, NEVER chopped at 1.8s!)
+        if self.quiet >= RATE * 75 / 100 {
             self.flush(false)
-        } else if self.pcm.len() >= RATE * 18 / 10 {
+        } else if self.pcm.len() >= RATE * 65 / 10 {
             self.flush(true)
         }
     }

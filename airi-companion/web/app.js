@@ -247,14 +247,12 @@ function updateStatusUi() {
       ? `${formatClock(ep.positionMs)} / ${formatClock(ep.durationMs)}`
       : formatClock(ep?.positionMs || 0)
     if (statPlay) statPlay.textContent = `${playGlyph} · ${clock}`
-    const srcs = []
-    if (ep?.captionAvailable) srcs.push('자막동기화')
-    if (state.share.audioActive) srcs.push('1.8s Whisper')
-    srcs.push('WinRT OCR')
-    if (statSrc) statSrc.textContent = srcs.join(' + ')
+    const srcs = ['네이티브 원음 + 768px 2컷']
+    if (state.share.audioActive) srcs.push('Whisper 장기보조')
+    if (statSrc) statSrc.textContent = srcs.join(' · ')
     const vt = state.lastVisualTick
     if (statKf) {
-      statKf.textContent = `${vt?.keyframeCount ?? 0}장 · 대사 ${episode.journal.length}줄`
+      statKf.textContent = `프레임 ${vt?.keyframeCount ?? 0}장 · 장기기억 ${episode.speechArchive.length}줄`
     }
     if (statMotion) {
       if (vt?.sceneCut) statMotion.textContent = `장면 전환 (타일 ${vt.tileMaxScore})`
@@ -317,25 +315,29 @@ async function ensureLocalModel() {
 }
 
 // ---------------------------------------------------------------------------
-// Live Sensing Loop (450ms fast Mutex poll over 5 FPS Full-Window 1280px worker)
+// Live Sensing Loop (450ms fast Mutex poll: 5 FPS 768px frames + LiveAudioStatus + Relaxed Whisper Archive)
 // ---------------------------------------------------------------------------
-async function runSensingTick({ forceOs = false, flushAudio = false } = {}) {
+async function runSensingTick({ forceOs = false } = {}) {
   const share = state.share
   if (!share || share.tickBusy) return
   share.tickBusy = true
   share.tickCount += 1
-  const pollOsAndAudio = forceOs || flushAudio || share.tickCount % 2 === 1
+  const pollOsAndAudio = forceOs || share.tickCount % 2 === 1
+  const pollArchive = share.audioActive && share.tickCount % 6 === 0
   try {
-    const [visualTick, mediaSnap, transcriptSnap] = await Promise.all([
+    const [visualTick, mediaSnap, audioStatus, transcriptSnap] = await Promise.all([
       invoke('v2_poll_visual_summary', {
-        sinceOcrSeq: share.lastOcrSeq || 0,
+        sinceOcrSeq: 0,
         includePreview: state.monitorVisible,
       }).catch(() => null),
       pollOsAndAudio
         ? invoke('poll_os_media_state', { window: share.window, windowTitle: share.title }).catch(() => null)
         : Promise.resolve(null),
       pollOsAndAudio && share.audioActive
-        ? invoke('app_transcript', { token: share.token, at: Date.now(), flush: flushAudio }).catch(() => null)
+        ? invoke('live_audio_status', { token: share.token }).catch(() => null)
+        : Promise.resolve(null),
+      pollArchive
+        ? invoke('app_transcript', { token: share.token, at: Date.now(), flush: false }).catch(() => null)
         : Promise.resolve(null),
     ])
     if (state.share !== share) return
@@ -343,9 +345,6 @@ async function runSensingTick({ forceOs = false, flushAudio = false } = {}) {
     if (visualTick) {
       if (visualTick.title && visualTick.title !== share.title) {
         share.title = visualTick.title
-      }
-      if (Number.isFinite(visualTick.lastOcrSeq)) {
-        share.lastOcrSeq = visualTick.lastOcrSeq
       }
       state.lastVisualTick = visualTick
 
@@ -364,29 +363,27 @@ async function runSensingTick({ forceOs = false, flushAudio = false } = {}) {
     if (mediaSnap) {
       const syncRes = episode.syncMedia(mediaSnap, nowMs)
       if (syncRes.switched) {
-        // Barge-in #2: Media switch immediately stops TTS AND aborts ANY in-flight generation!
+        // Barge-in #2: Media switch immediately stops TTS, aborts ANY in-flight generation, and clears KV media cache!
         stopSpeech()
         void invoke('v2_cancel_brain', { requestId: null }).catch(() => {})
+        void invoke('v2_clear_media_cache').catch(() => {})
         if (mediaSnap.title) share.title = mediaSnap.title
         pushFeed('cut', `새 미디어 전환 → ${episode.current?.title || share.title}`)
       }
-      if (mediaSnap.newCaptions?.length) {
-        episode.ingestCaptions(mediaSnap.newCaptions, nowMs)
-        for (const cue of mediaSnap.newCaptions) pushFeed('caption', cue.text)
-      }
+    }
+    if (audioStatus) {
+      episode.ingestAudioStatus(audioStatus, nowMs)
     }
     if (transcriptSnap?.completed?.length) {
-      const added = episode.ingestWhisperLines(transcriptSnap.completed, nowMs)
+      const added = episode.ingestWhisperArchive(transcriptSnap.completed, nowMs)
       if (added > 0) {
         for (const line of transcriptSnap.completed) {
-          const p = line.prosody?.length ? `(${line.prosody.join(',')}) ` : ''
-          pushFeed('speech', `${p}${line.text}`)
+          pushFeed('speech', `[장기기억] ${line.text}`)
         }
       }
     }
     if (visualTick) {
-      const vRes = episode.ingestVisualTick(visualTick, nowMs)
-      for (const line of visualTick.newOcrLines || []) pushFeed('ocr', line)
+      const vRes = episode.ingestVisualTick(visualTick)
       if (vRes.sceneCut) pushFeed('cut', `장면 전환 (타일 ${visualTick.tileMaxScore})`)
     }
 
@@ -419,33 +416,43 @@ async function runProactiveCheck() {
       messages: req.messages,
       attachFrame: req.attachFrame,
       sinceFrameMs: req.sinceFrameMs,
+      audioToken: state.share?.audioActive ? state.share.token : null,
+      attachAudio: req.attachAudio,
+      sinceAudioMs: req.sinceAudioMs,
+      mediaTurnId: reqId,
     })
     if (!reply || reply.action !== 'speak' || !reply.message) {
       episode.markProactiveSilent({
-        maxJournalId: req.maxJournalId,
         newestFrameMs: reply?.newestFrameMs || 0,
+        newestAudioMs: reply?.newestAudioMs || 0,
+        nowMs: Date.now(),
       })
       return
     }
     if (state.busy || ($('#draft')?.value || '').trim()) return
     if (episode.isDuplicateDraft(reply.message)) {
       episode.markProactiveSilent({
-        maxJournalId: req.maxJournalId,
         newestFrameMs: reply.newestFrameMs || 0,
+        newestAudioMs: reply.newestAudioMs || 0,
+        nowMs: Date.now(),
       })
       return
     }
 
     episode.commitTurn('', reply.message, {
       isProactive: true,
-      maxJournalId: req.maxJournalId,
       newestFrameMs: reply.newestFrameMs || 0,
+      newestAudioMs: reply.newestAudioMs || 0,
+      mediaId: reply.mediaId || null,
       nowMs: Date.now(),
     })
     state.messages.push({ role: 'assistant', content: reply.message })
     const ms = Math.round(performance.now() - startedAt)
+    const tags = []
+    if (reply.attachedCount > 0) tags.push(`768px ${reply.attachedCount}컷`)
+    if (reply.attachedAudio) tags.push(`원음 ${(reply.audioDurationMs / 1000).toFixed(1)}초`)
     addMessageNode('assistant', reply.message, {
-      meta: `먼저 말하기 · ${ms}ms${req.attachFrame ? ' · 1280px' : ''}`,
+      meta: `먼저 말하기 · ${ms}ms${tags.length ? ' · ' + tags.join(' + ') : ''}`,
     })
     speakText(reply.message)
     void persistHistory()
@@ -469,7 +476,7 @@ async function startWindowShare(source) {
       window: source.window,
       pid: source.pid,
       scope: 'app',
-      language: 'auto',
+      language: 'ko',
       enableWhisper: true,
     })
     audioActive = true
@@ -493,7 +500,7 @@ async function startWindowShare(source) {
     lastOcrSeq: 0,
     timer: setInterval(() => { void runSensingTick() }, 450),
   }
-  pushFeed('cut', `전체 화면 100% (1280px Bilinear) 공유 시작 · ${source.title}`)
+  pushFeed('cut', `전체 화면 100% (768px 2컷 + 네이티브 원음) 공유 시작 · ${source.title}`)
   updateStatusUi()
   setTimeout(() => { void runSensingTick({ forceOs: true }) }, 260)
   if (!state.connected) void ensureLocalModel()
@@ -509,6 +516,7 @@ async function stopWindowShare() {
   episode.endShare()
   stopSpeech()
   await invoke('v2_cancel_brain', { requestId: null }).catch(() => {})
+  await invoke('v2_clear_media_cache').catch(() => {})
   await invoke('v2_stop_visual_stream').catch(() => {})
   await invoke('stop_app_audio', { token: share.token }).catch(() => {})
   await invoke('v2_reset_visual_sensing').catch(() => {})
@@ -539,7 +547,7 @@ async function submitChat() {
   if ($('#attachment-label')) $('#attachment-label').textContent = ''
 
   if (state.share && !state.share.tickBusy) {
-    await runSensingTick({ forceOs: true, flushAudio: true })
+    await runSensingTick({ forceOs: true })
   }
 
   const reqId = crypto.randomUUID()
@@ -558,9 +566,12 @@ async function submitChat() {
         messages: state.messages.slice(state.toneFloorIndex).slice(-10).map(m => ({ role: m.role, content: m.content })),
         cleanUserUtterance: text,
         attachFrame: false,
-        sinceFrameMs: 0,
         attachPair: false,
-        maxJournalId: 0,
+        hdDetail: false,
+        attachAudio: false,
+        sinceFrameMs: 0,
+        sinceAudioMs: 0,
+        usedArchive: false,
       }
 
   const startedAt = performance.now()
@@ -571,18 +582,31 @@ async function submitChat() {
       attachFrame: turn.attachFrame,
       sinceFrameMs: turn.sinceFrameMs,
       attachPair: turn.attachPair,
+      hdDetail: turn.hdDetail,
       extraImageUrl: extraImage,
+      audioToken: state.share?.audioActive ? state.share.token : null,
+      attachAudio: turn.attachAudio,
+      sinceAudioMs: turn.sinceAudioMs,
+      mediaTurnId: reqId,
     })
     if (state.requestId !== reqId) return
     const finalText = String(reply || bubble.textContent || '').trim() || '응답을 받지 못했습니다.'
     bubble.textContent = finalText
     const ms = Math.round(performance.now() - startedAt)
     const fin = state.lastFinishedMeta
-    const visLabel = extraImage
-      ? ' · 첨부 이미지'
-      : fin?.attachedCount > 0
-        ? ` · 1280px ${fin.attachedCount}장`
-        : ' · 텍스트 대화'
+    const visParts = []
+    if (extraImage) {
+      visParts.push('첨부 이미지')
+    } else if (fin?.attachedCount > 0) {
+      visParts.push(`${turn.hdDetail ? '1280px' : '768px'} ${fin.attachedCount}컷`)
+    }
+    if (fin?.attachedAudio) {
+      visParts.push(`원음 ${(fin.audioDurationMs / 1000).toFixed(1)}초`)
+    }
+    if (turn.usedArchive) {
+      visParts.push('장기기억')
+    }
+    const visLabel = visParts.length ? ` · ${visParts.join(' + ')}` : ' · 텍스트 대화'
     const meta = document.createElement('span')
     meta.className = 'msg-meta'
     meta.textContent = `${displayModel()} · ${ms}ms${visLabel}`
@@ -591,8 +615,9 @@ async function submitChat() {
     if (state.share) {
       episode.commitTurn(turn.cleanUserUtterance, finalText, {
         isProactive: false,
-        maxJournalId: turn.maxJournalId,
         newestFrameMs: fin?.newestFrameMs || 0,
+        newestAudioMs: fin?.newestAudioMs || 0,
+        mediaId: fin?.mediaId || null,
         nowMs: Date.now(),
       })
     }
@@ -608,7 +633,6 @@ async function submitChat() {
         if (state.share) {
           episode.commitTurn(turn.cleanUserUtterance, partial, {
             isProactive: false,
-            maxJournalId: turn.maxJournalId,
             nowMs: Date.now(),
           })
         }
@@ -646,7 +670,7 @@ async function openShareModal() {
   $('#overlay').innerHTML =
     '<div class="backdrop"><section class="modal-card" role="dialog" aria-label="화면 공유">' +
     '<header class="modal-head"><strong>함께 볼 창 선택</strong><button class="close-btn" data-action="close">×</button></header>' +
-    `<div class="modal-body"><p class="hint">선택한 창의 전체 화면 100%(1280px Bilinear) + 앱 소리 + 자막/OCR을 연결합니다.</p>${rows}</div>` +
+    `<div class="modal-body"><p class="hint">선택한 창의 전체 화면 100%(768px 2컷 + 정밀 질문 시 1280px)과 앱 원음(Gemma 4 E4B 직결) + 장기기억 Whisper를 연결합니다.</p>${rows}</div>` +
     '<div class="modal-actions"><button class="btn" data-action="refresh-share">새로고침</button><button class="btn primary" data-action="confirm-share">공유 시작</button></div>' +
     '</section></div>'
 }
@@ -782,7 +806,7 @@ document.addEventListener('click', async e => {
           window: state.share.window,
           pid: state.share.pid,
           scope: 'app',
-          language: 'auto',
+          language: 'ko',
           enableWhisper: true,
         })
         state.share.audioActive = true
@@ -795,6 +819,7 @@ document.addEventListener('click', async e => {
     state.messages = []
     state.toneFloorIndex = 0
     episode.resetAll()
+    void invoke('v2_clear_media_cache').catch(() => {})
     renderAllMessages()
     await persistHistory()
     closeOverlay()
@@ -834,6 +859,7 @@ document.addEventListener('click', async e => {
         // Clear old tone momentum from Slot B so casual <-> polite switches cleanly on the very next turn!
         episode.recentTurns = []
         state.toneFloorIndex = state.messages.length
+        void invoke('v2_clear_media_cache').catch(() => {})
       }
       closeOverlay()
       updateStatusUi()

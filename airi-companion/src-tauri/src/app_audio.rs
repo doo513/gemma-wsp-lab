@@ -1148,7 +1148,7 @@ fn read_window_frame(
 
 const LIVE_RATE: usize = 16000;
 const LIVE_SAMPLES_PER_MS: usize = LIVE_RATE / 1000;
-const LIVE_MAX_SAMPLES: usize = LIVE_RATE * 12;
+const LIVE_MAX_SAMPLES: usize = LIVE_RATE * 15;
 const LIVE_CLIP_MAX_SAMPLES: usize = LIVE_RATE * 5;
 const LIVE_MIN_SAMPLES: usize = LIVE_RATE * 2 / 5;
 const LIVE_PREROLL_MS: u64 = 180;
@@ -1697,6 +1697,69 @@ impl LiveAudioBuffer {
             wav_base64: encode_base64(&wav),
         })
     }
+
+    /// Pulls up to `max_ms` (1s..=12s) of raw 16kHz mono WAV directly for Gemma 4 E4B `input_audio`.
+    /// Automatically returns `None` on silence or stale audio so silent windows cost 0 audio tokens!
+    pub fn recent_wav_window(
+        &self,
+        max_ms: u32,
+        since_ms: u64,
+        max_stale_ms: u64,
+        now: u64,
+    ) -> Option<LiveAudioClip> {
+        let latest_signal_ms = self.last_voiced_ms.max(self.last_audible_ms);
+        if self.ring.len() < LIVE_MIN_SAMPLES
+            || latest_signal_ms == 0
+            || now.saturating_sub(latest_signal_ms) > max_stale_ms
+        {
+            return None;
+        }
+        let window_ms = max_ms.clamp(1_000, 12_000) as u64;
+        let ring_len_ms = (self.ring.len() / LIVE_SAMPLES_PER_MS) as u64;
+        let ring_start_ms = self.ring_end_ms.saturating_sub(ring_len_ms);
+        // If since_ms is very close to ring_end_ms (<1.2s of new audio), still give at least 4s context for user Q&A
+        let floor_ms = if since_ms > 0 && self.ring_end_ms.saturating_sub(since_ms) >= 1_200 {
+            since_ms.saturating_sub(250)
+        } else {
+            self.ring_end_ms.saturating_sub(window_ms.min(6_000))
+        };
+        let desired_start_ms = self
+            .ring_end_ms
+            .saturating_sub(window_ms)
+            .max(floor_ms)
+            .max(ring_start_ms);
+        let skip_ms = desired_start_ms.saturating_sub(ring_start_ms);
+        let skip_samples = ((skip_ms as usize) * LIVE_SAMPLES_PER_MS).min(self.ring.len());
+        let pcm: Vec<i16> = self.ring.iter().skip(skip_samples).copied().collect();
+        if pcm.len() < LIVE_MIN_SAMPLES {
+            return None;
+        }
+        let audible_frames = pcm
+            .chunks(320)
+            .filter(|chunk| {
+                if chunk.is_empty() {
+                    return false;
+                }
+                let energy =
+                    chunk.iter().map(|&v| (v as f64).powi(2)).sum::<f64>() / chunk.len() as f64;
+                energy > 36.0 * 36.0
+            })
+            .count();
+        if audible_frames < 8 {
+            return None;
+        }
+        let duration_ms = (pcm.len() / LIVE_SAMPLES_PER_MS) as u64;
+        let start_ms = self.ring_end_ms.saturating_sub(duration_ms);
+        let wav = encode_wav_16k_mono_pcm(&pcm);
+        Some(LiveAudioClip {
+            seq: self.seq,
+            start_ms,
+            end_ms: self.ring_end_ms,
+            duration_ms,
+            voiced_ms: (audible_frames as u64) * 20,
+            wav_base64: encode_base64(&wav),
+        })
+    }
 }
 
 #[derive(Default, Serialize)]
@@ -1833,6 +1896,28 @@ impl Drop for Session {
 }
 #[derive(Default)]
 pub struct AppAudio(Mutex<Option<Session>>);
+
+impl AppAudio {
+    /// Pulls raw 16kHz mono WAV directly inside Rust for Gemma 4 E4B native `input_audio` (zero IPC base64 overhead).
+    pub fn pull_native_wav(
+        &self,
+        token: &str,
+        max_ms: u32,
+        since_ms: u64,
+        max_stale_ms: u64,
+    ) -> Option<LiveAudioClip> {
+        let live = {
+            let active = self.0.lock().unwrap();
+            active.as_ref().filter(|s| s.token == token)?.live.clone()
+        };
+        let now = current_unix_ms();
+        let clip = live
+            .lock()
+            .unwrap()
+            .recent_wav_window(max_ms, since_ms, max_stale_ms, now);
+        clip
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]

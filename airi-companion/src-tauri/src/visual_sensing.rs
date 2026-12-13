@@ -31,7 +31,8 @@ const MAX_KEYFRAMES: usize = 20;
 const MAX_BEAT_SNAPSHOTS: usize = 60;
 const BANNER_PERSIST_MS: u64 = 4_000;
 const WORKER_INTERVAL_MS: u64 = 200; // 5 FPS continuous sensing
-const VLM_MAX_EDGE: u32 = 1280;
+const VLM_DEFAULT_EDGE: u32 = 768;
+const VLM_HD_EDGE: u32 = 1280;
 const PREVIEW_MAX_EDGE: u32 = 768;
 
 #[derive(Clone, Debug, Serialize)]
@@ -112,9 +113,10 @@ struct InnerVisualState {
     banners: HashMap<String, BannerRecord>,
     recent_ocr: VecDeque<(u64, String)>,
     ocr_log: VecDeque<(u64, u64, String)>, // (seq, at_ms, text)
-    keyframes: VecDeque<StoredKeyframe>,   // Crisp 1280px full-window Bilinear JPEGs
-    beat_snapshots: VecDeque<BeatSnapshot>, // Stage 3: 30-min archive (~60 x 1280px JPEGs)
-    latest_preview_url: Option<String>,    // Crisp 768px full-window Bilinear JPEG for UI
+    keyframes: VecDeque<StoredKeyframe>,   // Fast 768px full-window Bilinear JPEGs (~140 tok each)
+    beat_snapshots: VecDeque<BeatSnapshot>, // Future Step 2 archive
+    latest_preview_url: Option<String>,    // 768px full-window Bilinear JPEG shared with UI preview
+    latest_raw_bgra: Option<(Vec<u8>, u32, u32, u64)>, // On-demand 1280px HD encoding only for text/chart queries
 }
 
 impl Default for InnerVisualState {
@@ -144,6 +146,7 @@ impl Default for InnerVisualState {
             keyframes: VecDeque::new(),
             beat_snapshots: VecDeque::new(),
             latest_preview_url: None,
+            latest_raw_bgra: None,
         }
     }
 }
@@ -191,8 +194,30 @@ impl VisualSensingState {
         self.inner.lock().unwrap().keyframes.back().cloned()
     }
 
-    /// Picks up to `max_frames` representative crisp 1280px full-window frames since `since_ms`
-    /// (always ending with the newest frame, choosing peak motion/cut frames in between).
+    /// Encodes the latest captured full window at crisp 1280px Bilinear on-demand (for small text/charts).
+    #[allow(dead_code)]
+    pub fn latest_hd_keyframe_1280(&self) -> Option<StoredKeyframe> {
+        let raw = self.inner.lock().unwrap().latest_raw_bgra.clone()?;
+        #[cfg(windows)]
+        {
+            let url = encode_bgra_bilinear_jpeg_data_url(&raw.0, raw.1, raw.2, VLM_HD_EDGE)?;
+            return Some(StoredKeyframe {
+                at_ms: raw.3,
+                motion_energy: 0.0,
+                scene_cut: false,
+                data_url: url,
+            });
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = raw;
+            None
+        }
+    }
+
+    /// Picks up to `max_frames` representative 768px full-window frames since `since_ms`
+    /// (always ending with the newest frame; when `max_frames >= 2` and >=2 keyframes exist,
+    /// guarantees a distinct prior frame + newest frame so temporal motion/animation is always visible!).
     pub fn representative_keyframes_since(
         &self,
         since_ms: u64,
@@ -210,10 +235,11 @@ impl VisualSensingState {
                 .filter(|f| f.at_ms > since_ms)
                 .cloned()
                 .collect();
-            if list.is_empty() {
-                vec![s.keyframes.back().unwrap().clone()]
-            } else {
+            if list.len() >= k {
                 list
+            } else {
+                // Fall back to recent buffer so 2-frame motion/art comparison ALWAYS has a distinct earlier frame!
+                s.keyframes.iter().rev().take(8).cloned().collect::<Vec<_>>().into_iter().rev().collect()
             }
         } else {
             s.keyframes.iter().cloned().collect()
@@ -698,10 +724,10 @@ fn process_captured_frame(
         (f_mad, s_mad, t_mad, h_d, is_cut, is_motion, want_kf, want_ocr, want_preview)
     };
 
-    // Always encode 100% FULL SHARED WINDOW with Bilinear filtering (zero cropping, zero 384px mush!)
+    // Always encode 100% FULL SHARED WINDOW at 768px Bilinear ONCE (shared by VLM keyframes & UI preview!)
     #[cfg(windows)]
     let kf_url = if need_kf {
-        encode_bgra_bilinear_jpeg_data_url(&frame.bgra, frame.width, frame.height, VLM_MAX_EDGE)
+        encode_bgra_bilinear_jpeg_data_url(&frame.bgra, frame.width, frame.height, VLM_DEFAULT_EDGE)
     } else {
         None
     };
@@ -711,16 +737,7 @@ fn process_captured_frame(
     #[cfg(windows)]
     let preview_url = if need_preview {
         if let Some(ref k) = kf_url {
-            if frame.width.max(frame.height) <= PREVIEW_MAX_EDGE {
-                Some(k.clone())
-            } else {
-                encode_bgra_bilinear_jpeg_data_url(
-                    &frame.bgra,
-                    frame.width,
-                    frame.height,
-                    PREVIEW_MAX_EDGE,
-                )
-            }
+            Some(k.clone())
         } else {
             encode_bgra_bilinear_jpeg_data_url(
                 &frame.bgra,
@@ -745,6 +762,9 @@ fn process_captured_frame(
     let raw_ocr: Vec<OcrLineBox> = Vec::new();
 
     let mut s = inner.lock().unwrap();
+    if need_kf || s.latest_raw_bgra.is_none() {
+        s.latest_raw_bgra = Some((frame.bgra, frame.width, frame.height, frame.captured_at));
+    }
     if let Some(k_url) = kf_url {
         s.last_keyframe_ms = frame.captured_at;
         s.keyframes.push_back(StoredKeyframe {
@@ -804,7 +824,8 @@ pub fn v2_start_visual_stream(
             while worker_flag.load(Ordering::Acquire) {
                 let tick_start = std::time::Instant::now();
                 if let Ok(frame) = crate::app_audio::capture_window_bgra_native(window, pid) {
-                    process_captured_frame(&inner, window, pid, frame, true, false);
+                    // WinRT OCR permanently disabled on real-time video path (Gemma 4 E4B reads screen directly!)
+                    process_captured_frame(&inner, window, pid, frame, false, false);
                 }
                 let elapsed = tick_start.elapsed();
                 let target = Duration::from_millis(WORKER_INTERVAL_MS);
@@ -879,7 +900,7 @@ pub async fn v2_sense_visual_tick(
     state: State<'_, VisualSensingState>,
 ) -> Result<VisualTickResult, String> {
     let force_kf = force_keyframe.unwrap_or(false);
-    let allow_ocr = run_ocr.unwrap_or(true);
+    let allow_ocr = run_ocr.unwrap_or(false);
     let want_preview = include_preview.unwrap_or(false);
     let inner = state.inner.clone();
     let prev_ocr_seq = inner.lock().unwrap().ocr_seq;

@@ -1,11 +1,11 @@
-//! Zero-VRAM OS & Media Sensing Core (Windows SMTC + UI Automation + YouTube TimedText Captions).
+//! Zero-VRAM OS & Media Sensing Core (Windows SMTC + UI Automation Media-Switch Detection).
 //!
-//! Replaces pixel-level VLM title/subtitle guessing with deterministic OS metadata and
-//! playback-synchronized official/auto captions (strictly spoiler-free: clamped to position_ms).
+//! Pure platform-agnostic metadata only (zero YouTube HTML/timedtext scraping):
+//! detects active playback title, artist, play/pause state, real-time extrapolated position,
+//! and URL/video switches so media changes immediately trigger Barge-in abort & episode boundaries.
 
-use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{collections::HashMap, sync::Mutex};
 use tauri::State;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -21,41 +21,22 @@ pub struct MediaSnapshot {
     pub duration_ms: u64,
     pub url: String,
     pub video_id: String,
-    /// "youtube_shorts" | "youtube_long" | "lecture" | "general"
     pub content_format: String,
-    pub caption_available: bool,
-    pub new_captions: Vec<CaptionCue>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct CaptionCue {
-    pub start_ms: u64,
-    pub end_ms: u64,
-    pub text: String,
 }
 
 #[derive(Default)]
 pub struct OsSensingState {
-    /// Cached caption tracks keyed by YouTube video_id. `None` value = already attempted, unavailable.
-    captions: Mutex<HashMap<String, Option<Vec<CaptionCue>>>>,
-    /// Last URL seen per HWND with timestamp so UIA refreshes every 1.5s even when tab title stays identical (Instagram Reels / TikTok!).
+    /// Last URL seen per HWND with timestamp so UIA refreshes every 1.5s for instant episode-switch detection.
     url_cache: Mutex<HashMap<usize, (u64, String)>>,
-    /// Watermark of last delivered caption end_ms per video_id.
-    caption_cursor: Mutex<HashMap<String, u64>>,
 }
 
 impl OsSensingState {
-    pub fn reset_cursor(&self, video_id: &str) {
-        self.caption_cursor.lock().unwrap().remove(video_id);
-    }
-
     pub fn clear_cursors(&self) {
-        self.caption_cursor.lock().unwrap().clear();
+        self.url_cache.lock().unwrap().clear();
     }
 }
 
-/// Extract 11-char YouTube video ID and whether it is a Shorts URL.
+/// Extract 11-char YouTube video ID strictly for media-switch detection (NO HTML/caption scraping).
 pub fn parse_youtube_url(raw: &str) -> Option<(String, bool)> {
     let url = raw.trim();
     if url.is_empty() {
@@ -105,148 +86,32 @@ fn valid_yt_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Neutral content classification: universal screen/media companion without Reels/TikTok/Shorts specialization.
+/// Neutral content classification: universal screen/media companion without platform hardcoding.
 pub fn classify_content_format(_url: &str, _title: &str, _duration_ms: u64) -> String {
     "general".to_string()
 }
 
-pub fn decode_html_entities(input: &str) -> String {
-    input
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("\n", " ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// Parse YouTube timedtext XML (`<transcript><text start="1.23" dur="2.5">...</text></transcript>`).
-pub fn parse_timedtext_xml(xml: &str) -> Vec<CaptionCue> {
-    let Ok(doc) = roxmltree::Document::parse(xml) else {
-        return Vec::new();
-    };
-    let mut cues = Vec::new();
-    for node in doc.descendants().filter(|n| n.has_tag_name("text")) {
-        let start_s: f64 = node
-            .attribute("start")
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(0.0);
-        let dur_s: f64 = node
-            .attribute("dur")
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(2.0);
-        let raw = node.text().unwrap_or("");
-        let text = decode_html_entities(raw);
-        if text.is_empty() {
-            continue;
-        }
-        let start_ms = (start_s.max(0.0) * 1000.0).round() as u64;
-        let end_ms = ((start_s + dur_s.max(0.4)).max(0.0) * 1000.0).round() as u64;
-        cues.push(CaptionCue {
-            start_ms,
-            end_ms,
-            text,
-        });
+/// Extrapolate Windows SMTC timeline position using `LastUpdatedTime` (100ns ticks since 1601-01-01)
+/// because Chromium browsers only push SMTC timeline updates on play/pause/seek.
+pub fn extrapolate_smtc_position_ms(
+    raw_pos_ms: u64,
+    duration_ms: u64,
+    last_updated_100ns: i64,
+    now_unix_ms: u64,
+    is_playing: bool,
+) -> u64 {
+    if !is_playing || last_updated_100ns <= 0 {
+        return raw_pos_ms;
     }
-    cues
-}
-
-/// Extract preferred Korean (or English) caption track `baseUrl` from a YouTube watch page HTML.
-pub fn extract_preferred_caption_url(html: &str) -> Option<String> {
-    let marker = "\"captionTracks\":";
-    let start = html.find(marker)? + marker.len();
-    let rest = &html[start..];
-    if !rest.starts_with('[') {
-        return None;
-    }
-    let mut depth = 0i32;
-    let mut in_str = false;
-    let mut escaped = false;
-    let mut end_idx = None;
-    for (idx, ch) in rest.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        if ch == '\\' && in_str {
-            escaped = true;
-            continue;
-        }
-        if ch == '"' {
-            in_str = !in_str;
-            continue;
-        }
-        if !in_str {
-            if ch == '[' {
-                depth += 1;
-            } else if ch == ']' {
-                depth -= 1;
-                if depth == 0 {
-                    end_idx = Some(idx + 1);
-                    break;
-                }
-            }
-        }
-    }
-    let slice = &rest[..end_idx?];
-    let tracks: Vec<serde_json::Value> = serde_json::from_str(slice).ok()?;
-    let pick = |lang: &str, manual_only: bool| -> Option<String> {
-        tracks.iter().find_map(|t| {
-            let code = t["languageCode"].as_str()?;
-            let is_asr = t["kind"].as_str() == Some("asr");
-            if code.eq_ignore_ascii_case(lang) && (!manual_only || !is_asr) {
-                t["baseUrl"].as_str().map(str::to_string)
-            } else {
-                None
-            }
-        })
-    };
-    pick("ko", true)
-        .or_else(|| pick("ko", false))
-        .or_else(|| pick("en", true))
-        .or_else(|| pick("en", false))
-        .or_else(|| {
-            tracks
-                .first()
-                .and_then(|t| t["baseUrl"].as_str().map(str::to_string))
-        })
-}
-
-async fn fetch_youtube_captions(client: &Client, video_id: &str) -> Option<Vec<CaptionCue>> {
-    let watch_url = format!("https://www.youtube.com/watch?v={video_id}&hl=ko");
-    let html = client
-        .get(&watch_url)
-        .header(
-            reqwest::header::USER_AGENT,
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        )
-        .header(reqwest::header::ACCEPT_LANGUAGE, "ko-KR,ko;q=0.9,en-US;q=0.8")
-        .timeout(Duration::from_secs(5))
-        .send()
-        .await
-        .ok()?
-        .text()
-        .await
-        .ok()?;
-    let base_url = extract_preferred_caption_url(&html)?;
-    let xml = client
-        .get(&base_url)
-        .timeout(Duration::from_secs(4))
-        .send()
-        .await
-        .ok()?
-        .text()
-        .await
-        .ok()?;
-    let cues = parse_timedtext_xml(&xml);
-    if cues.is_empty() {
-        None
+    let now_100ns = (now_unix_ms.saturating_add(11_644_473_600_000) as i64).saturating_mul(10_000);
+    let elapsed_ms = (now_100ns.saturating_sub(last_updated_100ns).max(0) / 10_000) as u64;
+    // Guard against stale/uninitialized SMTC timestamps
+    let bounded_elapsed = elapsed_ms.min(6 * 3600 * 1000);
+    let extrapolated = raw_pos_ms.saturating_add(bounded_elapsed);
+    if duration_ms > 0 {
+        extrapolated.min(duration_ms)
     } else {
-        Some(cues)
+        extrapolated
     }
 }
 
@@ -263,7 +128,7 @@ struct SmtcRaw {
 }
 
 #[cfg(windows)]
-fn read_windows_smtc_blocking() -> SmtcRaw {
+fn read_windows_smtc_blocking(now_unix_ms: u64) -> SmtcRaw {
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSessionManager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus,
@@ -322,11 +187,12 @@ fn read_windows_smtc_blocking() -> SmtcRaw {
         })
         .unwrap_or_default();
 
+    let is_playing = playback_status == "playing";
     let (position_ms, duration_ms) = session
         .GetTimelineProperties()
         .ok()
         .map(|tl| {
-            let pos = tl
+            let raw_pos = tl
                 .Position()
                 .map(|d| (d.Duration.max(0) / 10_000) as u64)
                 .unwrap_or(0);
@@ -334,12 +200,23 @@ fn read_windows_smtc_blocking() -> SmtcRaw {
                 .EndTime()
                 .map(|d| (d.Duration.max(0) / 10_000) as u64)
                 .unwrap_or(0);
+            let updated_100ns = tl
+                .LastUpdatedTime()
+                .map(|dt| dt.UniversalTime)
+                .unwrap_or(0);
+            let pos = extrapolate_smtc_position_ms(
+                raw_pos,
+                end,
+                updated_100ns,
+                now_unix_ms,
+                is_playing,
+            );
             (pos, end)
         })
         .unwrap_or((0, 0));
 
     SmtcRaw {
-        active: !title.is_empty() || playback_status == "playing",
+        active: !title.is_empty() || is_playing,
         title,
         artist,
         app_id,
@@ -409,7 +286,6 @@ pub async fn poll_os_media_state(
     window: usize,
     window_title: String,
     os_state: State<'_, OsSensingState>,
-    app_state: State<'_, crate::AppState>,
 ) -> Result<MediaSnapshot, String> {
     let now_ms = crate::app_audio::current_unix_ms();
     let (cached_url, cache_stale) = {
@@ -422,7 +298,7 @@ pub async fn poll_os_media_state(
     let need_uia = window != 0 && cache_stale;
     let (smtc, fetched_url) = tokio::task::spawn_blocking(move || {
         #[cfg(windows)]
-        let smtc = read_windows_smtc_blocking();
+        let smtc = read_windows_smtc_blocking(now_ms);
         #[cfg(not(windows))]
         let smtc = SmtcRaw::default();
 
@@ -465,54 +341,6 @@ pub async fn poll_os_media_state(
     };
     let content_format = classify_content_format(&url, &effective_title, smtc.duration_ms);
 
-    let mut caption_available = false;
-    let mut new_captions = Vec::new();
-    if !video_id.is_empty() {
-        let cached_track = {
-            let map = os_state.captions.lock().unwrap();
-            map.get(&video_id).cloned()
-        };
-        let track = match cached_track {
-            Some(existing) => existing,
-            None => {
-                let fetched = fetch_youtube_captions(&app_state.client, &video_id).await;
-                let mut map = os_state.captions.lock().unwrap();
-                if map.len() > 16 {
-                    map.clear();
-                }
-                map.insert(video_id.clone(), fetched.clone());
-                fetched
-            }
-        };
-        if let Some(cues) = track {
-            caption_available = true;
-            if smtc.position_ms > 0 || smtc.playback_status == "playing" {
-                // Strictly spoiler-free: only release captions up to playback position + 500ms!
-                let ceiling = smtc.position_ms.saturating_add(500);
-                let mut cursors = os_state.caption_cursor.lock().unwrap();
-                let last_ms = cursors.get(&video_id).copied().unwrap_or(0);
-                // If user seeked backwards by >5s, reset cursor smoothly
-                let effective_last = if smtc.position_ms + 5000 < last_ms {
-                    0
-                } else {
-                    last_ms
-                };
-                let mut max_end = effective_last;
-                for cue in &cues {
-                    if cue.start_ms <= ceiling && cue.end_ms > effective_last {
-                        new_captions.push(cue.clone());
-                        if cue.end_ms > max_end {
-                            max_end = cue.end_ms;
-                        }
-                    }
-                }
-                if max_end > effective_last {
-                    cursors.insert(video_id.clone(), max_end);
-                }
-            }
-        }
-    }
-
     Ok(MediaSnapshot {
         active: smtc.active || !video_id.is_empty(),
         title: effective_title,
@@ -524,8 +352,6 @@ pub async fn poll_os_media_state(
         url,
         video_id,
         content_format,
-        caption_available,
-        new_captions,
     })
 }
 
@@ -551,18 +377,18 @@ mod tests {
     }
 
     #[test]
-    fn extracts_korean_caption_track_and_parses_timedtext_xml() {
-        let html = r#"<html><script>var x={"captionTracks":[{"baseUrl":"https://www.youtube.com/api/timedtext?v=abc&lang=en","languageCode":"en"},{"baseUrl":"https://www.youtube.com/api/timedtext?v=abc&lang=ko&kind=asr","languageCode":"ko","kind":"asr"},{"baseUrl":"https://www.youtube.com/api/timedtext?v=abc&lang=ko","languageCode":"ko"}]};</script></html>"#;
-        let url = extract_preferred_caption_url(html).unwrap();
-        assert!(url.contains("lang=ko"));
-        assert!(!url.contains("kind=asr"));
-
-        let xml = r#"<transcript><text start="1.5" dur="2.2">마키아벨리는 &quot;군주론&quot;을 썼습니다.</text><text start="4.0" dur="3.0">메디치 가문에 바쳤죠.</text></transcript>"#;
-        let cues = parse_timedtext_xml(xml);
-        assert_eq!(cues.len(), 2);
-        assert_eq!(cues[0].start_ms, 1500);
-        assert_eq!(cues[0].end_ms, 3700);
-        assert_eq!(cues[0].text, "마키아벨리는 \"군주론\"을 썼습니다.");
+    fn extrapolates_smtc_playback_position_while_playing() {
+        let now_unix_ms = 1_750_000_025_000u64;
+        let updated_unix_ms = 1_750_000_000_000u64;
+        let updated_100ns = (updated_unix_ms + 11_644_473_600_000) as i64 * 10_000;
+        assert_eq!(
+            extrapolate_smtc_position_ms(10_000, 120_000, updated_100ns, now_unix_ms, true),
+            35_000
+        );
+        assert_eq!(
+            extrapolate_smtc_position_ms(10_000, 120_000, updated_100ns, now_unix_ms, false),
+            10_000
+        );
     }
 
     #[test]
