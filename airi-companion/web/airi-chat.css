@@ -297,6 +297,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .feed-tag.speech { background: #e3edf8; color: #244a75; }
 .feed-tag.ocr { background: #f6ecd9; color: #7a5216; }
 .feed-tag.cut { background: #f5e3e3; color: #8c2e2e; }
+.feed-tag.beat { background: #e6e3f8; color: #42307a; }
 .feed-text { word-break: break-word; flex: 1; min-width: 0; }
 
 /* Right Chat Pane */

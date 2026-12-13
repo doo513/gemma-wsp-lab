@@ -437,7 +437,7 @@ pub(crate) fn build_v2_local_server_args(
             "--image-min-tokens".into(),
             "140".into(),
             "--image-max-tokens".into(),
-            "280".into(),
+            "560".into(),
         ]);
     }
     if !settings.lora_path.trim().is_empty() && Path::new(settings.lora_path.trim()).is_file() {
@@ -852,6 +852,7 @@ fn main() {
             visual_sensing::v2_reset_visual_sensing,
             v2_brain::v2_chat_stream,
             v2_brain::v2_proactive_check,
+            v2_brain::v2_abort_background,
             v2_brain::v2_cancel_brain,
             get_settings,
             save_settings,
@@ -879,7 +880,7 @@ mod tests {
         let args = build_v2_local_server_args(&s, "127.0.0.1", "9931");
         assert!(args.windows(2).any(|w| w == ["-np", "1"]));
         assert!(args.windows(2).any(|w| w == ["-c", "12288"]));
-        assert!(args.windows(2).any(|w| w == ["--image-max-tokens", "280"]));
+        assert!(args.windows(2).any(|w| w == ["--image-max-tokens", "560"]));
         assert!(!args.iter().any(|a| a == "--no-mmproj"));
     }
 

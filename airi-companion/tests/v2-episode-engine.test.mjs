@@ -1,157 +1,101 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { EpisodeEngine } from '../web/episode-engine.mjs'
+import { EpisodeEngine, isCleanReadableLine } from '../web/episode-engine.mjs'
 
-test('ZERO DATA LOSS: proactive stay_silent or preemption never erases intermediate context for user Q&A', () => {
+test('pure dialogue history: never bakes telemetry log dumps or fake banmal turn into recentTurns', () => {
   const eng = new EpisodeEngine()
   eng.syncMedia({
-    title: 'Instagram',
-    videoId: 'ig:Reel0001',
-    contentFormat: 'short_form',
-    playbackStatus: 'playing',
-  }, 1_000)
-
-  eng.ingestVisualTick({
-    capturedAt: 2_000,
-    ringFrameCount: 4,
-    sceneCut: false,
-    visualMotion: true,
-    newOcrLines: ['1단계: 종이를 접는다'],
-  }, 2_000)
-  eng.ingestVisualTick({
-    capturedAt: 4_000,
-    ringFrameCount: 9,
-    sceneCut: true,
-    visualMotion: false,
-    newOcrLines: ['2단계: 물에 담근다'],
-  }, 4_000)
-
-  // Proactive triggers and inspects, then returns stay_silent!
-  assert.equal(eng.evaluateProactiveTrigger(4_200).allow, true)
-  const proReq = eng.prepareProactiveTurn()
-  assert.ok(proReq)
-  assert.equal(proReq.storyboardPanels, 4)
-  eng.markProactiveSilent({ maxJournalId: proReq.maxJournalId, newestFrameMs: 4_000 })
-
-  // Action 3 arrives 1s later, and user immediately asks a question!
-  eng.ingestVisualTick({
-    capturedAt: 5_000,
-    ringFrameCount: 12,
-    sceneCut: false,
-    visualMotion: true,
-    newOcrLines: ['3단계: 갑자기 색이 바뀐다'],
-  }, 5_000)
-
-  const userTurn = eng.prepareUserTurn('방금 1단계부터 3단계까지 무슨 일이 일어난 거야?', 5_200)
-  // ALL THREE stages MUST still be present in userTurnContent (zero loss from stay_silent)!
-  assert.match(userTurn.userTurnContent, /1단계: 종이를 접는다/)
-  assert.match(userTurn.userTurnContent, /2단계: 물에 담근다/)
-  assert.match(userTurn.userTurnContent, /3단계: 갑자기 색이 바뀐다/)
-  // Storyboard covers from 0 (uncommitted!) up to NOW with 6 panels!
-  assert.equal(userTurn.sinceFrameMs, 0)
-  assert.equal(userTurn.storyboardPanels, 6)
-  assert.equal(userTurn.attachFrame, true)
-})
-
-test('keeps immutable KV prefix across turns and tracks during-answer ledger', () => {
-  const eng = new EpisodeEngine()
-  eng.syncMedia({
-    title: '군주론 핵심 요약 1분 정리 - YouTube',
-    artist: '역사채널',
-    videoId: 'abc12345678',
-    contentFormat: 'short_form',
-    durationMs: 58_000,
-    positionMs: 5_000,
+    title: '출하 만화 결말 총정리 - YouTube',
+    artist: '만화채널',
+    videoId: 'yt123456789',
+    durationMs: 600_000,
+    positionMs: 30_000,
     playbackStatus: 'playing',
     captionAvailable: true,
   }, 1_000)
 
-  eng.ingestCaptions([{ startMs: 5_000, text: '마키아벨리는 고문을 여섯 번 견뎠습니다' }], 1_000)
-  const turn1 = eng.prepareUserTurn('저 사람 누구야?', 2_000)
-  assert.equal(turn1.attachFrame, true)
-  assert.match(turn1.messages[0].content, /군주론 핵심 요약 1분 정리/)
-  assert.match(turn1.userTurnContent, /마키아벨리는 고문을 여섯 번 견뎠습니다/)
+  eng.ingestCaptions([
+    { startMs: 1_000, text: '소드마스터 야마토식 엔딩은 인기 하락으로 연재가 급하게 종료되는 출하 결말을 뜻합니다.' },
+    { startMs: 8_000, text: '작가에게 단 3페이지만 주고 모든 복선을 끝내라고 한 일화가 유명하죠.' },
+  ], 2_000)
 
-  eng.beginAnswerTurn()
-  eng.ingestCaptions([{ startMs: 12_000, text: '그리고 군주론을 메디치 가문에 바쳤습니다' }], 3_000)
-  eng.endAnswerTurn()
-  eng.commitTurn(turn1.userTurnContent, '마키아벨리야, 피렌체 외교관 출신이야.', {
-    maxJournalId: turn1.maxJournalId,
-    newestFrameMs: 2_000,
+  const t1 = eng.prepareUserTurn('급하게 마무리 되는 경우만을 말하는 거 아니야?', 3_000)
+  // No fake banmal assistant turn at index 1!
+  assert.equal(t1.messages.length, 1)
+  assert.equal(t1.messages[0].role, 'user')
+  // Spoken transcript already exists & question is conceptual -> must NOT hijack with distracting image!
+  assert.equal(t1.attachFrame, false)
+
+  eng.commitTurn(t1.cleanUserUtterance, '응 맞아, 인기 떨어져서 급하게 조기 종료당하는 경우를 말해.', {
+    maxJournalId: t1.maxJournalId,
     nowMs: 3_500,
   })
 
-  const turn2 = eng.prepareUserTurn('방금 그래서 책은 누구한테 줬어?', 4_000)
-  assert.equal(turn2.messages[0].content, turn1.messages[0].content)
-  assert.equal(turn2.messages[2].content, turn1.messages[2].content)
-  assert.equal(turn2.sinceFrameMs, 2_000)
-  assert.match(turn2.userTurnContent, /직전 답변하는 동안 새로 진행된 내용/)
-  assert.match(turn2.userTurnContent, /메디치 가문/)
+  // History MUST contain ONLY pure user & assistant dialogue, zero `[참고 배경]` or `[화면OCR]` dumps!
+  assert.equal(eng.recentTurns.length, 2)
+  assert.equal(eng.recentTurns[0].content, '급하게 마무리 되는 경우만을 말하는 거 아니야?')
+  assert.doesNotMatch(eng.recentTurns[0].content, /참고 배경|자막|OCR/)
+
+  // Next turn: user corrects/debates while a new scene cut flashed on screen
+  eng.ingestVisualTick({ capturedAt: 5_000, sceneCut: true, newOcrLines: ['완결편으로 나누어져 있습니다'] }, 5_000)
+  const t2 = eng.prepareUserTurn('나루토의 기원이 아니라 해당 작가의 신작이라는 말이잖아', 5_500)
+  // Rebuttal must NEVER attach a distracting new screen frame!
+  assert.equal(t2.attachFrame, false)
+
+  // Explicit visual question MUST attach 1280px screen frame!
+  const t3 = eng.prepareUserTurn('지금 화면 왼쪽 위 닉네임 뭐라고 적혀 있어?', 6_000)
+  assert.equal(t3.attachFrame, true)
 })
 
-test('detects Instagram Reels visual scroll swipes and URL changes cleanly across 5 reels', () => {
-  const eng = new EpisodeEngine()
-  eng.syncMedia({
-    title: 'Instagram',
-    videoId: 'ig:reels-feed',
-    contentFormat: 'short_form',
-    playbackStatus: 'playing',
-  }, 1_000)
-  eng.ingestVisualTick({ capturedAt: 2_000, ringFrameCount: 5, newOcrLines: ['첫 번째 고양이 릴스'] }, 2_000)
-
-  // Visual swipe happens at t=5000 even if tab title stayed 'Instagram'!
-  const sw = eng.ingestVisualTick({
-    capturedAt: 5_000,
-    ringFrameCount: 14,
-    visualSwipe: true,
-    sceneCut: true,
-    newOcrLines: ['두 번째 요리 릴스'],
-  }, 5_000)
-  assert.equal(sw.visualSwiped, true)
-  assert.equal(eng.previousEpisodes.length, 1)
-  assert.match(eng.previousEpisodes[0].digest, /첫 번째 고양이 릴스/)
-  assert.equal(eng.kvTurns.length, 0)
-  // Proactive settles for 2.2s after swipe, then fires promptly on visual action at 4.5s cadence
-  assert.equal(eng.evaluateProactiveTrigger(6_000).allow, false)
-  assert.equal(eng.evaluateProactiveTrigger(7_500).allow, true)
+test('filters broken garbled OCR jamo strings while preserving valid Korean text', () => {
+  assert.equal(isCleanReadableLine('울트라슈퍼 44빼그넖 일타맛!', 'ocr'), false)
+  assert.equal(isCleanReadableLine('ㅋㅋㅋ', 'ocr'), false)
+  assert.equal(isCleanReadableLine('소드마스터 야마토식 엔딩', 'ocr'), true)
 })
 
-test('fuses Whisper DSP prosody even when YouTube captions are active and blocks proactive when paused', () => {
+test('enforces 10s short / 20s normal proactive cooldowns and skips incomplete dangling clauses', () => {
   const eng = new EpisodeEngine()
   eng.syncMedia({
-    title: '시스템 보안 8장 강의',
-    videoId: 'lec00000008',
-    contentFormat: 'lecture',
+    title: '일반 해설 영상',
+    durationMs: 600_000,
     playbackStatus: 'playing',
     captionAvailable: true,
   }, 1_000)
 
-  eng.ingestCaptions([{ startMs: 1_000, text: '최소 권한 원칙이 중요합니다' }], 1_500)
-  assert.equal(eng.ingestWhisperLines([{ text: '최소 권한 원칙이 중요합니다', prosody: [] }], 2_000), 0)
-  assert.equal(eng.ingestWhisperLines([{ text: '이건 시험에 무조건 나옵니다', prosody: ['강조'] }], 2_500), 1)
+  // Half-finished dangling clause ending in particle '이' while captions are streaming -> wait!
+  eng.ingestCaptions([{ startMs: 1_000, text: '독자는 당연히 지금까지 이어온 주인공들의 치열한 싸움이' }], 2_000)
+  assert.equal(eng.evaluateProactiveTrigger(2_500).reason, 'incomplete_clause')
 
-  eng.syncMedia({
-    title: '시스템 보안 8장 강의',
-    videoId: 'lec00000008',
-    contentFormat: 'lecture',
-    playbackStatus: 'paused',
-    captionAvailable: true,
-  }, 3_000)
-  assert.equal(eng.evaluateProactiveTrigger(4_000).allow, false)
-  assert.equal(eng.evaluateProactiveTrigger(4_000).reason, 'playback_paused')
+  // Sentence finishes cleanly -> allowed!
+  eng.ingestCaptions([{ startMs: 3_000, text: '단 3페이지 만에 끝나버려서 모두 경악했습니다.' }], 3_000)
+  assert.equal(eng.evaluateProactiveTrigger(3_500).allow, true)
+
+  const pro = eng.prepareProactiveTurn(3_500)
+  eng.commitTurn('', '헐 겨우 3페이지 만에 끝내버렸다고? 작가도 멘붕 왔겠네 ㅋㅋ', {
+    isProactive: true,
+    maxJournalId: pro.maxJournalId,
+    nowMs: 4_000,
+  })
+
+  // Normal video enforces 20s cooldown (blocks at +12s, allows at +21s)
+  eng.ingestCaptions([{ startMs: 15_000, text: '토리코의 후반부 급전개와 풀코스 결말은 팬들조차 당황하게 만들었습니다.' }], 16_000)
+  assert.equal(eng.evaluateProactiveTrigger(16_000).reason, 'cooldown')
+  assert.equal(eng.evaluateProactiveTrigger(25_000).allow, true)
+  eng.markProactiveSilent({ maxJournalId: eng.journal.at(-1).id, newestFrameMs: 25_000 })
+
+  // 0ms CPU chapter-transition gate skips filler chapter introductions without burning GPU slot
+  eng.ingestCaptions([{ startMs: 30_000, text: '다음으로 살펴볼 두 번째 사례는 2019년에 연재를 시작한 SF 만화입니다.' }], 50_000)
+  assert.equal(eng.evaluateProactiveTrigger(50_500).reason, 'transition_filler')
 })
 
-test('compresses long conversations via sliding window while preserving anchor and recent turns', () => {
-  const eng = new EpisodeEngine({ maxKvBytes: 400 })
-  eng.syncMedia({ title: '긴 시스템 보안 강의', contentFormat: 'lecture', playbackStatus: 'playing' }, 1_000)
-  for (let i = 0; i < 8; i += 1) {
-    eng.ingestCaptions([{ startMs: i * 10_000, text: `챕터 ${i + 1}: 네트워크 보안과 방화벽 정책 설명이 이어집니다.` }], 2_000 + i * 1_000)
-    const t = eng.prepareUserTurn(`챕터 ${i + 1} 핵심이 뭐야?`, 2_500 + i * 1_000)
-    eng.commitTurn(t.userTurnContent, `챕터 ${i + 1} 핵심은 방화벽 정책이야.`, {
-      maxJournalId: t.maxJournalId,
-      nowMs: 2_800 + i * 1_000,
-    })
-  }
-  assert.ok(eng.kvTurns.length <= 8)
-  assert.ok(eng.compressedDigest.length > 0)
+test('preserves during-answer speech without loss when proactive stays silent', () => {
+  const eng = new EpisodeEngine()
+  eng.syncMedia({ title: '애니 리뷰', durationMs: 45_000, playbackStatus: 'playing', captionAvailable: true }, 1_000)
+  eng.ingestCaptions([{ startMs: 1_000, text: '하치마루는 사무라이 에이트의 주인공입니다.' }], 1_500)
+
+  const pro = eng.prepareProactiveTurn(2_000)
+  eng.markProactiveSilent({ maxJournalId: pro.maxJournalId, newestFrameMs: 2_000 })
+
+  const userTurn = eng.prepareUserTurn('주인공 이름이 누구라고?', 3_000)
+  assert.match(userTurn.messages.at(-1).content, /하치마루/)
 })

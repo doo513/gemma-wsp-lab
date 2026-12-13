@@ -403,9 +403,10 @@ impl Transcriber {
         } else {
             self.quiet += frame.len();
         }
-        if self.quiet >= RATE / 2 {
+        // Low-latency streaming flush: 320ms pause OR 1.8s continuous speech (eliminates 5-7s audio lag!)
+        if self.quiet >= RATE * 32 / 100 {
             self.flush(false)
-        } else if self.pcm.len() >= RATE * 4 {
+        } else if self.pcm.len() >= RATE * 18 / 10 {
             self.flush(true)
         }
     }

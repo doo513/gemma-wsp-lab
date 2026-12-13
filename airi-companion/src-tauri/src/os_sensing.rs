@@ -105,87 +105,8 @@ fn valid_yt_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Extract platform video ID for YouTube Watch/Shorts, Instagram Reels/Posts, and TikTok videos.
-/// Returns `(video_id, is_short_form, is_youtube)`.
-pub fn parse_platform_media_url(raw: &str) -> Option<(String, bool, bool)> {
-    if let Some((yt_id, is_shorts)) = parse_youtube_url(raw) {
-        return Some((yt_id, is_shorts, true));
-    }
-    let url = raw.trim();
-    if url.is_empty() {
-        return None;
-    }
-    let normalized = if url.starts_with("http://") || url.starts_with("https://") {
-        url.to_string()
-    } else {
-        format!("https://{url}")
-    };
-    let parsed = reqwest::Url::parse(&normalized).ok()?;
-    let host = parsed.host_str()?.to_ascii_lowercase();
-    let path = parsed.path();
-
-    if host == "instagram.com" || host.ends_with(".instagram.com") {
-        for prefix in ["/reels/", "/reel/", "/p/"] {
-            if let Some(rest) = path.strip_prefix(prefix) {
-                let id = rest.split(['/', '?', '#']).next().unwrap_or("");
-                if id.len() >= 5
-                    && id
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-                {
-                    return Some((format!("ig:{id}"), true, false));
-                }
-            }
-        }
-        if path.starts_with("/reels") {
-            return Some(("ig:reels-feed".into(), true, false));
-        }
-    }
-
-    if host == "tiktok.com" || host.ends_with(".tiktok.com") {
-        if let Some(pos) = path.find("/video/") {
-            let rest = &path[pos + 7..];
-            let id = rest.split(['/', '?', '#']).next().unwrap_or("");
-            if id.len() >= 6 && id.chars().all(|c| c.is_ascii_digit()) {
-                return Some((format!("tt:{id}"), true, false));
-            }
-        }
-    }
-    None
-}
-
-pub fn classify_content_format(
-    url: &str,
-    title: &str,
-    duration_ms: u64,
-    is_shorts_url: bool,
-) -> String {
-    let lower_title = title.to_ascii_lowercase();
-    let lower_url = url.to_ascii_lowercase();
-    if is_shorts_url
-        || lower_url.contains("/shorts/")
-        || lower_url.contains("instagram.com/reel")
-        || lower_url.contains("tiktok.com/")
-        || lower_title.contains("reels")
-        || lower_title.contains("릴스")
-        || lower_title.contains("instagram")
-        || (duration_ms > 0 && duration_ms <= 68_000)
-    {
-        return "short_form".to_string();
-    }
-    if lower_title.contains("강의")
-        || lower_title.contains("강좌")
-        || lower_title.contains("lecture")
-        || lower_title.contains("보안")
-        || lower_title.contains("알고리즘")
-        || lower_title.contains("tutorial")
-        || duration_ms >= 20 * 60_000
-    {
-        return "lecture".to_string();
-    }
-    if url.contains("youtube.com") || url.contains("youtu.be") || lower_title.contains("youtube") {
-        return "youtube_long".to_string();
-    }
+/// Neutral content classification: universal screen/media companion without Reels/TikTok/Shorts specialization.
+pub fn classify_content_format(_url: &str, _title: &str, _duration_ms: u64) -> String {
     "general".to_string()
 }
 
@@ -536,19 +457,17 @@ pub async fn poll_os_media_state(
         cached_url.unwrap_or_default()
     };
 
-    let (video_id, is_short_form, is_youtube) =
-        parse_platform_media_url(&url).unwrap_or((String::new(), false, false));
+    let (video_id, _) = parse_youtube_url(&url).unwrap_or_default();
     let effective_title = if !smtc.title.is_empty() {
         smtc.title.clone()
     } else {
         window_title.clone()
     };
-    let content_format =
-        classify_content_format(&url, &effective_title, smtc.duration_ms, is_short_form);
+    let content_format = classify_content_format(&url, &effective_title, smtc.duration_ms);
 
     let mut caption_available = false;
     let mut new_captions = Vec::new();
-    if is_youtube && !video_id.is_empty() {
+    if !video_id.is_empty() {
         let cached_track = {
             let map = os_state.captions.lock().unwrap();
             map.get(&video_id).cloned()
@@ -647,26 +566,18 @@ mod tests {
     }
 
     #[test]
-    fn classifies_shorts_lecture_and_long_video_formats() {
+    fn uses_universal_general_format_without_platform_hardcoding() {
         assert_eq!(
-            classify_content_format("youtube.com/shorts/12345678901", "재밌는 쇼츠", 45_000, true),
-            "short_form"
+            classify_content_format("youtube.com/shorts/12345678901", "재밌는 영상", 45_000),
+            "general"
         );
         assert_eq!(
-            parse_platform_media_url("https://www.instagram.com/reels/C8AbCdEf123/"),
-            Some(("ig:C8AbCdEf123".into(), true, false))
+            classify_content_format("https://www.instagram.com/reels/C8AbCdEf123/", "Instagram", 0),
+            "general"
         );
         assert_eq!(
-            parse_platform_media_url("https://www.tiktok.com/@user/video/7345678901234567890"),
-            Some(("tt:7345678901234567890".into(), true, false))
-        );
-        assert_eq!(
-            classify_content_format("youtube.com/watch?v=12345678901", "시스템 보안 12강", 3_600_000, false),
-            "lecture"
-        );
-        assert_eq!(
-            classify_content_format("youtube.com/watch?v=12345678901", "[군주론] 악마의 책", 480_000, false),
-            "youtube_long"
+            classify_content_format("youtube.com/watch?v=12345678901", "애니메이션 1화", 1_440_000),
+            "general"
         );
     }
 }

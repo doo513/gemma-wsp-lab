@@ -38,7 +38,6 @@
             <span id="episode-format-badge" class="badge">대기 중</span>
           </div>
           <div id="share-live-controls" class="inline-actions" hidden>
-            <button type="button" class="btn sm" id="preview-mode-btn" title="실시간 영상 ROI와 AI에게 전달된 스토리보드 전환">스토리보드 보기</button>
             <button type="button" class="btn sm" data-action="toggle-share-audio">소리 ON</button>
             <button type="button" class="btn sm danger" data-action="stop-share">중지</button>
           </div>
@@ -48,7 +47,7 @@
           <img id="live-preview-img" class="live-preview" alt="공유 중인 화면 미리보기" hidden>
           <div id="preview-placeholder" class="preview-placeholder">
             <p><strong>함께 볼 창을 공유해 주세요</strong></p>
-            <p class="hint">유튜브·쇼츠·강의 창을 선택하면 SMTC 재생시각, 자막, WinRT OCR, Whisper+DSP, 키프레임이 실시간 표시됩니다.</p>
+            <p class="hint">어떤 창이든 전체 화면 100%(1280px Bilinear) + 연대기 기억(Slot A) + 실시간 대화(Slot B)로 함께 봅니다.</p>
             <button type="button" class="btn primary" data-action="open-share">창 선택하기</button>
           </div>
         </div>
@@ -63,8 +62,8 @@
             <strong id="stat-source">-</strong>
           </div>
           <div class="stat-card">
-            <span class="stat-label">5 FPS 링버퍼 · ROI</span>
-            <strong id="stat-keyframes">0프레임</strong>
+            <span class="stat-label">1280px 버퍼 · 대사</span>
+            <strong id="stat-keyframes">0장 · 0줄</strong>
           </div>
           <div class="stat-card">
             <span class="stat-label">화면 변화</span>
