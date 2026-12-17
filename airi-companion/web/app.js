@@ -35,8 +35,11 @@ const state = {
   pendingBubble: null,
   speaking: false,
   attachment: null,
-  share: null, // { token, window, pid, title, audioActive, timer, tickBusy, tickCount, lastOcrSeq }
+  share: null, // { token, window, pid, title, audioActive, timer, tickBusy, tickCount, lastPreviewSeq }
   proactiveBusy: false,
+  manualCropActive: false,
+  selectingCrop: false,
+  cropDrag: null,
   monitorVisible: true,
   lastVisualTick: null,
   lastFinishedMeta: null,
@@ -67,7 +70,12 @@ function displayModel(raw = state.settings.model) {
   return tail.replace(/-GGUF/i, '').replace(/\.gguf$/i, '').slice(0, 34)
 }
 
+let activeSpeechTurnId = 0
+let activeUtterance = null
+
 function stopSpeech() {
+  activeSpeechTurnId += 1
+  activeUtterance = null
   if ('speechSynthesis' in window) window.speechSynthesis.cancel()
   state.speaking = false
 }
@@ -76,13 +84,26 @@ function speakText(text) {
   if (!state.settings.voiceEnabled || !('speechSynthesis' in window)) return
   const clean = String(text || '').replace(/[*_`#[\]()]/g, '').trim()
   if (!clean) return
+  const turnId = ++activeSpeechTurnId
   window.speechSynthesis.cancel()
   const u = new SpeechSynthesisUtterance(clean)
   u.lang = 'ko-KR'
   u.rate = 1.06
-  u.onstart = () => { state.speaking = true }
-  u.onend = () => { state.speaking = false }
-  u.onerror = () => { state.speaking = false }
+  u.onstart = () => {
+    if (turnId !== activeSpeechTurnId) return
+    state.speaking = true
+  }
+  u.onend = () => {
+    if (turnId !== activeSpeechTurnId) return
+    activeUtterance = null
+    state.speaking = false
+  }
+  u.onerror = () => {
+    if (turnId !== activeSpeechTurnId) return
+    activeUtterance = null
+    state.speaking = false
+  }
+  activeUtterance = u
   window.speechSynthesis.speak(u)
 }
 
@@ -153,7 +174,7 @@ function renderAllMessages() {
     box.innerHTML =
       '<div class="welcome-empty">' +
       '<h2>AIRI Companion v2 준비됨</h2>' +
-      '<p>왼쪽에서 함께 볼 창을 선택하면 <strong>전체 화면 100% (1280px Bilinear)</strong>와 실시간 자막·음성을 바탕으로 친구처럼 대화합니다. 답변 도중 새 메시지를 보내도 즉시 끼어들기(Barge-in)가 동작합니다.</p>' +
+      '<p>왼쪽에서 함께 볼 창을 선택하면 <strong>전체 창 100%(1280px 2컷) 또는 수동 고정 영역 + 네이티브 원음 + OpenJarvis 계층 기억</strong>으로 친구처럼 대화합니다. 답변 도중 새 메시지를 보내도 즉시 끼어들기(Barge-in)가 동작합니다.</p>' +
       '</div>'
     return
   }
@@ -201,7 +222,21 @@ function updateStatusUi() {
   if (liveControls) {
     liveControls.hidden = !active
     const audioBtn = liveControls.querySelector('[data-action="toggle-share-audio"]')
-    if (audioBtn) audioBtn.textContent = state.share?.audioActive ? '소리 ON' : '소리 OFF'
+    if (audioBtn) {
+      audioBtn.textContent = !state.share?.audioActive
+        ? '소리 OFF'
+        : (state.share.audioScope === 'system' ? 'PC 소리 ON' : '앱 소리 ON')
+    }
+    const cropBtn = $('#crop-toggle-btn')
+    if (cropBtn) {
+      cropBtn.classList.toggle('active', state.manualCropActive || state.selectingCrop)
+      cropBtn.textContent = state.selectingCrop
+        ? '영역 취소'
+        : (state.manualCropActive ? '전체 복귀' : '영역 지정')
+    }
+  }
+  if ($('#crop-overlay')) {
+    $('#crop-overlay').hidden = !active || !state.selectingCrop
   }
 
   const pinBtn = $('#pin-top-btn')
@@ -247,23 +282,31 @@ function updateStatusUi() {
       ? `${formatClock(ep.positionMs)} / ${formatClock(ep.durationMs)}`
       : formatClock(ep?.positionMs || 0)
     if (statPlay) statPlay.textContent = `${playGlyph} · ${clock}`
-    const srcs = ['네이티브 원음 + 768px 2컷']
-    if (state.share.audioActive) srcs.push('Whisper 장기보조')
+    const srcs = ['1280px 2컷 + 원음']
+    if (state.share.audioActive) srcs.push('15초+ Whisper')
     if (statSrc) statSrc.textContent = srcs.join(' · ')
     const vt = state.lastVisualTick
     if (statKf) {
-      statKf.textContent = `프레임 ${vt?.keyframeCount ?? 0}장 · 장기기억 ${episode.speechArchive.length}줄`
+      const mb = vt?.retainedImageBytes ? ` · ${(vt.retainedImageBytes / (1024 * 1024)).toFixed(1)}MB` : ''
+      statKf.textContent = `프레임 ${vt?.keyframeCount ?? 0}장${mb} · 음성 ${episode.speechArchive.length}줄`
     }
+    const mot = vt?.motion
+    const cropTag = vt?.cropActive && vt.cropWidth && vt.cropHeight
+      ? ` · 수동 고정 ${vt.cropWidth}×${vt.cropHeight}`
+      : (vt?.cropWidth && vt?.cropHeight ? ` · 전체 ${vt.cropWidth}×${vt.cropHeight}` : ' · 전체 100%')
     if (statMotion) {
-      if (vt?.sceneCut) statMotion.textContent = `장면 전환 (타일 ${vt.tileMaxScore})`
-      else if (vt?.visualMotion) statMotion.textContent = `화면 변화 (타일 ${vt.tileMaxScore})`
-      else statMotion.textContent = vt ? `안정 (전체 100%)` : '스캔 중'
+      if (mot?.kind === 'cut') statMotion.textContent = `장면 전환${cropTag}`
+      else if (mot?.kind === 'motion') statMotion.textContent = `움직임${cropTag}`
+      else if (mot?.kind === 'still') statMotion.textContent = `정지${cropTag}`
+      else if (vt?.sceneCut) statMotion.textContent = `장면 전환${cropTag}`
+      else if (vt?.visualMotion) statMotion.textContent = `화면 변화${cropTag}`
+      else statMotion.textContent = vt ? `안정${cropTag}` : '스캔 중'
     }
   }
 }
 
 async function refreshDiagnostics() {
-  if (!invoke) return
+  if (!invoke || document.hidden) return
   try {
     state.diagnostics = await invoke('get_system_diagnostics')
     updateStatusUi()
@@ -323,11 +366,11 @@ async function runSensingTick({ forceOs = false } = {}) {
   share.tickBusy = true
   share.tickCount += 1
   const pollOsAndAudio = forceOs || share.tickCount % 2 === 1
-  const pollArchive = share.audioActive && share.tickCount % 6 === 0
+  const pollSpeech = share.audioActive && pollOsAndAudio
   try {
     const [visualTick, mediaSnap, audioStatus, transcriptSnap] = await Promise.all([
       invoke('v2_poll_visual_summary', {
-        sinceOcrSeq: 0,
+        sincePreviewSeq: share.lastPreviewSeq,
         includePreview: state.monitorVisible,
       }).catch(() => null),
       pollOsAndAudio
@@ -336,8 +379,13 @@ async function runSensingTick({ forceOs = false } = {}) {
       pollOsAndAudio && share.audioActive
         ? invoke('live_audio_status', { token: share.token }).catch(() => null)
         : Promise.resolve(null),
-      pollArchive
-        ? invoke('app_transcript', { token: share.token, at: Date.now(), flush: false }).catch(() => null)
+      pollSpeech
+        ? invoke('app_transcript', {
+            token: share.token,
+            at: Date.now(),
+            flush: false,
+            since: share.transcriptCursor,
+          }).catch(() => null)
         : Promise.resolve(null),
     ])
     if (state.share !== share) return
@@ -347,6 +395,9 @@ async function runSensingTick({ forceOs = false } = {}) {
         share.title = visualTick.title
       }
       state.lastVisualTick = visualTick
+      if (Number.isFinite(visualTick.previewSeq)) {
+        share.lastPreviewSeq = visualTick.previewSeq
+      }
 
       if (visualTick.previewDataUrl) {
         const img = $('#live-preview-img')
@@ -360,9 +411,11 @@ async function runSensingTick({ forceOs = false } = {}) {
     }
 
     const nowMs = Date.now()
+    let mediaSwitched = false
     if (mediaSnap) {
       const syncRes = episode.syncMedia(mediaSnap, nowMs)
       if (syncRes.switched) {
+        mediaSwitched = true
         // Barge-in #2: Media switch immediately stops TTS, aborts ANY in-flight generation, and clears KV media cache!
         stopSpeech()
         void invoke('v2_cancel_brain', { requestId: null }).catch(() => {})
@@ -373,12 +426,41 @@ async function runSensingTick({ forceOs = false } = {}) {
     }
     if (audioStatus) {
       episode.ingestAudioStatus(audioStatus, nowMs)
+      if (share.audioActive && !share.audioUserMuted && !share.audioFallbackTried) {
+        if (!audioStatus.active) {
+          const errMsg = audioStatus.error ? ` (${String(audioStatus.error).slice(0, 48)})` : ''
+          void switchShareAudioToSystem(share, `앱 소리 캡처 중단${errMsg} → PC 전체 소리(AIRI 제외)로 자동 전환`)
+        } else if (share.audioScope === 'app') {
+          const hasSignal = Boolean(audioStatus.lastSignalMs > 0 || (audioStatus.lastRms || 0) >= 45)
+          if (hasSignal) {
+            share.audioSilentMotionSinceMs = 0
+          } else {
+            const visiblyPlaying = Boolean(
+              visualTick?.visualMotion ||
+              visualTick?.sceneCut ||
+              episode.current?.playbackStatus === 'playing'
+            )
+            if (visiblyPlaying) {
+              if (!share.audioSilentMotionSinceMs) share.audioSilentMotionSinceMs = nowMs
+              if (nowMs - share.audioSilentMotionSinceMs >= 6_000) {
+                void switchShareAudioToSystem(share, '앱 PID 소리 미감지(6초) → PC 전체 소리(AIRI 제외)로 자동 전환')
+              }
+            }
+          }
+        }
+      }
     }
-    if (transcriptSnap?.completed?.length) {
-      const added = episode.ingestWhisperArchive(transcriptSnap.completed, nowMs)
-      if (added > 0) {
-        for (const line of transcriptSnap.completed) {
-          pushFeed('speech', `[장기기억] ${line.text}`)
+    if (transcriptSnap) {
+      if (Number.isFinite(transcriptSnap.cursor) && transcriptSnap.cursor > share.transcriptCursor) {
+        share.transcriptCursor = transcriptSnap.cursor
+      }
+      if (!mediaSwitched && transcriptSnap.completed?.length) {
+        const added = episode.ingestSpeechLines(transcriptSnap.completed, nowMs)
+        if (added > 0) {
+          for (const line of transcriptSnap.completed) {
+            const tag = Array.isArray(line.prosody) && line.prosody.length ? ` (${line.prosody[0]})` : ''
+            pushFeed('speech', `${line.text}${tag}`)
+          }
         }
       }
     }
@@ -393,8 +475,8 @@ async function runSensingTick({ forceOs = false } = {}) {
     const isIdle = state.connected && !state.busy && !state.proactiveBusy && !state.speaking && !userTyping
 
     if (isIdle && state.settings.proactiveEnabled) {
-      const gate = episode.evaluateProactiveTrigger(nowMs)
-      if (gate.allow) {
+      const proGate = episode.evaluateProactiveTrigger(nowMs)
+      if (proGate.allow) {
         void runProactiveCheck()
       }
     }
@@ -414,6 +496,7 @@ async function runProactiveCheck() {
     const reply = await invoke('v2_proactive_check', {
       requestId: reqId,
       messages: req.messages,
+      dynamicSystemSuffix: req.dynamicSystemSuffix || null,
       attachFrame: req.attachFrame,
       sinceFrameMs: req.sinceFrameMs,
       audioToken: state.share?.audioActive ? state.share.token : null,
@@ -422,12 +505,18 @@ async function runProactiveCheck() {
       mediaTurnId: reqId,
     })
     if (!reply || reply.action !== 'speak' || !reply.message) {
+      if (reply?.sceneNote) {
+        episode.ingestSceneNote(reply.sceneNote, Date.now())
+      }
       episode.markProactiveSilent({
         newestFrameMs: reply?.newestFrameMs || 0,
         newestAudioMs: reply?.newestAudioMs || 0,
         nowMs: Date.now(),
       })
       return
+    }
+    if (reply.sceneNote) {
+      episode.ingestSceneNote(reply.sceneNote, Date.now())
     }
     if (state.busy || ($('#draft')?.value || '').trim()) return
     if (episode.isDuplicateDraft(reply.message)) {
@@ -449,17 +538,55 @@ async function runProactiveCheck() {
     state.messages.push({ role: 'assistant', content: reply.message })
     const ms = Math.round(performance.now() - startedAt)
     const tags = []
-    if (reply.attachedCount > 0) tags.push(`768px ${reply.attachedCount}컷`)
+    if (reply.attachedCount > 0) tags.push(`${state.manualCropActive ? '고정영역' : '화면'} ${reply.attachedCount}컷`)
     if (reply.attachedAudio) tags.push(`원음 ${(reply.audioDurationMs / 1000).toFixed(1)}초`)
+    if (Number.isFinite(reply.promptCachedTokens) && reply.promptCachedTokens > 0) {
+      tags.push(`KV ${reply.promptCachedTokens}`)
+    }
     addMessageNode('assistant', reply.message, {
       meta: `먼저 말하기 · ${ms}ms${tags.length ? ' · ' + tags.join(' + ') : ''}`,
     })
     speakText(reply.message)
     void persistHistory()
-  } catch {
-    // Preempted or transient error never drops journal
+  } catch (err) {
+    const msg = String(err || '')
+    if (msg && !msg.includes('__ABORTED__')) {
+      pushFeed('cut', `먼저 말하기 지연: ${msg.slice(0, 72)}`)
+    }
   } finally {
     state.proactiveBusy = false
+  }
+}
+
+async function switchShareAudioToSystem(share, reason) {
+  if (!share || state.share !== share || share.audioUserMuted || share.audioFallbackTried) return
+  share.audioFallbackTried = true
+  try {
+    await invoke('stop_app_audio', { token: share.token }).catch(() => {})
+    await invoke('start_app_audio', {
+      token: share.token,
+      window: 0,
+      pid: 0,
+      scope: 'system',
+      language: 'ko',
+      enableWhisper: true,
+    })
+    if (state.share !== share) {
+      await invoke('stop_app_audio', { token: share.token }).catch(() => {})
+      return
+    }
+    share.audioActive = true
+    share.audioScope = 'system'
+    share.transcriptCursor = 0
+    share.audioSilentMotionSinceMs = 0
+    pushFeed('speech', reason)
+    updateStatusUi()
+    toast('PC 전체 소리(AIRI 제외)로 자동 전환했습니다.')
+  } catch (err) {
+    share.audioActive = false
+    share.audioScope = 'none'
+    updateStatusUi()
+    toast('PC 소리 자동 전환 실패: ' + String(err).slice(0, 72))
   }
 }
 
@@ -470,6 +597,8 @@ async function startWindowShare(source) {
   renderFeed()
   const token = crypto.randomUUID()
   let audioActive = false
+  let audioScope = 'none'
+  let audioFallbackTried = false
   try {
     await invoke('start_app_audio', {
       token,
@@ -480,8 +609,25 @@ async function startWindowShare(source) {
       enableWhisper: true,
     })
     audioActive = true
+    audioScope = 'app'
   } catch (err) {
-    toast('앱 소리 캡처 실패(화면·자막은 계속 동작): ' + String(err).slice(0, 80))
+    // Immediate fallback to system loopback (excluding AIRI itself) when app-PID capture fails
+    audioFallbackTried = true
+    try {
+      await invoke('start_app_audio', {
+        token,
+        window: 0,
+        pid: 0,
+        scope: 'system',
+        language: 'ko',
+        enableWhisper: true,
+      })
+      audioActive = true
+      audioScope = 'system'
+      pushFeed('speech', '앱 PID 오디오 미지원 → PC 전체 소리(AIRI 제외)로 연결')
+    } catch (sysErr) {
+      toast('오디오 캡처 실패(화면만 공유): ' + String(sysErr || err).slice(0, 80))
+    }
   }
   await invoke('v2_start_visual_stream', {
     window: source.window,
@@ -495,12 +641,20 @@ async function startWindowShare(source) {
     pid: source.pid,
     title: source.title,
     audioActive,
+    audioScope,
+    audioUserMuted: false,
+    audioFallbackTried,
+    audioSilentMotionSinceMs: 0,
     tickBusy: false,
     tickCount: 0,
-    lastOcrSeq: 0,
+    lastPreviewSeq: 0,
+    transcriptCursor: 0,
     timer: setInterval(() => { void runSensingTick() }, 450),
   }
-  pushFeed('cut', `전체 화면 100% (768px 2컷 + 네이티브 원음) 공유 시작 · ${source.title}`)
+  state.manualCropActive = false
+  state.selectingCrop = false
+  state.cropDrag = null
+  pushFeed('cut', `전체 창 100%(1280px 2컷) + 네이티브 원음 공유 시작 · ${source.title}`)
   updateStatusUi()
   setTimeout(() => { void runSensingTick({ forceOs: true }) }, 260)
   if (!state.connected) void ensureLocalModel()
@@ -513,6 +667,9 @@ async function stopWindowShare() {
   clearInterval(share.timer)
   state.share = null
   state.lastVisualTick = null
+  state.manualCropActive = false
+  state.selectingCrop = false
+  state.cropDrag = null
   episode.endShare()
   stopSpeech()
   await invoke('v2_cancel_brain', { requestId: null }).catch(() => {})
@@ -562,23 +719,25 @@ async function submitChat() {
 
   const turn = state.share
     ? episode.prepareUserTurn(text, Date.now())
-    : {
-        messages: state.messages.slice(state.toneFloorIndex).slice(-10).map(m => ({ role: m.role, content: m.content })),
-        cleanUserUtterance: text,
-        attachFrame: false,
-        attachPair: false,
-        hdDetail: false,
-        attachAudio: false,
-        sinceFrameMs: 0,
-        sinceAudioMs: 0,
-        usedArchive: false,
-      }
+      : {
+          messages: state.messages.slice(state.toneFloorIndex).slice(-10).map(m => ({ role: m.role, content: m.content })),
+          dynamicSystemSuffix: '',
+          cleanUserUtterance: text,
+          attachFrame: false,
+          attachPair: false,
+          hdDetail: false,
+          attachAudio: false,
+          sinceFrameMs: 0,
+          sinceAudioMs: 0,
+          usedArchive: false,
+        }
 
   const startedAt = performance.now()
   try {
     const reply = await invoke('v2_chat_stream', {
       requestId: reqId,
       messages: turn.messages,
+      dynamicSystemSuffix: turn.dynamicSystemSuffix || null,
       attachFrame: turn.attachFrame,
       sinceFrameMs: turn.sinceFrameMs,
       attachPair: turn.attachPair,
@@ -598,13 +757,20 @@ async function submitChat() {
     if (extraImage) {
       visParts.push('첨부 이미지')
     } else if (fin?.attachedCount > 0) {
-      visParts.push(`${turn.hdDetail ? '1280px' : '768px'} ${fin.attachedCount}컷`)
+      const label = turn.hdDetail ? 'HD' : (state.manualCropActive ? '고정영역' : '화면')
+      visParts.push(`${label} ${fin.attachedCount}컷`)
     }
     if (fin?.attachedAudio) {
       visParts.push(`원음 ${(fin.audioDurationMs / 1000).toFixed(1)}초`)
     }
+    if (Number.isFinite(fin?.promptCachedTokens) && fin.promptCachedTokens > 0) {
+      visParts.push(`KV ${fin.promptCachedTokens}`)
+    }
+    if (turn.usedSpeechContext) {
+      visParts.push('음성인식')
+    }
     if (turn.usedArchive) {
-      visParts.push('장기기억')
+      visParts.push('과거기억')
     }
     const visLabel = visParts.length ? ` · ${visParts.join(' + ')}` : ' · 텍스트 대화'
     const meta = document.createElement('span')
@@ -613,6 +779,9 @@ async function submitChat() {
     body.append(meta)
 
     if (state.share) {
+      if (fin?.sceneNote) {
+        episode.ingestSceneNote(fin.sceneNote, Date.now())
+      }
       episode.commitTurn(turn.cleanUserUtterance, finalText, {
         isProactive: false,
         newestFrameMs: fin?.newestFrameMs || 0,
@@ -670,7 +839,7 @@ async function openShareModal() {
   $('#overlay').innerHTML =
     '<div class="backdrop"><section class="modal-card" role="dialog" aria-label="화면 공유">' +
     '<header class="modal-head"><strong>함께 볼 창 선택</strong><button class="close-btn" data-action="close">×</button></header>' +
-    `<div class="modal-body"><p class="hint">선택한 창의 전체 화면 100%(768px 2컷 + 정밀 질문 시 1280px)과 앱 원음(Gemma 4 E4B 직결) + 장기기억 Whisper를 연결합니다.</p>${rows}</div>` +
+    `<div class="modal-body"><p class="hint">기본은 전체 창 100%(1280px 2컷)과 앱 원음(Gemma 4 E4B 직결) + 15초+ Whisper를 연결하며, 필요 시 '영역 지정'으로 원하는 부분만 1회 고정할 수 있습니다.</p>${rows}</div>` +
     '<div class="modal-actions"><button class="btn" data-action="refresh-share">새로고침</button><button class="btn primary" data-action="confirm-share">공유 시작</button></div>' +
     '</section></div>'
 }
@@ -795,11 +964,41 @@ document.addEventListener('click', async e => {
     toast('화면 공유를 중지했습니다.')
     return
   }
+  if (action === 'toggle-manual-crop' && state.share) {
+    if (state.selectingCrop) {
+      state.selectingCrop = false
+      state.cropDrag = null
+      if ($('#crop-rect')) $('#crop-rect').hidden = true
+      updateStatusUi()
+      return
+    }
+    if (state.manualCropActive) {
+      await invoke('v2_set_manual_crop', { x0: null, y0: null, x1: null, y1: null }).catch(() => {})
+      state.manualCropActive = false
+      pushFeed('cut', '수동 영역 해제 → 전체 창 100%(1280px) 복귀')
+      toast('전체 창 100%로 복귀했습니다.')
+      void runSensingTick({ forceOs: false })
+      updateStatusUi()
+      return
+    }
+    state.selectingCrop = true
+    state.cropDrag = null
+    if ($('#crop-rect')) $('#crop-rect').hidden = true
+    updateStatusUi()
+    toast('미리보기 위에서 고정할 영상 영역을 드래그하세요.')
+    return
+  }
   if (action === 'toggle-share-audio' && state.share) {
     if (state.share.audioActive) {
       await invoke('stop_app_audio', { token: state.share.token }).catch(() => {})
       state.share.audioActive = false
+      state.share.audioScope = 'none'
+      state.share.audioUserMuted = true
     } else {
+      state.share.audioUserMuted = false
+      state.share.audioFallbackTried = false
+      state.share.audioSilentMotionSinceMs = 0
+      state.share.transcriptCursor = 0
       try {
         await invoke('start_app_audio', {
           token: state.share.token,
@@ -810,7 +1009,11 @@ document.addEventListener('click', async e => {
           enableWhisper: true,
         })
         state.share.audioActive = true
-      } catch (err) { toast(String(err)) }
+        state.share.audioScope = 'app'
+      } catch (err) {
+        await switchShareAudioToSystem(state.share, '앱 소리 재연결 실패 → PC 전체 소리(AIRI 제외)로 전환')
+        if (!state.share.audioActive) toast(String(err))
+      }
     }
     updateStatusUi()
     return
@@ -856,8 +1059,8 @@ document.addEventListener('click', async e => {
       const toneChanged = next.companionTone !== state.settings.companionTone
       state.settings = await invoke('save_settings', { settings: next })
       if (toneChanged) {
-        // Clear old tone momentum from Slot B so casual <-> polite switches cleanly on the very next turn!
-        episode.recentTurns = []
+        // Clear old tone momentum from dialogue history so casual <-> polite switches cleanly on the very next turn!
+        episode.resetDialogueHistory()
         state.toneFloorIndex = state.messages.length
         void invoke('v2_clear_media_cache').catch(() => {})
       }
@@ -905,6 +1108,13 @@ document.addEventListener('change', e => {
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
+    if (state.selectingCrop) {
+      state.selectingCrop = false
+      state.cropDrag = null
+      if ($('#crop-rect')) $('#crop-rect').hidden = true
+      updateStatusUi()
+      return
+    }
     stopSpeech()
     if (state.busy && state.requestId) {
       void invoke('v2_cancel_brain', { requestId: state.requestId }).catch(() => {})
@@ -915,6 +1125,86 @@ document.addEventListener('keydown', e => {
     e.preventDefault()
     void submitChat()
   }
+})
+
+function getRenderedPreviewBounds() {
+  const img = $('#live-preview-img')
+  const overlay = $('#crop-overlay')
+  if (!img || !overlay || !img.naturalWidth || !img.naturalHeight) return null
+  const ovRect = overlay.getBoundingClientRect()
+  const scale = Math.min(ovRect.width / img.naturalWidth, ovRect.height / img.naturalHeight)
+  const rw = img.naturalWidth * scale
+  const rh = img.naturalHeight * scale
+  const rx = (ovRect.width - rw) / 2
+  const ry = (ovRect.height - rh) / 2
+  return { ovRect, rx, ry, rw, rh }
+}
+
+document.addEventListener('pointerdown', e => {
+  if (!state.selectingCrop) return
+  const overlay = $('#crop-overlay')
+  if (!overlay || !e.target.closest('#crop-overlay')) return
+  const b = getRenderedPreviewBounds()
+  if (!b) return
+  e.preventDefault()
+  const x = Math.max(b.rx, Math.min(b.rx + b.rw, e.clientX - b.ovRect.left))
+  const y = Math.max(b.ry, Math.min(b.ry + b.rh, e.clientY - b.ovRect.top))
+  state.cropDrag = { x0: x, y0: y, x1: x, y1: y, bounds: b }
+  const rectEl = $('#crop-rect')
+  if (rectEl) {
+    rectEl.hidden = false
+    rectEl.style.left = `${x}px`
+    rectEl.style.top = `${y}px`
+    rectEl.style.width = '0px'
+    rectEl.style.height = '0px'
+  }
+})
+
+document.addEventListener('pointermove', e => {
+  if (!state.selectingCrop || !state.cropDrag) return
+  const { bounds: b } = state.cropDrag
+  const x = Math.max(b.rx, Math.min(b.rx + b.rw, e.clientX - b.ovRect.left))
+  const y = Math.max(b.ry, Math.min(b.ry + b.rh, e.clientY - b.ovRect.top))
+  state.cropDrag.x1 = x
+  state.cropDrag.y1 = y
+  const rectEl = $('#crop-rect')
+  if (rectEl) {
+    rectEl.style.left = `${Math.min(state.cropDrag.x0, x)}px`
+    rectEl.style.top = `${Math.min(state.cropDrag.y0, y)}px`
+    rectEl.style.width = `${Math.abs(x - state.cropDrag.x0)}px`
+    rectEl.style.height = `${Math.abs(y - state.cropDrag.y0)}px`
+  }
+})
+
+document.addEventListener('pointerup', async () => {
+  if (!state.selectingCrop || !state.cropDrag) return
+  const { x0, y0, x1, y1, bounds: b } = state.cropDrag
+  state.cropDrag = null
+  state.selectingCrop = false
+  if ($('#crop-rect')) $('#crop-rect').hidden = true
+
+  const nx0 = (Math.min(x0, x1) - b.rx) / b.rw
+  const ny0 = (Math.min(y0, y1) - b.ry) / b.rh
+  const nx1 = (Math.max(x0, x1) - b.rx) / b.rw
+  const ny1 = (Math.max(y0, y1) - b.ry) / b.rh
+
+  if (nx1 - nx0 < 0.08 || ny1 - ny0 < 0.08) {
+    toast('영역이 너무 작습니다. 영상 전체를 덮도록 넓게 드래그해 주세요.')
+    updateStatusUi()
+    return
+  }
+  try {
+    const res = await invoke('v2_set_manual_crop', { x0: nx0, y0: ny0, x1: nx1, y1: ny1 })
+    const [active, dw, dh] = Array.isArray(res) ? res : [true, 0, 0]
+    state.manualCropActive = Boolean(active)
+    const dimLabel = dw && dh ? `${dw}×${dh}` : '고정됨'
+    pushFeed('cut', `수동 영상 영역 고정 (${dimLabel})`)
+    toast(`영상 영역을 고정했습니다 (${dimLabel}). '전체 복귀'로 언제든 해제할 수 있습니다.`)
+    void runSensingTick({ forceOs: false })
+  } catch (err) {
+    toast(String(err))
+  }
+  updateStatusUi()
 })
 
 async function init() {
@@ -938,7 +1228,7 @@ async function init() {
 
   updateStatusUi()
   void refreshDiagnostics()
-  diagTimer = setInterval(() => { void refreshDiagnostics() }, 8000)
+  diagTimer = setInterval(() => { void refreshDiagnostics() }, 30000)
   void ensureLocalModel()
 }
 

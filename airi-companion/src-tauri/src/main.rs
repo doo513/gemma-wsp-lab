@@ -11,7 +11,6 @@
 mod app_audio;
 mod desktop_shell;
 mod os_sensing;
-mod proactive_trace;
 mod transcription;
 mod v2_brain;
 mod visual_sensing;
@@ -193,6 +192,10 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub(crate) fn turn_trace_path(&self) -> PathBuf {
+        self.server_log_path.with_file_name("turn_trace.jsonl")
+    }
+
     fn adopt_child(&self, mut child: Child) -> Result<Child, String> {
         #[cfg(windows)]
         if let Err(error) = self.child_job.assign(&child) {
@@ -413,9 +416,10 @@ pub(crate) fn build_v2_local_server_args(
         "--no-webui".into(),
         "-ngl".into(),
         "999".into(),
-        // Single dedicated slot (-np 1) so 100% of KV cache serves the continuous episode!
+        // Single dedicated slot (-np 1) so 100% of KV cache serves the continuous episode.
+        // 6144 context safely covers real peaks (~1.8k-3.5k tok) with generous RTX 4060 8GB VRAM headroom.
         "-c".into(),
-        if is_gemma4 { "12288".into() } else { "8192".into() },
+        "6144".into(),
         "-np".into(),
         "1".into(),
         "--cache-type-k".into(),
@@ -833,22 +837,16 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             desktop_shell::get_responder_avatar,
             desktop_shell::set_responder_avatar,
-            desktop_shell::set_companion_surfaces,
-            proactive_trace::append_proactive_trace,
             app_audio::audio_sources,
-            app_audio::desktop_activity_snapshot,
-            app_audio::capture_window_frame,
             app_audio::start_app_audio,
-            app_audio::enable_audio_transcription,
             app_audio::app_transcript,
-            app_audio::set_transcript_language,
             app_audio::stop_app_audio,
             app_audio::live_audio_status,
             os_sensing::poll_os_media_state,
             visual_sensing::v2_start_visual_stream,
             visual_sensing::v2_stop_visual_stream,
             visual_sensing::v2_poll_visual_summary,
-            visual_sensing::v2_sense_visual_tick,
+            visual_sensing::v2_set_manual_crop,
             visual_sensing::v2_reset_visual_sensing,
             v2_brain::v2_chat_stream,
             v2_brain::v2_proactive_check,
@@ -880,7 +878,7 @@ mod tests {
         assert_eq!(s.model, "unsloth/gemma-4-E4B-it-GGUF:Q4_K_M");
         let args = build_v2_local_server_args(&s, "127.0.0.1", "9931");
         assert!(args.windows(2).any(|w| w == ["-np", "1"]));
-        assert!(args.windows(2).any(|w| w == ["-c", "12288"]));
+        assert!(args.windows(2).any(|w| w == ["-c", "6144"]));
         assert!(args.windows(2).any(|w| w == ["--image-max-tokens", "560"]));
         assert!(!args.iter().any(|a| a == "--no-mmproj"));
     }
@@ -916,7 +914,7 @@ mod tests {
         let mut s = AppSettings::default();
         s.model = "Qwen/Qwen3-VL-8B-Instruct-GGUF:Q4_K_M".into();
         let args = build_v2_local_server_args(&s, "127.0.0.1", "9931");
-        assert!(args.windows(2).any(|w| w == ["-c", "8192"]));
+        assert!(args.windows(2).any(|w| w == ["-c", "6144"]));
         assert!(!args.iter().any(|a| a == "--image-max-tokens"));
         assert!(!args.iter().any(|a| a == "-kvu"));
     }

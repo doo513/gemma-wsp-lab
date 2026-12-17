@@ -14,7 +14,7 @@ use whisper_rs::{
 };
 
 const RATE: usize = 16000;
-const PREROLL: usize = 9600; // 0.6s boundary overlap for clean 5-8s sentence-level archive chunks
+const PREROLL: usize = 8000; // 0.5s boundary overlap for crisp, unbroken 3-4.5s sentence chunks
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
@@ -263,7 +263,7 @@ impl Transcriber {
                     let threads = std::thread::available_parallelism()
                         .map(|n| n.get())
                         .unwrap_or(4)
-                        .clamp(4, 6) as i32;
+                        .clamp(2, 3) as i32;
                     let mut pending_jobs = VecDeque::<Job>::new();
                     out.lock().unwrap().ready = true;
                     while worker_running.load(Ordering::Acquire) {
@@ -403,11 +403,11 @@ impl Transcriber {
         } else {
             self.quiet += frame.len();
         }
-        // Relaxed long-term archive batching: 0.75s natural pause OR 6.5s full-sentence window
-        // (live 0-12s hearing is handled natively by Gemma 4 E4B `input_audio`, NEVER chopped at 1.8s!)
-        if self.quiet >= RATE * 75 / 100 {
+        // Balanced live-recall batching: 0.50s natural pause OR 4.5s max sentence window
+        // (keeps Whisper transcripts arriving in time for live context without chopping Korean clauses)
+        if self.quiet >= RATE / 2 {
             self.flush(false)
-        } else if self.pcm.len() >= RATE * 65 / 10 {
+        } else if self.pcm.len() >= RATE * 45 / 10 {
             self.flush(true)
         }
     }

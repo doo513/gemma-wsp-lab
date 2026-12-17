@@ -38,6 +38,7 @@
             <span id="episode-format-badge" class="badge">대기 중</span>
           </div>
           <div id="share-live-controls" class="inline-actions" hidden>
+            <button type="button" id="crop-toggle-btn" class="btn sm" data-action="toggle-manual-crop" title="영상 영역만 수동으로 1회 고정">영역 지정</button>
             <button type="button" class="btn sm" data-action="toggle-share-audio">소리 ON</button>
             <button type="button" class="btn sm danger" data-action="stop-share">중지</button>
           </div>
@@ -45,9 +46,13 @@
 
         <div class="preview-box" id="preview-box">
           <img id="live-preview-img" class="live-preview" alt="공유 중인 화면 미리보기" hidden>
+          <div id="crop-overlay" class="crop-overlay" hidden>
+            <span class="crop-guide">고정할 영상 영역을 드래그하세요 (Esc 취소)</span>
+            <div id="crop-rect" class="crop-rect" hidden></div>
+          </div>
           <div id="preview-placeholder" class="preview-placeholder">
             <p><strong>함께 볼 창을 공유해 주세요</strong></p>
-            <p class="hint">어떤 창이든 전체 화면 100%(768px 2컷 + 정밀 질문 시 1280px)과 실제 원음을 Gemma 4 E4B가 직접 보고 들으며 대화합니다.</p>
+            <p class="hint">기본은 전체 창 100%(1280px 2컷) + 원음이며, 세로 쇼츠 등은 '영역 지정'으로 원하는 부분만 1회 고정할 수 있습니다.</p>
             <button type="button" class="btn primary" data-action="open-share">창 선택하기</button>
           </div>
         </div>
@@ -62,7 +67,7 @@
             <strong id="stat-source">-</strong>
           </div>
           <div class="stat-card">
-            <span class="stat-label">프레임 · 장기기억</span>
+            <span class="stat-label">프레임 · 음성인식</span>
             <strong id="stat-keyframes">0장 · 0줄</strong>
           </div>
           <div class="stat-card">
@@ -72,7 +77,7 @@
         </div>
 
         <div class="feed-head">
-          <span>실시간 센싱 피드 (컷 전환 · 장기기억 Whisper)</span>
+          <span>실시간 센싱 피드 (음성인식 · 컷 전환)</span>
           <span id="episode-title-text" class="hint truncate"></span>
         </div>
         <div class="sensing-feed" id="sensing-feed" aria-live="polite">

@@ -21,13 +21,16 @@ pub struct MediaSnapshot {
     pub duration_ms: u64,
     pub url: String,
     pub video_id: String,
+    #[serde(default)]
+    pub is_shorts: bool,
     pub content_format: String,
 }
 
 #[derive(Default)]
 pub struct OsSensingState {
-    /// Last URL seen per HWND with timestamp so UIA refreshes every 1.5s for instant episode-switch detection.
-    url_cache: Mutex<HashMap<usize, (u64, String)>>,
+    /// Last (timestamp, URL, window_title, smtc_title) seen per HWND;
+    /// refreshes UIA on window/SMTC title change or every 8s.
+    url_cache: Mutex<HashMap<usize, (u64, String, String, String)>>,
 }
 
 impl OsSensingState {
@@ -115,6 +118,87 @@ pub fn extrapolate_smtc_position_ms(
     }
 }
 
+/// Matches a Windows SMTC `SourceAppUserModelId` against the shared window's lowercase `.exe` stem
+/// so background music players (e.g. Spotify) never hijack non-media or other-browser episodes.
+pub fn smtc_app_matches_exe(app_id: &str, exe_stem: &str) -> bool {
+    let a = app_id.trim().to_ascii_lowercase();
+    let e = exe_stem.trim().to_ascii_lowercase();
+    if a.is_empty() || e.is_empty() {
+        return false;
+    }
+    let a_norm = a.strip_suffix(".exe").unwrap_or(&a);
+    let e_norm = e.strip_suffix(".exe").unwrap_or(&e);
+    if a_norm == e_norm || (e_norm.len() >= 3 && a_norm.contains(e_norm)) {
+        return true;
+    }
+    match e_norm {
+        "chrome" => a.contains("chrome"),
+        "msedge" => a.contains("msedge") || a.contains("microsoftedge"),
+        "brave" => a.contains("brave"),
+        "firefox" => a.contains("firefox") || a.contains("308046b0af4a39cb"),
+        "whale" => a.contains("whale"),
+        "opera" => a.contains("opera"),
+        "vivaldi" => a.contains("vivaldi"),
+        "vlc" => a.contains("vlc"),
+        s if s.starts_with("potplayer") => a.contains("potplayer"),
+        _ => false,
+    }
+}
+
+#[cfg(windows)]
+fn read_window_title_and_exe_blocking(window: usize) -> (Option<String>, Option<String>) {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HWND},
+        System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+        },
+        UI::WindowsAndMessaging::{GetWindowTextW, GetWindowThreadProcessId},
+    };
+    if window == 0 {
+        return (None, None);
+    }
+    let hwnd = window as HWND;
+    let title = unsafe {
+        let mut buf = [0u16; 512];
+        let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if len > 0 {
+            let t = String::from_utf16_lossy(&buf[..len as usize])
+                .trim()
+                .to_string();
+            (!t.is_empty()).then_some(t)
+        } else {
+            None
+        }
+    };
+    let exe_stem = unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 {
+            None
+        } else {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                None
+            } else {
+                let mut path_buf = [0u16; 512];
+                let mut size = path_buf.len() as u32;
+                let ok = QueryFullProcessImageNameW(handle, 0, path_buf.as_mut_ptr(), &mut size);
+                CloseHandle(handle);
+                if ok != 0 && size > 0 {
+                    let full = String::from_utf16_lossy(&path_buf[..size as usize]);
+                    std::path::Path::new(&full)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.to_ascii_lowercase())
+                } else {
+                    None
+                }
+            }
+        }
+    };
+    (title, exe_stem)
+}
+
 #[cfg(windows)]
 #[derive(Default)]
 struct SmtcRaw {
@@ -128,7 +212,7 @@ struct SmtcRaw {
 }
 
 #[cfg(windows)]
-fn read_windows_smtc_blocking(now_unix_ms: u64) -> SmtcRaw {
+fn read_windows_smtc_blocking(now_unix_ms: u64, target_exe: Option<&str>) -> SmtcRaw {
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSessionManager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus,
@@ -140,16 +224,44 @@ fn read_windows_smtc_blocking(now_unix_ms: u64) -> SmtcRaw {
     let Ok(manager) = op.join() else {
         return SmtcRaw::default();
     };
-    let session = manager.GetCurrentSession().ok().or_else(|| {
-        let list = manager.GetSessions().ok()?;
-        let count = list.Size().ok()?;
-        for i in 0..count {
-            if let Ok(s) = list.GetAt(i) {
-                return Some(s);
+    let mut chosen_session = None;
+    if let Ok(list) = manager.GetSessions() {
+        if let Ok(count) = list.Size() {
+            for i in 0..count {
+                if let Ok(s) = list.GetAt(i) {
+                    if let Some(exe) = target_exe {
+                        let sid = s
+                            .SourceAppUserModelId()
+                            .map(|id| id.to_string_lossy())
+                            .unwrap_or_default();
+                        if !smtc_app_matches_exe(&sid, exe) {
+                            continue;
+                        }
+                    }
+                    let is_playing = s
+                        .GetPlaybackInfo()
+                        .ok()
+                        .and_then(|info| info.PlaybackStatus().ok())
+                        .is_some_and(|st| {
+                            st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
+                        });
+                    if is_playing {
+                        chosen_session = Some(s);
+                        break;
+                    }
+                    if chosen_session.is_none() {
+                        chosen_session = Some(s);
+                    }
+                }
             }
         }
-        None
-    });
+    }
+    // Only fall back to global CurrentSession when no target HWND/process was identified.
+    let session = if target_exe.is_some() {
+        chosen_session
+    } else {
+        chosen_session.or_else(|| manager.GetCurrentSession().ok())
+    };
     let Some(session) = session else {
         return SmtcRaw::default();
     };
@@ -288,19 +400,34 @@ pub async fn poll_os_media_state(
     os_state: State<'_, OsSensingState>,
 ) -> Result<MediaSnapshot, String> {
     let now_ms = crate::app_audio::current_unix_ms();
-    let (cached_url, cache_stale) = {
+    let cached_entry = {
         let map = os_state.url_cache.lock().unwrap();
-        match map.get(&window) {
-            Some((ts, u)) => (Some(u.clone()), now_ms.saturating_sub(*ts) >= 1_500),
-            None => (None, true),
-        }
+        map.get(&window).cloned()
     };
-    let need_uia = window != 0 && cache_stale;
-    let (smtc, fetched_url) = tokio::task::spawn_blocking(move || {
+    let fallback_title = window_title.clone();
+    let (smtc, live_title, fetched_url, need_uia, title_changed) = tokio::task::spawn_blocking(move || {
         #[cfg(windows)]
-        let smtc = read_windows_smtc_blocking(now_ms);
+        let (hwnd_title, exe_stem) = read_window_title_and_exe_blocking(window);
+        #[cfg(not(windows))]
+        let (hwnd_title, exe_stem): (Option<String>, Option<String>) = (None, None);
+
+        let live_title = hwnd_title.unwrap_or(fallback_title);
+
+        #[cfg(windows)]
+        let smtc = read_windows_smtc_blocking(now_ms, exe_stem.as_deref());
         #[cfg(not(windows))]
         let smtc = SmtcRaw::default();
+
+        let (title_changed, cache_stale) = match &cached_entry {
+            Some((ts, _, prev_win, prev_smtc)) => {
+                let win_changed = prev_win != &live_title;
+                let smtc_changed = !smtc.title.is_empty() && prev_smtc != &smtc.title;
+                let t_changed = win_changed || smtc_changed;
+                (t_changed, t_changed || now_ms.saturating_sub(*ts) >= 8_000)
+            }
+            None => (false, true),
+        };
+        let need_uia = window != 0 && cache_stale;
 
         #[cfg(windows)]
         let u = if need_uia {
@@ -311,7 +438,7 @@ pub async fn poll_os_media_state(
         #[cfg(not(windows))]
         let u: Option<String> = None;
 
-        (smtc, u)
+        (smtc, live_title, u, need_uia, title_changed)
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -321,23 +448,36 @@ pub async fn poll_os_media_state(
         if map.len() > 24 {
             map.clear();
         }
-        map.insert(window, (now_ms, u.clone()));
+        map.insert(window, (now_ms, u.clone(), live_title.clone(), smtc.title.clone()));
         u
-    } else {
-        if need_uia {
-            let mut map = os_state.url_cache.lock().unwrap();
-            if let Some(prev) = cached_url.clone() {
-                map.insert(window, (now_ms, prev));
-            }
+    } else if need_uia {
+        let mut map = os_state.url_cache.lock().unwrap();
+        if title_changed {
+            // Never permanently re-cache an old URL under a new window/SMTC title!
+            map.remove(&window);
+            String::new()
+        } else if let Some((_, prev, _, _)) = map.get(&window).cloned() {
+            // Same title (e.g. fullscreen F11 hiding omnibox on the same video): keep prev URL.
+            map.insert(window, (now_ms, prev.clone(), live_title.clone(), smtc.title.clone()));
+            prev
+        } else {
+            String::new()
         }
-        cached_url.unwrap_or_default()
+    } else {
+        os_state
+            .url_cache
+            .lock()
+            .unwrap()
+            .get(&window)
+            .map(|(_, u, _, _)| u.clone())
+            .unwrap_or_default()
     };
 
-    let (video_id, _) = parse_youtube_url(&url).unwrap_or_default();
+    let (video_id, is_shorts) = parse_youtube_url(&url).unwrap_or_default();
     let effective_title = if !smtc.title.is_empty() {
         smtc.title.clone()
     } else {
-        window_title.clone()
+        live_title
     };
     let content_format = classify_content_format(&url, &effective_title, smtc.duration_ms);
 
@@ -351,6 +491,7 @@ pub async fn poll_os_media_state(
         duration_ms: smtc.duration_ms,
         url,
         video_id,
+        is_shorts,
         content_format,
     })
 }
@@ -405,5 +546,16 @@ mod tests {
             classify_content_format("youtube.com/watch?v=12345678901", "애니메이션 1화", 1_440_000),
             "general"
         );
+    }
+
+    #[test]
+    fn scopes_smtc_sessions_to_shared_process_executable() {
+        assert!(smtc_app_matches_exe("chrome.exe", "chrome"));
+        assert!(smtc_app_matches_exe("MSEdge", "msedge"));
+        assert!(smtc_app_matches_exe("308046B0AF4A39CB", "firefox"));
+        assert!(smtc_app_matches_exe("PotPlayerMini64.exe", "potplayermini64"));
+        assert!(!smtc_app_matches_exe("Spotify.exe", "chrome"));
+        assert!(!smtc_app_matches_exe("Spotify.exe", "code"));
+        assert!(!smtc_app_matches_exe("Spotify.exe", "discord"));
     }
 }
