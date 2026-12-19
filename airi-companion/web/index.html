@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -12,9 +12,9 @@
       <div class="topbar-left">
         <span class="profile-photo" aria-hidden="true"></span>
         <div class="brand-copy">
-          <strong>AIRI Companion v2</strong>
+          <strong>AIRI</strong>
           <span id="model-pill" class="status-pill">
-            <span id="input-status" class="status-dot" data-connected="false"></span>
+            <span id="input-status" class="status-dot" data-connected="false" data-loading="false"></span>
             <span id="model-pill-text">로컬 모델 확인 중…</span>
           </span>
         </div>
@@ -22,91 +22,133 @@
       <div class="topbar-right">
         <span id="vram-pill" class="meta-pill" title="로컬 GPU VRAM 사용량">GPU 확인 중</span>
         <button type="button" id="quick-share" class="btn primary-soft">
-          <span id="share-label">화면 공유</span>
+          <span class="share-dot" aria-hidden="true"></span>
+          <span id="share-label">영상 공유</span>
         </button>
-        <button type="button" id="toggle-monitor-btn" class="btn" title="센싱 모니터 접기/펼치기" aria-expanded="true">센싱 모니터</button>
+        <button type="button" id="quick-work" class="btn" title="허용된 브라우저·앱 작업 창 관찰 설정">
+          <span id="work-label">작업 창</span>
+        </button>
+        <button type="button" id="toggle-monitor-btn" class="btn" title="센싱 모니터 접기/펼치기" aria-expanded="true">모니터</button>
         <button type="button" id="pin-top-btn" class="btn" title="항상 위에 고정" aria-pressed="false">항상 위</button>
-        <button type="button" id="settings-button" class="btn" title="모델 교체 및 설정">모델 · 설정</button>
+        <button type="button" id="theme-toggle-btn" class="btn icon-only" title="다크 / 라이트 테마 전환" aria-label="테마 전환">☀</button>
+        <button type="button" id="settings-button" class="btn" title="모델 교체 및 설정">설정</button>
       </div>
     </header>
 
     <div class="workspace" id="workspace">
       <aside class="monitor-pane" id="monitor-pane" aria-label="실시간 센싱 모니터">
-        <div class="pane-head">
-          <div class="pane-title">
-            <strong>실시간 화면 · 센싱</strong>
-            <span id="episode-format-badge" class="badge">대기 중</span>
-          </div>
-          <div id="share-live-controls" class="inline-actions" hidden>
-            <button type="button" id="crop-toggle-btn" class="btn sm" data-action="toggle-manual-crop" title="영상 영역만 수동으로 1회 고정">영역 지정</button>
-            <button type="button" class="btn sm" data-action="toggle-share-audio">소리 ON</button>
-            <button type="button" class="btn sm danger" data-action="stop-share">중지</button>
-          </div>
-        </div>
-
         <div class="preview-box" id="preview-box">
           <img id="live-preview-img" class="live-preview" alt="공유 중인 화면 미리보기" hidden>
+          <div id="preview-live-pill" class="preview-live-pill" hidden>
+            <span class="live-dot" aria-hidden="true"></span>
+            <strong>LIVE</strong>
+            <span class="pill-sep">·</span>
+            <span id="audio-kind-pill">무음</span>
+            <span class="pill-sep">·</span>
+            <span id="episode-format-badge">1024px 3컷</span>
+          </div>
           <div id="crop-overlay" class="crop-overlay" hidden>
             <span class="crop-guide">고정할 영상 영역을 드래그하세요 (Esc 취소)</span>
             <div id="crop-rect" class="crop-rect" hidden></div>
           </div>
+          <div id="share-live-controls" class="preview-dock" hidden>
+            <button type="button" id="verify-image-btn" class="dock-btn" data-action="verify-image-pipeline" title="실제 캡처 이미지 전달 및 모델 인식 자가 점검">이미지 점검</button>
+            <button type="button" id="crop-toggle-btn" class="dock-btn" data-action="toggle-manual-crop" title="영상 영역만 수동으로 1회 고정">영역 지정</button>
+            <button type="button" class="dock-btn" data-action="toggle-share-audio">앱 소리 ON</button>
+            <button type="button" class="dock-btn danger" data-action="stop-share">중지</button>
+          </div>
           <div id="preview-placeholder" class="preview-placeholder">
-            <p><strong>함께 볼 창을 공유해 주세요</strong></p>
-            <p class="hint">기본은 전체 창 100%(1280px 2컷) + 원음이며, 세로 쇼츠 등은 '영역 지정'으로 원하는 부분만 1회 고정할 수 있습니다.</p>
+            <span class="placeholder-badge">실시간 화면 · 타임라인 공유</span>
+            <p><strong>함께 볼 창을 선택해 주세요</strong></p>
+            <p class="hint">전체 창 100%(1024px 3컷) + 음성/타임라인으로 함께 시청</p>
             <button type="button" class="btn primary" data-action="open-share">창 선택하기</button>
           </div>
         </div>
 
-        <div class="telemetry-grid">
+        <div class="now-playing-card">
+          <div class="now-playing-top">
+            <span id="episode-title-text" class="now-title">공유 대기 중</span>
+            <span id="stat-playback" class="now-clock">00:00</span>
+          </div>
+          <div class="progress-track" aria-hidden="true">
+            <div id="playback-progress-fill" class="progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="work-status-card" id="work-status-card" hidden>
+          <div class="work-status-top">
+            <span class="work-badge">작업 관찰 (UIA)</span>
+            <span id="work-error-badge" class="work-error-badge">정상</span>
+          </div>
+          <div id="work-target-title" class="work-target-title">허용된 작업 창 없음</div>
+          <div id="work-target-url" class="work-target-url"></div>
+        </div>
+
+        <div class="telemetry-grid three-up">
           <div class="stat-card">
-            <span class="stat-label">재생 상태</span>
-            <strong id="stat-playback">공유 안 함</strong>
+            <span class="stat-label">응답 속도</span>
+            <strong id="stat-latency">대기</strong>
           </div>
           <div class="stat-card">
-            <span class="stat-label">인식 파이프라인</span>
-            <strong id="stat-source">-</strong>
-          </div>
-          <div class="stat-card">
-            <span class="stat-label">프레임 · 음성인식</span>
+            <span class="stat-label">수집 버퍼</span>
             <strong id="stat-keyframes">0장 · 0줄</strong>
           </div>
           <div class="stat-card">
-            <span class="stat-label">화면 변화</span>
+            <span class="stat-label">화면 상태</span>
             <strong id="stat-motion">대기</strong>
           </div>
         </div>
 
-        <div class="feed-head">
-          <span>실시간 센싱 피드 (음성인식 · 컷 전환)</span>
-          <span id="episode-title-text" class="hint truncate"></span>
-        </div>
-        <div class="sensing-feed" id="sensing-feed" aria-live="polite">
-          <div class="feed-empty">화면 공유를 시작하면 실시간 인식 로그가 여기에 흐릅니다.</div>
+        <div class="feed-drawer" id="feed-drawer">
+          <button type="button" class="feed-head-btn" id="toggle-feed-btn" aria-expanded="true">
+            <span class="feed-head-left">
+              <span>센싱 로그</span>
+              <span id="feed-count" class="count-badge">0</span>
+            </span>
+            <span id="feed-chevron" class="chevron">▾</span>
+          </button>
+          <div class="sensing-feed" id="sensing-feed" aria-live="polite">
+            <div class="feed-empty">화면 공유를 시작하면 실시간 인식 로그가 여기에 표시됩니다.</div>
+          </div>
         </div>
       </aside>
 
       <main class="chat-pane" aria-label="대화 영역">
         <div class="connect-hint" id="connect-hint" hidden>
           <div>
-            <strong>로컬 모델 서버가 꺼져 있습니다</strong>
-            <p class="hint">연결 버튼을 누르면 선택한 로컬 멀티모달 모델을 바로 시작합니다.</p>
+            <strong id="connect-hint-title">모델이 연결되지 않았습니다</strong>
+            <p class="hint">설정에서 프론티어 API 키를 입력하거나 로컬 모델 서버를 시작해 주세요.</p>
           </div>
-          <button type="button" id="connect-button" class="btn primary">모델 시작</button>
+          <button type="button" id="connect-button" class="btn primary">연결 / 시작</button>
         </div>
 
         <div class="messages" id="messages" aria-live="polite"></div>
 
+        <div class="chat-floating-anchor">
+          <button type="button" id="scroll-bottom-btn" class="scroll-bottom-btn" hidden>↓ 최신 대화</button>
+        </div>
+
         <section class="composer-area">
+          <div class="quick-chips" id="quick-chips" hidden>
+            <button type="button" class="quick-chip" data-quick-prompt="아까 나온 사람이 지금 나온 사람이야?">아까랑 지금 같은 사람?</button>
+            <button type="button" class="quick-chip" data-quick-prompt="아까 뭐라고 했었지?">아까 뭐라고 했어?</button>
+            <button type="button" class="quick-chip" data-quick-prompt="작업 화면 오류 확인해 줘">작업 화면 확인</button>
+          </div>
+
           <div class="composer-meta">
-            <span id="attachment-label" class="hint"></span>
+            <div id="attachment-chip" class="attachment-chip" hidden>
+              <span id="attachment-label"></span>
+              <button type="button" id="clear-attachment-btn" class="chip-close" title="첨부 제거" aria-label="첨부 제거">×</button>
+            </div>
             <div class="composer-toggles">
               <button type="button" id="voice-toggle-button" class="chip-btn">음성 출력 OFF</button>
-              <button type="button" id="proactive-toggle-button" class="chip-btn active">먼저 말하기 ON</button>
+              <button type="button" id="proactive-toggle-button" class="chip-btn active">작업 제안 ON</button>
             </div>
           </div>
+
           <form class="composer" id="chat-form">
             <button type="button" id="attach" class="icon-btn" title="이미지 파일 첨부" aria-label="이미지 첨부">＋</button>
-            <textarea id="draft" rows="1" placeholder="지금 보고 있는 화면에 대해 편하게 물어보세요… (Enter 전송 / Shift+Enter 줄바꿈 / Esc 중단)"></textarea>
+            <textarea id="draft" rows="1" placeholder="장면에 대해 편하게 물어보세요… (Enter 전송 · Esc 중단)"></textarea>
             <button type="submit" id="send-btn" class="btn primary send-btn">전송</button>
           </form>
         </section>

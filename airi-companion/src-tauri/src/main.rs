@@ -8,10 +8,14 @@
 //! - Layer 3 (Pluggable Brain): Single-slot continuous KV-cache multimodal brain (`Gemma 4 E4B`,
 //!   `DuduAIRI Gemma 4 v5`, `Gemma 4 E2B`, `Mage-VL`, `Qwen3-VL/3.5`, etc.) with auto `--mmproj` pairing.
 
+mod action_controller;
 mod app_audio;
+mod desktop_observer;
 mod desktop_shell;
+mod model_adapter;
 mod os_sensing;
 mod transcription;
+mod turn_audit;
 mod v2_brain;
 mod visual_sensing;
 
@@ -93,6 +97,8 @@ impl Drop for ChildProcessJob {
 pub struct AppSettings {
     #[serde(default = "default_base_url")]
     pub base_url: String,
+    #[serde(default)]
+    pub api_key: String,
     #[serde(default = "default_model")]
     pub model: String,
     #[serde(default)]
@@ -109,6 +115,15 @@ pub struct AppSettings {
     pub companion_tone: String,
     #[serde(default = "default_true")]
     pub proactive_enabled: bool,
+    /// Continuous Append-Only BeatLog observer (captures 1-line factual visual+speech beats every ~10s).
+    #[serde(default = "default_true")]
+    pub beat_observer_enabled: bool,
+    /// Opt-in video co-watching chatter (OFF by default per silence-by-default agent spec).
+    #[serde(default)]
+    pub video_chatter_enabled: bool,
+    /// P0 observability: writes replayable per-turn media+request bundles under `logs/replay/`.
+    #[serde(default = "default_true")]
+    pub audit_replay_enabled: bool,
     #[serde(default)]
     pub always_on_top: bool,
 }
@@ -118,6 +133,8 @@ pub struct AppSettings {
 pub struct LocalModelPreset {
     pub id: String,
     pub label: String,
+    pub base_url: String,
+    pub is_remote: bool,
     pub model_path: String,
     pub mmproj_path: String,
     pub lora_path: String,
@@ -161,6 +178,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             base_url: default_base_url(),
+            api_key: String::new(),
             model: default_model(),
             mmproj_path: String::new(),
             server_executable: default_server_executable(),
@@ -169,6 +187,9 @@ impl Default for AppSettings {
             voice_enabled: false,
             companion_tone: default_companion_tone(),
             proactive_enabled: true,
+            beat_observer_enabled: true,
+            video_chatter_enabled: false,
+            audit_replay_enabled: true,
             always_on_top: false,
         }
     }
@@ -192,6 +213,13 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub(crate) fn logs_dir(&self) -> PathBuf {
+        self.server_log_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
     pub(crate) fn turn_trace_path(&self) -> PathBuf {
         self.server_log_path.with_file_name("turn_trace.jsonl")
     }
@@ -211,19 +239,29 @@ pub(crate) fn normalize_base_url(url: &str) -> String {
     url.trim().trim_end_matches('/').to_string()
 }
 
-pub(crate) fn validate_local_url(url: &str) -> Result<String, String> {
+pub(crate) fn is_remote_endpoint(url: &str) -> bool {
+    reqwest::Url::parse(&normalize_base_url(url))
+        .ok()
+        .is_some_and(|p| p.scheme() == "https")
+}
+
+/// Validates either a local loopback endpoint (`http://127.0.0.1:PORT/...` or `http://localhost:PORT/...`)
+/// OR a secure HTTPS OpenAI-compatible frontier API endpoint (`https://generativelanguage.googleapis.com/v1beta/openai`,
+/// `https://api.openai.com/v1`, `https://openrouter.ai/api/v1`, etc.).
+pub(crate) fn validate_endpoint_url(url: &str) -> Result<String, String> {
     let parsed = reqwest::Url::parse(&normalize_base_url(url))
         .map_err(|e| format!("서버 주소 형식이 올바르지 않습니다: {e}"))?;
-    let local_host = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"));
-    if parsed.scheme() != "http"
-        || !local_host
-        || parsed.port().is_none()
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-    {
-        return Err("로컬 연결은 http://127.0.0.1:포트 또는 http://localhost:포트 주소만 허용합니다.".into());
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("URL 안에 아이디/비밀번호를 직접 넣을 수 없습니다. API 키 입력란을 사용해 주세요.".into());
     }
-    Ok(parsed.to_string().trim_end_matches('/').to_string())
+    let local_host = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost"));
+    if parsed.scheme() == "https" && parsed.host_str().is_some() {
+        return Ok(parsed.to_string().trim_end_matches('/').to_string());
+    }
+    if parsed.scheme() == "http" && local_host && parsed.port().is_some() {
+        return Ok(parsed.to_string().trim_end_matches('/').to_string());
+    }
+    Err("로컬(http://127.0.0.1:포트) 또는 HTTPS 프론티어 API(https://...) 주소만 허용합니다.".into())
 }
 
 fn find_cuda_llama_server() -> Option<String> {
@@ -266,16 +304,18 @@ fn find_cuda_llama_server() -> Option<String> {
     None
 }
 
-fn normalize_migrated_model(model: &str) -> String {
+fn normalize_migrated_model(model: &str, base_url: &str) -> String {
     let trimmed = model.trim();
     let lower = trimmed.to_ascii_lowercase();
-    if trimmed.is_empty()
-        || lower.contains("gemini")
-        || lower.contains("gpt-")
-        || lower.contains("claude")
-        || lower.starts_with("models/")
-        || lower.contains("gemma-4-e2b")
-    {
+    if trimmed.is_empty() {
+        return DEFAULT_MODEL.into();
+    }
+    // Preserve frontier cloud models cleanly when using an HTTPS API endpoint!
+    if is_remote_endpoint(base_url) {
+        return trimmed.into();
+    }
+    // Only migrate legacy TTS-only or deprecated 2B local defaults when on local loopback
+    if lower.starts_with("models/gemini") && lower.contains("tts") || lower.contains("gemma-4-e2b") {
         DEFAULT_MODEL.into()
     } else {
         trimmed.into()
@@ -291,12 +331,11 @@ fn read_settings(path: &Path) -> AppSettings {
         .unwrap_or_default();
 
     let mut migrated = false;
-    // Migrate old external/2B settings cleanly into v2 local 4B multimodal defaults
-    if !validate_local_url(&settings.base_url).is_ok() {
+    if validate_endpoint_url(&settings.base_url).is_err() {
         settings.base_url = DEFAULT_BASE_URL.into();
         migrated = true;
     }
-    let normalized_model = normalize_migrated_model(&settings.model);
+    let normalized_model = normalize_migrated_model(&settings.model, &settings.base_url);
     if normalized_model != settings.model {
         settings.model = normalized_model;
         migrated = true;
@@ -476,9 +515,76 @@ fn discover_local_models() -> Vec<LocalModelPreset> {
     let e2b_mmproj = find_hf_cached_gguf("models--unsloth--gemma-4-E2B-it-GGUF", "mmproj")
         .unwrap_or_default();
 
+    let qwen35_model = find_hf_cached_gguf("models--unsloth--Qwen3.5-9B-GGUF", "qwen3.5-9b");
+    let qwen35_mmproj = find_hf_cached_gguf("models--unsloth--Qwen3.5-9B-GGUF", "mmproj");
+
+    presets.push(LocalModelPreset {
+        id: "frontier-gemini-25-flash".into(),
+        label: "Gemini 2.5 Flash (프론티어 API · 권장)".into(),
+        base_url: "https://generativelanguage.googleapis.com/v1beta/openai".into(),
+        is_remote: true,
+        model_path: "gemini-2.5-flash".into(),
+        mmproj_path: String::new(),
+        lora_path: String::new(),
+        supports_vision: true,
+        supports_audio: false,
+        kv_cache_verified: true,
+        vram_mib: 0,
+        recommended: true,
+        note: "프론티어 비전·도구·복선 추론 · Google AI Studio API 키 입력 필요 (로컬 VRAM 0GB)".into(),
+    });
+    presets.push(LocalModelPreset {
+        id: "frontier-gemini-25-pro".into(),
+        label: "Gemini 2.5 Pro (프론티어 API · 고정밀)".into(),
+        base_url: "https://generativelanguage.googleapis.com/v1beta/openai".into(),
+        is_remote: true,
+        model_path: "gemini-2.5-pro".into(),
+        mmproj_path: String::new(),
+        lora_path: String::new(),
+        supports_vision: true,
+        supports_audio: false,
+        kv_cache_verified: true,
+        vram_mib: 0,
+        recommended: false,
+        note: "복잡한 서사·교차편집·코드/화면 정밀 추론용 프론티어 모델".into(),
+    });
+    presets.push(LocalModelPreset {
+        id: "frontier-openai-gpt41".into(),
+        label: "GPT-4.1 (OpenAI 프론티어 API)".into(),
+        base_url: "https://api.openai.com/v1".into(),
+        is_remote: true,
+        model_path: "gpt-4.1".into(),
+        mmproj_path: String::new(),
+        lora_path: String::new(),
+        supports_vision: true,
+        supports_audio: false,
+        kv_cache_verified: true,
+        vram_mib: 0,
+        recommended: false,
+        note: "OpenAI 공식 비전·도구 호출 API · OpenAI API 키 입력 필요".into(),
+    });
+    if let (Some(qm), Some(qp)) = (qwen35_model, qwen35_mmproj) {
+        presets.push(LocalModelPreset {
+            id: "local-qwen35-9b".into(),
+            label: "Qwen 3.5 9B (로컬 Q4_K_M · 8GB 최상위)".into(),
+            base_url: DEFAULT_BASE_URL.into(),
+            is_remote: false,
+            model_path: qm,
+            mmproj_path: qp,
+            lora_path: String::new(),
+            supports_vision: true,
+            supports_audio: false,
+            kv_cache_verified: true,
+            vram_mib: 6150,
+            recommended: false,
+            note: "로컬 8GB 최고 비전·복선 이해 (30 tok/s, VRAM 6.1GB, Whisper 병행)".into(),
+        });
+    }
     presets.push(LocalModelPreset {
         id: "gemma4-e4b-base".into(),
-        label: "Gemma 4 E4B (Q4_K_M · 기본 권장)".into(),
+        label: "Gemma 4 E4B (로컬 Q4_K_M · 고속)".into(),
+        base_url: DEFAULT_BASE_URL.into(),
+        is_remote: false,
         model_path: DEFAULT_MODEL.into(),
         mmproj_path: String::new(),
         lora_path: String::new(),
@@ -486,8 +592,8 @@ fn discover_local_models() -> Vec<LocalModelPreset> {
         supports_audio: true,
         kv_cache_verified: true,
         vram_mib: 4820,
-        recommended: true,
-        note: "한국어 비전·반말·KV캐시 실측 1위 (55 tok/s, VRAM 4.8GB)".into(),
+        recommended: false,
+        note: "로컬 고속·네이티브 원음·도구 7/7 통과 (55 tok/s, VRAM 4.8GB)".into(),
     });
 
     if let Ok(home) = std::env::var("USERPROFILE") {
@@ -497,6 +603,8 @@ fn discover_local_models() -> Vec<LocalModelPreset> {
             presets.push(LocalModelPreset {
                 id: "duduairi-gemma4-v5".into(),
                 label: "DuduAIRI Gemma 4 E4B v5 (커스텀 병합)".into(),
+                base_url: DEFAULT_BASE_URL.into(),
+                is_remote: false,
                 model_path: dudu_v5.to_string_lossy().into_owned(),
                 mmproj_path: e4b_mmproj.clone(),
                 lora_path: String::new(),
@@ -512,6 +620,8 @@ fn discover_local_models() -> Vec<LocalModelPreset> {
             presets.push(LocalModelPreset {
                 id: "gemma4-e2b".into(),
                 label: "Gemma 4 E2B (Q4_K_M · 초경량 고속)".into(),
+                base_url: DEFAULT_BASE_URL.into(),
+                is_remote: false,
                 model_path: "unsloth/gemma-4-E2B-it-GGUF:Q4_K_M".into(),
                 mmproj_path: String::new(),
                 lora_path: String::new(),
@@ -533,6 +643,8 @@ fn discover_local_models() -> Vec<LocalModelPreset> {
             presets.push(LocalModelPreset {
                 id: "mage-vl-008".into(),
                 label: "Mage-VL V008_3 (008 · 비전 특화)".into(),
+                base_url: DEFAULT_BASE_URL.into(),
+                is_remote: false,
                 model_path: mage_m.to_string_lossy().into_owned(),
                 mmproj_path: mage_p.to_string_lossy().into_owned(),
                 lora_path: String::new(),
@@ -554,6 +666,8 @@ fn discover_local_models() -> Vec<LocalModelPreset> {
             presets.push(LocalModelPreset {
                 id: "lfm3-omni-007".into(),
                 label: "LFM3-Omni 2B (007 · 참고용)".into(),
+                base_url: DEFAULT_BASE_URL.into(),
+                is_remote: false,
                 model_path: lfm3_m.to_string_lossy().into_owned(),
                 mmproj_path: lfm3_p.to_string_lossy().into_owned(),
                 lora_path: String::new(),
@@ -575,12 +689,19 @@ async fn get_system_diagnostics(
     state: State<'_, AppState>,
 ) -> Result<SystemDiagnostics, String> {
     let settings = state.settings.read().unwrap().clone();
-    let server_running = {
+    let is_remote = is_remote_endpoint(&settings.base_url);
+    let server_running = if is_remote {
+        true
+    } else {
         let mut owned = state.server_child.lock().unwrap();
         matches!(owned.as_mut().map(Child::try_wait), Some(Ok(None)))
     };
-    let mmproj_resolved = resolve_mmproj_for_model(&settings)
-        .unwrap_or_else(|| if Path::new(&settings.model).is_file() { "없음".into() } else { "HF 자동 포함".into() });
+    let mmproj_resolved = if is_remote {
+        "프론티어 클라우드 API".into()
+    } else {
+        resolve_mmproj_for_model(&settings)
+            .unwrap_or_else(|| if Path::new(&settings.model).is_file() { "없음".into() } else { "HF 자동 포함".into() })
+    };
     let whisper_ready = app
         .path()
         .resource_dir()
@@ -639,8 +760,11 @@ fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<Ap
     } else {
         "casual".to_string()
     };
+    let validated_url = validate_endpoint_url(&settings.base_url)?;
+    let remote = is_remote_endpoint(&validated_url);
     let normalized = AppSettings {
-        base_url: validate_local_url(&settings.base_url)?,
+        base_url: validated_url,
+        api_key: settings.api_key.trim().to_string(),
         model: settings.model.trim().to_string(),
         mmproj_path: settings.mmproj_path.trim().to_string(),
         server_executable: settings.server_executable.trim().to_string(),
@@ -655,10 +779,16 @@ fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<Ap
         voice_enabled: settings.voice_enabled,
         companion_tone: tone,
         proactive_enabled: settings.proactive_enabled,
+        beat_observer_enabled: settings.beat_observer_enabled,
+        video_chatter_enabled: settings.video_chatter_enabled,
+        audit_replay_enabled: settings.audit_replay_enabled,
         always_on_top: settings.always_on_top,
     };
-    if normalized.model.is_empty() || normalized.server_executable.is_empty() {
-        return Err("모델 ID와 llama-server.exe 경로를 입력해 주세요.".into());
+    if normalized.model.is_empty() {
+        return Err("모델 ID 또는 로컬 GGUF 경로를 입력해 주세요.".into());
+    }
+    if !remote && normalized.server_executable.is_empty() {
+        return Err("로컬 모드에서는 llama-server.exe 경로를 입력해 주세요.".into());
     }
     if let Some(parent) = state.settings_path.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -703,6 +833,9 @@ fn server_status(state: State<'_, AppState>) -> bool {
 #[tauri::command]
 async fn start_local_server(state: State<'_, AppState>) -> Result<bool, String> {
     let settings = state.settings.read().unwrap().clone();
+    if is_remote_endpoint(&settings.base_url) {
+        return Ok(false);
+    }
     let models_url = format!("{}/models", normalize_base_url(&settings.base_url));
     if let Ok(resp) = state
         .client
@@ -775,16 +908,28 @@ fn stop_local_server(state: State<'_, AppState>) -> Result<bool, String> {
 #[tauri::command]
 async fn check_connection(state: State<'_, AppState>) -> Result<Vec<String>, String> {
     let settings = state.settings.read().unwrap().clone();
+    let remote = is_remote_endpoint(&settings.base_url);
+    if remote && settings.api_key.trim().is_empty() {
+        return Err("프론티어 API 키가 비어 있습니다. 설정에서 API 키를 입력해 주세요.".into());
+    }
     let url = format!("{}/models", normalize_base_url(&settings.base_url));
-    let resp = state
-        .client
-        .get(&url)
-        .timeout(std::time::Duration::from_secs(5))
+    let mut req = state.client.get(&url).timeout(std::time::Duration::from_secs(8));
+    if !settings.api_key.trim().is_empty() {
+        req = req.bearer_auth(settings.api_key.trim());
+    }
+    let resp = req
         .send()
         .await
-        .map_err(|e| format!("로컬 모델 서버 연결 실패: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("모델 목록 조회 실패 ({})", resp.status()));
+        .map_err(|e| format!("모델 서버 연결 실패: {e}"))?;
+    let status = resp.status();
+    if status.as_u16() == 401 || status.as_u16() == 403 {
+        return Err(format!("API 인증 실패 ({status}): API 키를 확인해 주세요."));
+    }
+    if !status.is_success() {
+        if remote && !settings.model.trim().is_empty() && (status.as_u16() == 404 || status.as_u16() == 405) {
+            return Ok(vec![settings.model]);
+        }
+        return Err(format!("모델 목록 조회 실패 ({status})"));
     }
     let list: ModelList = resp.json().await.map_err(|e| e.to_string())?;
     let models: Vec<String> = list
@@ -795,6 +940,9 @@ async fn check_connection(state: State<'_, AppState>) -> Result<Vec<String>, Str
         .filter_map(|m| m.id.or(m.name))
         .collect();
     if models.is_empty() {
+        if remote && !settings.model.trim().is_empty() {
+            return Ok(vec![settings.model]);
+        }
         return Err("사용 가능한 모델을 찾지 못했습니다.".into());
     }
     Ok(models)
@@ -805,6 +953,8 @@ fn main() {
         .manage(app_audio::AppAudio::default())
         .manage(os_sensing::OsSensingState::default())
         .manage(visual_sensing::VisualSensingState::default())
+        .manage(desktop_observer::DesktopObserverState::default())
+        .manage(action_controller::ActionControllerState::default())
         .manage(v2_brain::BrainSlot::default())
         .setup(|app| {
             app_audio::current_unix_ms();
@@ -823,6 +973,10 @@ fn main() {
             app.manage(AppState {
                 settings: Arc::new(RwLock::new(settings)),
                 client: Client::builder()
+                    .no_proxy()
+                    .tcp_nodelay(true)
+                    .pool_max_idle_per_host(4)
+                    .pool_idle_timeout(std::time::Duration::from_secs(90))
                     .timeout(std::time::Duration::from_secs(120))
                     .build()?,
                 settings_path,
@@ -841,15 +995,26 @@ fn main() {
             app_audio::start_app_audio,
             app_audio::app_transcript,
             app_audio::stop_app_audio,
+            app_audio::app_audio_mark_seek,
             app_audio::live_audio_status,
             os_sensing::poll_os_media_state,
             visual_sensing::v2_start_visual_stream,
             visual_sensing::v2_stop_visual_stream,
             visual_sensing::v2_poll_visual_summary,
             visual_sensing::v2_set_manual_crop,
+            visual_sensing::v2_sync_playback_clock,
             visual_sensing::v2_reset_visual_sensing,
+            desktop_observer::desktop_set_permitted_targets,
+            desktop_observer::desktop_set_video_window,
+            desktop_observer::desktop_poll_snapshot,
+            action_controller::action_request_approval,
+            action_controller::action_execute_approved,
             v2_brain::v2_chat_stream,
+            v2_brain::v2_observe_beat,
             v2_brain::v2_proactive_check,
+            v2_brain::v2_desktop_propose_help,
+            v2_brain::v2_action_verify_explain,
+            v2_brain::v2_verify_image_pipeline,
             v2_brain::v2_clear_media_cache,
             v2_brain::v2_abort_background,
             v2_brain::v2_cancel_brain,
@@ -884,27 +1049,48 @@ mod tests {
     }
 
     #[test]
-    fn validates_local_loopback_urls_strictly() {
+    fn validates_local_and_https_frontier_urls_strictly() {
         assert_eq!(
-            validate_local_url("http://127.0.0.1:9931/v1/").unwrap(),
+            validate_endpoint_url("http://127.0.0.1:9931/v1/").unwrap(),
             "http://127.0.0.1:9931/v1"
         );
-        assert!(validate_local_url("https://api.openai.com/v1").is_err());
-        assert!(validate_local_url("http://127.0.0.1/v1").is_err());
+        assert_eq!(
+            validate_endpoint_url("https://generativelanguage.googleapis.com/v1beta/openai/").unwrap(),
+            "https://generativelanguage.googleapis.com/v1beta/openai"
+        );
+        assert_eq!(
+            validate_endpoint_url("https://api.openai.com/v1").unwrap(),
+            "https://api.openai.com/v1"
+        );
+        // Plain HTTP to remote host or URL-embedded credentials remain strictly blocked
+        assert!(validate_endpoint_url("http://api.openai.com/v1").is_err());
+        assert!(validate_endpoint_url("http://127.0.0.1/v1").is_err());
+        assert!(validate_endpoint_url("https://user:pass@api.openai.com/v1").is_err());
     }
 
     #[test]
-    fn migrates_legacy_gemini_and_2b_models_to_local_4b_default() {
+    fn preserves_frontier_models_on_https_and_migrates_legacy_2b_local() {
         assert_eq!(
-            normalize_migrated_model("models/gemini-2.5-flash-preview-tts"),
+            normalize_migrated_model(
+                "gemini-2.5-flash",
+                "https://generativelanguage.googleapis.com/v1beta/openai"
+            ),
+            "gemini-2.5-flash"
+        );
+        assert_eq!(
+            normalize_migrated_model("gpt-4.1", "https://api.openai.com/v1"),
+            "gpt-4.1"
+        );
+        assert_eq!(
+            normalize_migrated_model("models/gemini-2.5-flash-preview-tts", DEFAULT_BASE_URL),
             DEFAULT_MODEL
         );
         assert_eq!(
-            normalize_migrated_model("unsloth/gemma-4-E2B-it-GGUF:Q4_K_M"),
+            normalize_migrated_model("unsloth/gemma-4-E2B-it-GGUF:Q4_K_M", DEFAULT_BASE_URL),
             DEFAULT_MODEL
         );
         assert_eq!(
-            normalize_migrated_model("unsloth/gemma-4-E4B-it-GGUF:Q4_K_M"),
+            normalize_migrated_model("unsloth/gemma-4-E4B-it-GGUF:Q4_K_M", DEFAULT_BASE_URL),
             "unsloth/gemma-4-E4B-it-GGUF:Q4_K_M"
         );
     }

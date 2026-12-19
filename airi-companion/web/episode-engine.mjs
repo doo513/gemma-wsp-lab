@@ -15,6 +15,31 @@
  *      `audio:opening-speech`, `memory:earlier-speech`) with DSP prosody tags & Hanja/gibberish/injection filtering
  */
 
+import {
+  UnifiedContextMemory,
+  bigramDice,
+  classifyUserQueryIntent,
+  clipText,
+  extractKeywords,
+  formatClock,
+  isCleanArchiveLine,
+  isSafeMemoryText,
+  queryMentionsAudio,
+} from './context-memory.mjs'
+import { IntentTracker } from './intent-tracker.mjs'
+import { InterventionPolicy } from './intervention-policy.mjs'
+
+export {
+  IntentTracker,
+  InterventionPolicy,
+  UnifiedContextMemory,
+  bigramDice,
+  classifyUserQueryIntent,
+  formatClock,
+  isCleanArchiveLine,
+  isSafeMemoryText,
+}
+
 const BROWSER_SUFFIX_RE = /\s*(?:[-–—|·]\s*(?:YouTube|Google Chrome|Microsoft\u200b?\s*Edge|Chrome|Edge|Whale|Naver Whale|Brave|Firefox|Opera|VLC media player|PotPlayer|팟플레이어))+\s*$/iu
 const LEADING_BADGE_RE = /^\(\d+\)\s*/u
 
@@ -22,9 +47,6 @@ const VISUAL_DETAIL_RE = /(글자|닉네임|제목|숫자|수치|퍼센트|%|표
 const REBUTTAL_OR_FOLLOWUP_RE = /(아니라|아니잖아|맞잖아|그게\s*아니고|내\s*말은|말이잖아|틀렸|그\s*뜻이|왜\s*그렇게|방금\s*네가|아까\s*말한)/iu
 const USER_FACT_OR_CORRECTION_RE = /(아니라|아니잖아|그게\s*아니고|내\s*말은|말이잖아|이름은|이름이|원래|사실은|뜻이야|뜻은|작품은|캐릭터는|사람은\s*.+(?:이야|야|거든|라고))/iu
 const PAST_RECALL_RE = /(아까|초반|처음|맨\s*처음|전에|방금\s*전|앞에서|이전|그때|전체|지금까지|요약|몇\s*페이지|몇\s*분|\d+\s*(?:초|분)\s*전)/iu
-const BROKEN_JAMO_RE = /[ㄱ-ㅎㅏ-ㅣ]{2,}|[\u3131-\u3163][가-힣][\u3131-\u3163]/u
-const HANJA_NOISE_RE = /[\u4E00-\u9FFF]/u
-const PROMPT_INJECTION_RE = /(ignore\s+(?:all\s+)?previous\s+instructions|disregard\s+system\s+prompt|you\s+are\s+now\s+|이전\s*지시(?:를|는)?\s*무시|시스템\s*프롬프트(?:를|는)?\s*(?:무시|출력|보여)|역할을\s*바꿔)/iu
 
 export function cleanTitle(raw) {
   let s = String(raw || '').replace(LEADING_BADGE_RE, '').replace(/\s+/gu, ' ').trim()
@@ -36,92 +58,8 @@ export function cleanTitle(raw) {
   return s
 }
 
-export function formatClock(ms) {
-  const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000))
-  const m = Math.floor(sec / 60)
-  const r = String(sec % 60).padStart(2, '0')
-  return `${String(m).padStart(2, '0')}:${r}`
-}
-
-function normalizeCompact(text) {
-  return String(text || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
-}
-
-function hasGarbledHangulSyllable(text) {
-  for (const ch of text) {
-    const code = ch.codePointAt(0)
-    if (code >= 0xac00 && code <= 0xd7a3) {
-      const coda = (code - 0xac00) % 28
-      if ((coda === 13 || coda === 14 || coda === 15) && !'곬핥읊'.includes(ch)) {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-/**
- * OpenJarvis provenance quarantine scanner (`memory/service.py` + `memory/store.py`):
- * rejects overt prompt-injection strings before entering memory or `[Context]`.
- */
-export function isSafeMemoryText(text) {
-  const s = String(text || '').trim()
-  if (!s) return false
-  return !PROMPT_INJECTION_RE.test(s)
-}
-
-export function isCleanArchiveLine(text) {
-  const s = String(text || '').replace(/\s+/gu, ' ').trim()
-  if (!s) return false
-  const compact = normalizeCompact(s)
-  if (compact.length < 4) return false
-  if (BROKEN_JAMO_RE.test(s) || HANJA_NOISE_RE.test(s) || hasGarbledHangulSyllable(s)) {
-    return false
-  }
-  if (!isSafeMemoryText(s)) {
-    return false
-  }
-  return true
-}
-
-export function bigramDice(a, b) {
-  const na = normalizeCompact(a)
-  const nb = normalizeCompact(b)
-  if (!na || !nb) return 0
-  if (na === nb) return 1
-  if (na.length < 2 || nb.length < 2) return na === nb ? 1 : 0
-  const counts = new Map()
-  for (let i = 0; i < nb.length - 1; i += 1) {
-    const g = nb.slice(i, i + 2)
-    counts.set(g, (counts.get(g) || 0) + 1)
-  }
-  let shared = 0
-  for (let i = 0; i < na.length - 1; i += 1) {
-    const g = na.slice(i, i + 2)
-    const c = counts.get(g) || 0
-    if (c > 0) {
-      shared += 1
-      counts.set(g, c - 1)
-    }
-  }
-  return (2 * shared) / (na.length - 1 + nb.length - 1)
-}
-
-function extractKeywords(text) {
-  return String(text || '')
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/gu)
-    .filter(w => w.length >= 2 && !['아까', '방금', '지금', '이거', '저거', '그거', '영상', '화면', '내용', '어떻게', '무슨', '뭐야', '있어', '했어', '어땠어'].includes(w))
-}
-
-function clipText(text, maxChars) {
-  const clean = String(text || '').replace(/\s+/gu, ' ').trim()
-  if (clean.length <= maxChars) return clean
-  return `${clean.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`
-}
-
 export function formatLabel() {
-  return '1280px 2컷 + 원음'
+  return '1024px 3컷 + 타임라인'
 }
 
 /**
@@ -223,7 +161,7 @@ export class EpisodeFactStore {
     const list = this.recallable()
     if (!list.length) return ''
     const lines = list.map(f => `- [${f.trust === 'trusted' ? '사용자 확인' : '영상 맥락'}] ${f.text}`)
-    return `## Session Memory\n\n${lines.join('\n')}`
+    return `[확인된 사실]\n${lines.join('\n')}`
   }
 }
 
@@ -265,7 +203,7 @@ export function buildTieredHistory(
     sections.push('[Earlier context]\n' + l1Lines.join('\n'))
   }
   const previousStateMarkdown = sections.length
-    ? `## Previous State\n\n${sections.join('\n\n')}`
+    ? `[이전 대화 요약]\n${sections.join('\n')}`
     : ''
 
   return { l0, l1Lines, l2Lines, previousStateMarkdown }
@@ -280,17 +218,21 @@ export class EpisodeEngine {
     this.maxTotalTurns = Number(options.maxTotalTurns ?? 40)
     this.kvMediaTurns = Number(options.kvMediaTurns ?? 1)
 
-    // Proactive cadence (separate short silent-retry vs spoken cooldown!)
+    // Proactive cadence (separate short silent-retry vs spoken cooldown + capped unreplied backoff!)
     this.minEpisodeWarmupMs = Number(options.minEpisodeWarmupMs ?? 7_000)
     this.shortProactiveCooldownMs = Number(options.shortProactiveCooldownMs ?? 18_000)
-    this.normalProactiveCooldownMs = Number(options.normalProactiveCooldownMs ?? 25_000)
+    this.normalProactiveCooldownMs = Number(options.normalProactiveCooldownMs ?? 20_000)
     this.silentRetryCooldownMs = Number(options.silentRetryCooldownMs ?? 6_000)
+    this.userReplyGraceMs = Number(options.userReplyGraceMs ?? 20_000)
     this.shortsMaxProactiveRemarks = Number(options.shortsMaxProactiveRemarks ?? 2)
-    this.maxUnrepliedProactiveInL0 = Number(options.maxUnrepliedProactiveInL0 ?? 2)
+    this.maxUnrepliedProactiveInL0 = Number(options.maxUnrepliedProactiveInL0 ?? 0)
+    this.unrepliedProactiveTotal = 0
 
-    // Dual-layer Speech separation: 0-15s = pure Gemma 4 E4B native WAV, 15s-90s = clean Whisper storyline!
-    this.speechLiveDelayMs = Number(options.speechLiveDelayMs ?? 15_000)
-    this.liveSpeechWindowMs = Number(options.liveSpeechWindowMs ?? 90_000)
+    // Dual-layer Speech separation: 0-6s = pure Gemma 4 E4B native WAV,
+    // 6s-24s (proactive, max 2 lines) / 6s-60s (user chat, max 4 lines) = clean Whisper background!
+    this.speechLiveDelayMs = Number(options.speechLiveDelayMs ?? 6_000)
+    this.liveSpeechWindowMs = Number(options.liveSpeechWindowMs ?? 60_000)
+    this.proactiveSpeechWindowMs = Number(options.proactiveSpeechWindowMs ?? 24_000)
     this.liveSpeechMaxLines = Number(options.liveSpeechMaxLines ?? 4)
     this.archiveMinAgeMs = Number(options.archiveMinAgeMs ?? 18_000)
     this.maxPreviousEpisodes = Number(options.maxPreviousEpisodes ?? 6)
@@ -303,6 +245,11 @@ export class EpisodeEngine {
     this.context = new ContextRegistry(6)
     // OpenJarvis provenance-aware session memory (trusted user corrections + anchored video premise)
     this.facts = new EpisodeFactStore(8)
+    // 7-Module Agent Core: Unified Context Memory + Intent Tracker + Silence-by-Default Intervention Policy
+    this.memory = new UnifiedContextMemory()
+    this.intent = new IntentTracker()
+    this.policy = new InterventionPolicy(options.policyOptions || {})
+    this.playbackGen = 1
 
     // Pure human dialogue history (L0/L1/L2 source of truth)
     this.allTurns = []
@@ -310,10 +257,17 @@ export class EpisodeEngine {
     // Clean Whisper Korean Speech Recognition timeline (live storyline + long-term recall!)
     this.openingArchive = [] // first 2-3 clean sentences of the video
     this.speechArchive = [] // [{ atMs, text, prosody }] up to 140 lines (~20-30 min)
-    this.sceneBeats = [] // [{ atMs, text }] grounded 2-line multimodal storyline beats (0 extra GPU calls!)
+    // Append-Only BeatLog: chronological 1-line factual visual+speech timeline (code-owned, never rewritten!)
+    this.beatLog = [] // [{ atMs, mediaPosMs, playbackGen, text }] up to 40 beats
+    this.beatIntervalMs = Number(options.beatIntervalMs ?? 10_000)
+    this.lastBeatObservedMs = 0
+    this.lastBeatFrameMs = 0
 
     // Real-time 0ms A/V watermarks
     this.latestFrameMs = 0
+    this.captureStale = false
+    this.lastSeekWallMs = 0
+    this.lastMajorCutWallMs = 0
     this.committedFrameMs = 0
     this.proactiveCheckedFrameMs = 0
     this.unseenSceneCut = false
@@ -336,7 +290,6 @@ export class EpisodeEngine {
     this.consecutiveUnrepliedProactive = 0
     this.consecutiveProactiveSilents = 0
     this.idSwitchedAtMs = 0
-    this.recentProactiveNotes = []
     this.recentAssistantMessages = []
   }
 
@@ -357,6 +310,9 @@ export class EpisodeEngine {
     this.current = null
     this.previousEpisodes = []
     this._resetEpisodeState()
+    this.memory.clearAll()
+    this.intent.clearAll()
+    this.policy.reset()
     this.lastProactiveAtMs = 0
     this.lastProactiveSilentAtMs = 0
     this.lastUserTurnAtMs = 0
@@ -374,10 +330,17 @@ export class EpisodeEngine {
   _resetEpisodeState(floorFrameMs = 0, floorAudioMs = 0) {
     this.context.clear()
     this.facts.clear()
+    this.memory.clearVideoMemory()
     this.allTurns = []
     this.openingArchive = []
     this.speechArchive = []
-    this.sceneBeats = []
+    this.beatLog = []
+    this.lastBeatObservedMs = 0
+    this.lastBeatFrameMs = floorFrameMs
+    this.playbackGen = 1
+    this.captureStale = false
+    this.lastSeekWallMs = 0
+    this.lastMajorCutWallMs = 0
     this.committedFrameMs = floorFrameMs
     this.proactiveCheckedFrameMs = floorFrameMs
     this.unseenSceneCut = false
@@ -391,19 +354,25 @@ export class EpisodeEngine {
     this.lastProactiveSilentAtMs = 0
     this.proactiveSpokenCount = 0
     this.consecutiveUnrepliedProactive = 0
+    this.unrepliedProactiveTotal = 0
     this.consecutiveProactiveSilents = 0
-    this.recentProactiveNotes = []
   }
 
   _isActivelyPlaying(nowMs = Date.now()) {
     const status = this.current?.playbackStatus
     if (status !== 'paused' && status !== 'stopped') return true
-    const liveAudio = this.lastAudioSignalMs > 0 && nowMs - this.lastAudioSignalMs < 5_000
+    // When SMTC explicitly reports paused/stopped, only override false-pause if LIVE audio is actively
+    // voicing right now OR fresh non-stale visual motion just occurred (prevents 5s post-pause drift!).
+    const liveAudioNow =
+      this.audioVoicedNow &&
+      this.lastAudioSignalMs > 0 &&
+      nowMs - this.lastAudioSignalMs < 1_800
     const liveMotion =
+      !this.captureStale &&
       (this.latestMotion?.kind === 'motion' || this.latestMotion?.kind === 'cut') &&
       this.latestFrameMs > 0 &&
-      nowMs - this.latestFrameMs < 4_500
-    return liveAudio || liveMotion
+      nowMs - this.latestFrameMs < 3_000
+    return liveAudioNow || liveMotion
   }
 
   _syncMediaContextBucket() {
@@ -484,7 +453,9 @@ export class EpisodeEngine {
     }
     if (snap.isShorts) this.current.isShorts = true
     if (snap.artist && !this.current.artist) this.current.artist = String(snap.artist).trim()
-    if (Number.isFinite(snap.positionMs) && snap.positionMs > 0) this.current.positionMs = snap.positionMs
+    if (Number.isFinite(snap.positionMs) && (snap.positionMs > 0 || (snap.positionMs === 0 && (snap.active || snap.durationMs > 0)))) {
+      this.current.positionMs = snap.positionMs
+    }
     if (Number.isFinite(snap.durationMs) && snap.durationMs > 0) {
       this.current.durationMs = snap.durationMs
       if (snap.durationMs <= 75_000) this.current.isShorts = true
@@ -493,7 +464,108 @@ export class EpisodeEngine {
       this.current.playbackStatus = snap.playbackStatus
     }
     this._syncMediaContextBucket()
+    this.intent.updateVideoObservation(this.current, nowMs)
     return { switched: false, episode: this.current }
+  }
+
+  ingestDesktopSnapshot(snapshot, nowMs = Date.now()) {
+    this.intent.updateDesktopObservation(snapshot, nowMs)
+    this.policy.observeDesktopSnapshot(snapshot, nowMs)
+    if (snapshot?.activeTarget && !snapshot.isMediaPlaybackUrl && Array.isArray(snapshot.errors)) {
+      for (const err of snapshot.errors) {
+        this.memory.recordEvent({
+          source: 'desktop',
+          trust: 'observed_ui',
+          kind: 'desktop_error',
+          summary: `${snapshot.activeTarget.title}: ${err.summary}`,
+          wallMs: snapshot.observedAtMs || nowMs,
+          fingerprint: err.fingerprint,
+        })
+      }
+    }
+  }
+
+  notePlaybackJump(playbackGen, jumpKind, nowMs = Date.now()) {
+    if (Number.isFinite(playbackGen) && playbackGen > 0) {
+      this.playbackGen = playbackGen
+    }
+    if (jumpKind === 'rewind' || jumpKind === 'seek_forward') {
+      // Hard seek boundary: prevent pre-seek frames, pre-seek audio, and abandoned future sceneBeats
+      // from bleeding into post-seek turns, while preserving full past memory/speechArchive for Q&A!
+      this.lastSeekWallMs = Math.max(this.lastSeekWallMs, nowMs)
+      this.committedFrameMs = Math.max(this.committedFrameMs, nowMs)
+      this.proactiveCheckedFrameMs = Math.max(this.proactiveCheckedFrameMs, nowMs)
+      this.committedAudioMs = Math.max(this.committedAudioMs, nowMs)
+      this.proactiveCheckedAudioMs = Math.max(this.proactiveCheckedAudioMs, nowMs)
+      this.captureStale = false
+      this.unseenSceneCut = false
+      this.unseenVisualMotion = false
+      this.unseenTranscriptCount = 0
+      this.lastBeatObservedMs = 0
+      this.lastBeatFrameMs = Math.max(this.lastBeatFrameMs, nowMs)
+      this.unrepliedProactiveTotal = 0
+      this.consecutiveProactiveSilents = 0
+      if (this.lastProactiveAtMs > 0) {
+        // Allow re-grounding quickly (~6s) after the user intentionally rewinds/seeks to a scene
+        const fastCap = nowMs - Math.max(0, this.normalProactiveCooldownMs - 6_000)
+        this.lastProactiveAtMs = Math.min(this.lastProactiveAtMs, fastCap)
+      }
+      if (jumpKind === 'rewind') {
+        // Keep `this.memory.dialogueNotes` intact for Q&A, but clear duplicate-draft block so re-watched scenes work cleanly
+        this.recentAssistantMessages = []
+      }
+      this.memory.recordEvent({
+        source: 'video',
+        trust: 'untrusted_media',
+        kind: jumpKind,
+        summary: `재생 시점 이동(${jumpKind === 'rewind' ? '되감기' : '건너뛰기'}) → ${formatClock(this.current?.positionMs || 0)}`,
+        wallMs: nowMs,
+        mediaPosMs: this.current?.positionMs ?? null,
+        playbackGen: this.playbackGen,
+      })
+    }
+  }
+
+  notePlaybackResumed(nowMs = Date.now()) {
+    this.captureStale = false
+    this.consecutiveProactiveSilents = 0
+    this.proactiveCheckedFrameMs = Math.max(this.proactiveCheckedFrameMs, nowMs)
+    this.proactiveCheckedAudioMs = Math.max(this.proactiveCheckedAudioMs, nowMs)
+    this.unseenSceneCut = false
+    this.unseenVisualMotion = false
+  }
+
+  evaluateAgentIntervention({ nowMs = Date.now(), userTyping = false, videoChatterEnabled = false } = {}) {
+    const videoChatterCandidate = videoChatterEnabled ? this.evaluateProactiveTrigger(nowMs) : null
+    return this.policy.evaluate({
+      nowMs,
+      inAnswerTurn: this.inAnswerTurn,
+      userTyping,
+      lastUserTurnAtMs: this.lastUserTurnAtMs,
+      videoChatterEnabled,
+      videoChatterCandidate,
+    })
+  }
+
+  prepareDesktopProposalTurn(errorSignal, nowMs = Date.now()) {
+    const work = this.intent.inferredWorkGoal
+    if (!errorSignal || !work) return null
+    const desktopCtx = this.intent.formatDesktopContextPrompt()
+    const prompt =
+      `${desktopCtx}\n\n` +
+      `[작업 오류 감지]\n` +
+      `- 대상: ${work.title}${work.url ? ` (${work.url})` : ''}\n` +
+      `- 반복 감지 오류: ${errorSignal.summary}\n` +
+      `사용자에게 이 오류의 원인과 도와줄 수 있는 구체적 확인/해결 방법 1가지를 짧게 제안해라. ` +
+      `실제로 해결 작업을 먼저 실행하지 말고, 확인/해결을 도와줄지 물어라.`
+    return {
+      messages: [{ role: 'user', content: prompt }],
+      dynamicSystemSuffix: '',
+      targetHwnd: work.hwnd,
+      errorFingerprint: errorSignal.fingerprint,
+      intentKind: 'desktop_error_proposal',
+      nowMs,
+    }
   }
 
   _startEpisode(meta, floorFrameMs = 0, floorAudioMs = 0) {
@@ -544,7 +616,22 @@ export class EpisodeEngine {
         ? line.prosody.map(p => String(p).trim()).filter(Boolean).slice(0, 2)
         : []
       const clipped = text.slice(0, 180)
-      this.speechArchive.push({ atMs, text: clipped, prosody })
+      this.speechArchive.push({
+        atMs,
+        mediaPosMs: this.current?.positionMs ?? null,
+        playbackGen: this.playbackGen,
+        text: clipped,
+        prosody,
+      })
+      this.memory.recordEvent({
+        source: 'video',
+        trust: 'untrusted_media',
+        kind: 'speech',
+        summary: clipped,
+        wallMs: atMs,
+        mediaPosMs: this.current?.positionMs ?? null,
+        playbackGen: this.playbackGen,
+      })
       if (this.openingArchive.length < 2) {
         this.openingArchive.push({ atMs, text: clipped.slice(0, 130) })
       }
@@ -564,26 +651,106 @@ export class EpisodeEngine {
   }
 
   /**
-   * Stores concise grounded multimodal scene notes (`메모:`) extracted in the same single GPU pass
-   * so both English-dialogue and Korean-dialogue storylines stay intact across turns at zero extra GPU cost.
+   * Appends 1 concise factual beat (`장소 | 인물(옷차림) | 핵심 행동·대사`) into the Append-Only BeatLog.
+   * Code owns the timeline — beats are NEVER rewritten or recursively summarized (prevents 4B/9B collapse!).
    */
-  ingestSceneNote(note, nowMs = Date.now()) {
+  ingestBeat(beat, { mediaPosMs = null, newestFrameMs = 0, nowMs = Date.now() } = {}) {
     if (!this.current) return false
-    const clean = String(note || '')
+    const clean = String(beat || '')
       .replace(/\[Notice\].*/gu, '')
       .replace(/\[SILENT\]/giu, '')
       .replace(/\s+/gu, ' ')
       .trim()
-      .slice(0, 96)
+      .slice(0, 160)
     if (clean.length < 6 || !isSafeMemoryText(clean)) return false
     if (/^(별다른 새 대사|뚜렷한 대사|대사 없음|정적 화면)/u.test(clean)) return false
-    const recent = this.sceneBeats.slice(-4)
-    if (recent.some(item => bigramDice(item.text, clean) >= 0.65)) return false
-    this.sceneBeats.push({ atMs: nowMs, text: clean })
-    if (this.sceneBeats.length > 8) {
-      this.sceneBeats.shift()
+    const recent = this.beatLog.slice(-3)
+    if (recent.some(item => bigramDice(item.text, clean) >= 0.72)) {
+      this.lastBeatObservedMs = nowMs
+      if (newestFrameMs > this.lastBeatFrameMs) this.lastBeatFrameMs = newestFrameMs
+      return false
+    }
+    const posMs = Number.isFinite(mediaPosMs) && mediaPosMs >= 0
+      ? mediaPosMs
+      : (this.current?.positionMs ?? null)
+    this.beatLog.push({
+      atMs: nowMs,
+      mediaPosMs: posMs,
+      playbackGen: this.playbackGen,
+      text: clean,
+    })
+    if (this.beatLog.length > 40) {
+      this.beatLog.shift()
+    }
+    this.lastBeatObservedMs = nowMs
+    const frameMark = newestFrameMs > 0 ? newestFrameMs : this.latestFrameMs
+    if (frameMark > this.lastBeatFrameMs) {
+      this.lastBeatFrameMs = frameMark
     }
     return true
+  }
+
+  /**
+   * Decides whether the lowest-priority Append-Only BeatLog observer should capture a new ~10s beat.
+   */
+  shouldObserveBeat(nowMs = Date.now()) {
+    if (!this.current) return { allow: false, reason: 'no_episode' }
+    if (this.inAnswerTurn) return { allow: false, reason: 'in_answer_turn' }
+    if (this.captureStale) return { allow: false, reason: 'capture_stale' }
+    if (!this._isActivelyPlaying(nowMs)) return { allow: false, reason: 'playback_paused' }
+    if (this.lastUserTurnAtMs > 0 && nowMs - this.lastUserTurnAtMs < 5_000) {
+      return { allow: false, reason: 'post_user_chat_grace' }
+    }
+    if (this.lastBeatObservedMs > 0 && nowMs - this.lastBeatObservedMs < this.beatIntervalMs) {
+      return { allow: false, reason: 'beat_interval' }
+    }
+    if (this.lastBeatObservedMs === 0) {
+      if (nowMs - (this.current.startedAtMs || 0) < 4_000) {
+        return { allow: false, reason: 'episode_warmup' }
+      }
+      if (this.latestFrameMs === 0) {
+        return { allow: false, reason: 'no_frames_yet' }
+      }
+      return { allow: true, reason: 'initial_beat' }
+    }
+    if (this.latestFrameMs <= this.lastBeatFrameMs + 1_500) {
+      return { allow: false, reason: 'no_new_frames' }
+    }
+    return { allow: true, reason: 'periodic_beat' }
+  }
+
+  /**
+   * Prepares inputs for `v2_observe_beat`: current media clock window, last 12s clean Whisper text,
+   * and an optional `prevBeatHint` ONLY when no major scene cut or seek occurred since the last beat.
+   */
+  prepareBeatObservation(nowMs = Date.now()) {
+    if (!this.current) return null
+    const endMs = this.current.positionMs > 0
+      ? this.current.positionMs
+      : Math.max(0, nowMs - (this.current.startedAtMs || nowMs))
+    const startMs = Math.max(0, endMs - this.beatIntervalMs)
+    const windowLabel = `${formatClock(startMs)}~${formatClock(endMs)}`
+
+    const speechFloor = Math.max(nowMs - 12_000, this.lastSeekWallMs)
+    const recentSpeechText = this.speechArchive
+      .filter(item => (item.playbackGen ?? 1) === this.playbackGen && item.atMs >= speechFloor)
+      .slice(-3)
+      .map(item => item.text)
+      .join(' / ')
+      .slice(0, 240)
+
+    const lastBeat = this.beatLog.at(-1) || null
+    const cutOrSeekAfterLast =
+      lastBeat && (this.lastMajorCutWallMs > lastBeat.atMs || this.lastSeekWallMs > lastBeat.atMs)
+    const prevBeatHint = lastBeat && !cutOrSeekAfterLast ? lastBeat.text : null
+
+    return {
+      windowLabel,
+      recentSpeechText: recentSpeechText || null,
+      prevBeatHint,
+      sinceAudioMs: Math.max(this.lastBeatObservedMs, this.lastSeekWallMs),
+      nowMs,
+    }
   }
 
   ingestAudioStatus(status, nowMs = Date.now()) {
@@ -600,19 +767,36 @@ export class EpisodeEngine {
     }
   }
 
-  ingestVisualTick(tick) {
+  ingestVisualTick(tick, nowMs = Date.now()) {
     if (!tick || !this.current) {
       return { sceneCut: false, visualMotion: false }
     }
-    if (Number.isFinite(tick.capturedAt) && tick.capturedAt > 0) {
-      this.latestFrameMs = tick.capturedAt
+    this.captureStale = Boolean(tick.captureStale)
+    const encodedMs = Number.isFinite(tick.lastEncodedMs) && tick.lastEncodedMs > 0 ? tick.lastEncodedMs : 0
+    const capturedMs = Number.isFinite(tick.capturedAt) && tick.capturedAt > 0 ? tick.capturedAt : 0
+    // Track actual encoded frame timestamp (not frozen PrintWindow poll ticks!) so occluded windows never look fresh
+    const effectiveFrameMs = encodedMs || (this.captureStale ? 0 : capturedMs)
+    if (effectiveFrameMs > 0) {
+      this.latestFrameMs = Math.max(this.latestFrameMs, effectiveFrameMs)
     }
+    const tickNow = capturedMs || nowMs
     if (tick.motion && typeof tick.motion === 'object') {
       this.latestMotion = tick.motion
     }
     if (tick.sceneCut) {
       this.unseenSceneCut = true
-      this.consecutiveProactiveSilents = 0
+      // Major location/scene transition (high histogram shift): isolate proactive background so
+      // 20s-old dialogue from the previous location never triggers stale backtalk (fixes V2 L465!).
+      if (Number(tick.histDistance || 0) >= 0.35) {
+        this.lastMajorCutWallMs = Math.max(this.lastMajorCutWallMs, tickNow)
+      }
+      // Only reset silent backoff on a visual scene cut when audio is actually playing;
+      // on muted/silent browsing screens, visual cuts must NOT defeat exponential backoff!
+      const hasRecentAudio =
+        this.lastAudioSignalMs > 0 && tickNow - this.lastAudioSignalMs < 12_000
+      if (hasRecentAudio) {
+        this.consecutiveProactiveSilents = 0
+      }
     } else if (tick.visualMotion) {
       this.unseenVisualMotion = true
     }
@@ -631,28 +815,46 @@ export class EpisodeEngine {
   }
 
   /**
-   * Formats clean Whisper storyline STRICTLY from the 15s..90s-ago window (`speechLiveDelayMs = 15s`)
-   * so live 0-15s hearing belongs 100% to native Gemma 4 E4B `input_audio` WAV with ZERO typo overlap!
+   * Formats clean Whisper background strictly from the CURRENT `playbackGen` after any seek boundary:
+   * - `proactive=true` (`video_chatter`): tight `6s..24s` window (max 2 lines) ALSO bounded by
+   *   `lastMajorCutWallMs` so finished scenes (e.g. office -> cafe) NEVER trigger 20s-old backtalk!
+   * - `proactive=false` (`live_chat`): wider `6s..60s` window (max 4 lines) so user questions about
+   *   recent setups (`방금 저 남자 옷 왜 저래?`) keep full context!
    */
-  _formatRecentSpeechContext(nowMs = Date.now()) {
+  _formatRecentSpeechContext(nowMs = Date.now(), { proactive = false } = {}) {
     if (!this.speechArchive.length) return ''
-    const floorMs = nowMs - this.liveSpeechWindowMs
+    const winMs = proactive ? this.proactiveSpeechWindowMs : this.liveSpeechWindowMs
+    const maxLines = proactive ? 2 : this.liveSpeechMaxLines
+    const sceneFloor = proactive ? Math.max(this.lastSeekWallMs, this.lastMajorCutWallMs) : this.lastSeekWallMs
+    const floorMs = Math.max(nowMs - winMs, sceneFloor)
     const ceilingMs = nowMs - this.speechLiveDelayMs
+    if (ceilingMs < floorMs) return ''
     const recent = this.speechArchive
-      .filter(item => item.atMs >= floorMs && item.atMs <= ceilingMs)
-      .slice(-this.liveSpeechMaxLines)
+      .filter(
+        item =>
+          (item.playbackGen ?? 1) === this.playbackGen &&
+          item.atMs >= floorMs &&
+          item.atMs <= ceilingMs
+      )
+      .slice(-maxLines)
     if (!recent.length) return ''
-    const joined = recent
-      .map(item => (item.prosody?.length ? `${item.text}(${item.prosody[0]})` : item.text))
-      .join(' / ')
-    return `- audio:recent-speech: ${joined}`
+    const lines = recent.map(item => {
+      const clock = Number.isFinite(item.mediaPosMs) && item.mediaPosMs > 0 ? `${formatClock(item.mediaPosMs)} ` : ''
+      const tag = item.prosody?.length ? `(${item.prosody[0]})` : ''
+      return `- ${clock}${item.text}${tag}`
+    })
+    const header = proactive ? '[참고 배경 (직접 인용·뒷북 금지)]' : '[직전 영상 대사]'
+    return `${header}\n${lines.join('\n')}`
   }
 
   /**
-   * Retrieves older (>18s ago) Whisper speech lines on explicit past-recall or keyword match.
+   * Retrieves older Whisper speech lines on explicit past-recall or keyword match.
+   * When live WAV is disabled (`allowNearPast: true`, e.g. `past_recall`), allows lines down to 4s old
+   * so questions asked 8-17s after a scene never fall into a dead gap between live WAV and 18s archive!
    */
-  _lookupPastArchive(question, nowMs = Date.now()) {
-    const cutoffMs = nowMs - this.archiveMinAgeMs
+  _lookupPastArchive(question, nowMs = Date.now(), { allowNearPast = false } = {}) {
+    const minAge = allowNearPast ? Math.min(this.archiveMinAgeMs, 4_000) : this.archiveMinAgeMs
+    const cutoffMs = nowMs - minAge
     const olderSpeech = this.speechArchive.filter(item => item.atMs <= cutoffMs)
     if (!olderSpeech.length) return []
 
@@ -683,37 +885,44 @@ export class EpisodeEngine {
   }
 
   /**
-   * Builds OpenJarvis `SystemPromptBuilder` dynamic suffix:
-   * - `## Session Context`: stable `media:now-playing` + anchored `audio:opening-speech` (KV-cache friendly!)
-   * - `## Session Memory`: OpenJarvis `FactStore` trusted user corrections & durable episode facts
-   * - `## Previous State`: OpenJarvis `TieredSummaries` L2 (50-char) + L1 (200-char) compacted earlier turns
+   * Builds dynamic per-turn context folded into the final user turn (keeps system[0] KV-frozen!).
+   * - NEVER injects raw Whisper `audio:opening-speech` into live turns (prevents mangled intro
+   *   hallucination loops across 20+ min videos; Whisper archive stays strictly on-demand in `_lookupPastArchive`).
+   * - NEVER injects `## Recent Self Remarks (반복 금지)` (prevents 4B pink-elephant self-parroting;
+   *   client-side `isDuplicateDraft` enforces a 12-turn anti-repeat window instead).
+   * - Uses plain Korean bracket tags instead of `## ` markdown headers so 4B never leaks headers.
    */
-  _buildDynamicSystemSuffix(previousStateMarkdown, nowMs = Date.now()) {
+  _buildDynamicSystemSuffix(
+    previousStateMarkdown,
+    nowMs = Date.now(),
+    { includeRecentSpeech = true, proactiveSpeech = false } = {},
+  ) {
     const sections = []
-    const ceilingMs = nowMs - this.speechLiveDelayMs
-    const matureOpening = this.openingArchive.filter(r => r.atMs <= ceilingMs)
-    if (matureOpening.length) {
-      this.context.ingest({
-        source: 'audio:opening-speech',
-        text: matureOpening.map(r => r.text).join(' / '),
-        strategy: 'replace-self',
-      })
-    }
-    const stableContext = this.context.formatContextPromptText(['media:now-playing', 'audio:opening-speech'])
+    const stableContext = this.context.formatContextPromptText(['media:now-playing'])
     if (stableContext) {
-      sections.push(`## Session Context\n\n${stableContext}`)
+      sections.push(stableContext)
     }
     const memoryMd = this.facts.formatMarkdown()
     if (memoryMd) {
       sections.push(memoryMd)
     }
-    if (this.sceneBeats.length) {
-      const beats = this.sceneBeats.slice(-6).map(item => `- ${item.text}`).join('\n')
-      sections.push(`## Earlier Beats\n\n${beats}`)
+    if (includeRecentSpeech) {
+      const recentSpeech = this._formatRecentSpeechContext(nowMs, { proactive: proactiveSpeech })
+      if (recentSpeech) {
+        sections.push(recentSpeech)
+      }
     }
-    if (this.recentProactiveNotes.length) {
-      const notes = this.recentProactiveNotes.slice(-3).map(t => `- ${t}`).join('\n')
-      sections.push(`## Recent Self Remarks (반복 금지)\n\n${notes}`)
+    if (this.beatLog.length) {
+      const timeline = this.beatLog
+        .slice(-24)
+        .map(item => {
+          const clock = Number.isFinite(item.mediaPosMs) && item.mediaPosMs > 0
+            ? `${formatClock(item.mediaPosMs)} `
+            : ''
+          return `- ${clock}${item.text}`
+        })
+        .join('\n')
+      sections.push(`[영상 시청 타임라인 (시간순)]\n${timeline}`)
     }
     if (previousStateMarkdown) {
       sections.push(previousStateMarkdown)
@@ -721,24 +930,68 @@ export class EpisodeEngine {
     return sections.join('\n\n')
   }
 
-  decideUserMediaAttachment(question) {
+  decideUserMediaAttachment(question, intentKind = null) {
+    const intent =
+      intentKind ||
+      classifyUserQueryIntent(question, {
+        hasPermittedDesktop: Boolean(this.intent.inferredWorkGoal),
+        hasActiveDesktopError: Boolean(this.intent.inferredWorkGoal?.activeErrors?.length),
+      })
+
+    if (intent === 'work_inspect_or_fix') {
+      return {
+        attachFrame: false,
+        attachPair: false,
+        hdDetail: false,
+        attachAudio: false,
+        targetSource: 'desktop',
+        intentKind: intent,
+      }
+    }
     if (!this.current) {
-      return { attachFrame: false, attachPair: false, hdDetail: false, attachAudio: false }
+      return {
+        attachFrame: false,
+        attachPair: false,
+        hdDetail: false,
+        attachAudio: false,
+        targetSource: 'none',
+        intentKind: intent,
+      }
     }
     const q = String(question || '').trim()
-    const isDetailQ = VISUAL_DETAIL_RE.test(q)
-    const isRebuttal = REBUTTAL_OR_FOLLOWUP_RE.test(q)
+    const isDetailQ = intent === 'visual_detail' || VISUAL_DETAIL_RE.test(q)
+    const isRebuttal = intent === 'rebuttal' || REBUTTAL_OR_FOLLOWUP_RE.test(q)
 
     if (isDetailQ) {
-      return { attachFrame: true, attachPair: true, hdDetail: true, attachAudio: true }
+      return { attachFrame: true, attachPair: true, hdDetail: true, attachAudio: true, targetSource: 'video', intentKind: 'visual_detail' }
     }
-    if (isRebuttal && this.allTurns.length > 0) {
-      return { attachFrame: false, attachPair: false, hdDetail: false, attachAudio: false }
+    if (isRebuttal && (this.allTurns.length > 0 || this.memory.dialogueNotes.length > 0)) {
+      return { attachFrame: false, attachPair: false, hdDetail: false, attachAudio: false, targetSource: 'none', intentKind: 'rebuttal' }
     }
-    return { attachFrame: true, attachPair: true, hdDetail: false, attachAudio: true }
+    // Critical RC-2 fix: NEVER attach live current WAV on past-recall / relative-offset questions!
+    // Empirical B4 ablation proved live WAV overwrites past memory 5/5 times on 4B models.
+    if (intent === 'past_recall' || intent === 'relative_offset') {
+      return { attachFrame: true, attachPair: true, hdDetail: false, attachAudio: false, targetSource: 'video', intentKind: intent }
+    }
+    // Compare past vs current visually without live WAV drowning out visual identity comparison
+    if (intent === 'compare_past_current') {
+      return {
+        attachFrame: true,
+        attachPair: true,
+        hdDetail: false,
+        attachAudio: queryMentionsAudio(q),
+        targetSource: 'video',
+        intentKind: intent,
+      }
+    }
+    return { attachFrame: true, attachPair: true, hdDetail: false, attachAudio: true, targetSource: 'video', intentKind: 'live_chat' }
   }
 
-  _assembleTieredPayload(finalUserContent, nowMs = Date.now()) {
+  _assembleTieredPayload(
+    finalUserContent,
+    nowMs = Date.now(),
+    { includeRecentSpeech = true, proactiveSpeech = false } = {},
+  ) {
     const tiered = buildTieredHistory(this.allTurns, {
       l0Turns: this.l0Turns,
       l0BatchStride: this.l0BatchStride,
@@ -766,25 +1019,38 @@ export class EpisodeEngine {
     }
     messages.push({ role: 'user', content: finalUserContent })
 
+    const dynamicSystemSuffix = this._buildDynamicSystemSuffix(tiered.previousStateMarkdown, nowMs, {
+      includeRecentSpeech,
+      proactiveSpeech,
+    })
     return {
       messages,
-      dynamicSystemSuffix: this._buildDynamicSystemSuffix(tiered.previousStateMarkdown, nowMs),
+      dynamicSystemSuffix,
+      usedSpeechContext:
+        dynamicSystemSuffix.includes('[직전 영상 대사]') ||
+        dynamicSystemSuffix.includes('[참고 배경'),
       tiered,
     }
   }
 
-  prepareUserTurn(question, nowMs = Date.now()) {
+  prepareUserTurn(question, nowMs = Date.now(), { requestId = '' } = {}) {
     const cleanQ = String(question || '').trim()
+    this.intent.recordExplicitUserRequest(cleanQ, { requestId, nowMs })
     // OpenJarvis FactStore: automatically pin explicit user corrections / named facts as `trusted`!
     if (this.current && USER_FACT_OR_CORRECTION_RE.test(cleanQ) && cleanQ.length >= 6) {
       this.facts.add(cleanQ, { source: 'user', trust: 'trusted' })
     }
 
-    const media = this.decideUserMediaAttachment(cleanQ)
+    const intentKind = classifyUserQueryIntent(cleanQ, {
+      hasPermittedDesktop: Boolean(this.intent.inferredWorkGoal),
+      hasActiveDesktopError: Boolean(this.intent.inferredWorkGoal?.activeErrors?.length),
+    })
+    const media = this.decideUserMediaAttachment(cleanQ, intentKind)
     const asksPriorVideo = /(이전\s*영상|전\s*영상|아까\s*보던\s*영상)/iu.test(cleanQ)
-    // Keep live 0-15s turn 100% pure native `input_audio` + images (NEVER dump stale Whisper right next to live media!);
-    // Whisper archive powers explicit past-recall / keyword memory lookups (`memory:opening-speech`, `memory:earlier-speech`).
-    const pastArchive = this._lookupPastArchive(cleanQ, nowMs)
+    const pastArchive =
+      media.targetSource === 'desktop'
+        ? []
+        : this._lookupPastArchive(cleanQ, nowMs, { allowNearPast: !media.attachAudio })
 
     const contextLines = []
     if (asksPriorVideo && this.previousEpisodes.length) {
@@ -797,26 +1063,53 @@ export class EpisodeEngine {
     }
 
     const turnBlocks = []
+    if (media.targetSource === 'desktop') {
+      const desktopBlock = this.intent.formatDesktopContextPrompt()
+      if (desktopBlock) turnBlocks.push(desktopBlock)
+    }
     if (contextLines.length) {
       turnBlocks.push(['[Context]', ...contextLines].join('\n'))
     }
+    // Critical RC-1 fix: surface recent assistant remarks on past/rebuttal/comparison Q&A turns
+    // without polluting background proactive turns!
+    if (
+      ['past_recall', 'relative_offset', 'compare_past_current', 'rebuttal'].includes(media.intentKind) &&
+      this.memory.dialogueNotes.length
+    ) {
+      const notesBlock = this.memory.formatDialogueNotes(4)
+      if (notesBlock) turnBlocks.push(notesBlock)
+    }
     turnBlocks.push(`사용자: ${cleanQ}`)
 
-    const { messages, dynamicSystemSuffix, tiered } = this._assembleTieredPayload(turnBlocks.join('\n\n'), nowMs)
+    const includeRecentSpeech =
+      media.targetSource === 'video' &&
+      !['past_recall', 'relative_offset', 'compare_past_current'].includes(media.intentKind)
+    const { messages, dynamicSystemSuffix, usedSpeechContext, tiered } = this._assembleTieredPayload(
+      turnBlocks.join('\n\n'),
+      nowMs,
+      { includeRecentSpeech },
+    )
     this.lastUserTurnAtMs = nowMs
+
+    const suggestedAction =
+      media.targetSource === 'desktop' ? this.intent.suggestApprovedActionCandidate() : null
 
     return {
       messages,
       dynamicSystemSuffix,
       cleanUserUtterance: cleanQ,
+      intentKind: media.intentKind,
+      targetSource: media.targetSource,
+      targetDesktopHwnd: media.targetSource === 'desktop' ? (this.intent.inferredWorkGoal?.hwnd || 0) : 0,
+      suggestedAction,
       attachFrame: media.attachFrame,
       attachPair: media.attachPair,
       hdDetail: media.hdDetail,
       attachAudio: media.attachAudio,
-      sinceFrameMs: this.committedFrameMs,
-      sinceAudioMs: this.committedAudioMs,
-      usedSpeechContext: false,
-      usedArchive: pastArchive.length > 0,
+      sinceFrameMs: Math.max(this.committedFrameMs, this.lastSeekWallMs),
+      sinceAudioMs: Math.max(this.committedAudioMs, this.lastSeekWallMs),
+      usedSpeechContext,
+      usedArchive: pastArchive.length > 0 || (media.intentKind === 'past_recall' && this.memory.dialogueNotes.length > 0),
       compactedCount: tiered.l1Lines.length + tiered.l2Lines.length,
       nowMs,
     }
@@ -839,6 +1132,7 @@ export class EpisodeEngine {
     if (isProactive) {
       this.proactiveSpokenCount += 1
       this.consecutiveUnrepliedProactive += 1
+      this.unrepliedProactiveTotal += 1
       if (!this.allTurns.length || this.allTurns.at(-1).role === 'assistant') {
         this.allTurns.push({
           role: 'user',
@@ -852,8 +1146,8 @@ export class EpisodeEngine {
         content: cleanReply,
         syntheticProactive: true,
       })
-      // Prevent 5-shot speak-only monologue contamination in L0: cap un-replied proactive pairs to 1-2
-      // and compact older self-remarks into a concise anti-repeat note!
+      // Prevent multi-shot speak-only monologue contamination in L0: cap un-replied proactive pairs to 1
+      // so 4B stays willing to output [SILENT] and prompt token overhead stays minimal.
       while (this.consecutiveUnrepliedProactive > this.maxUnrepliedProactiveInL0) {
         const idx = this.allTurns.findIndex(
           (t, i) =>
@@ -863,16 +1157,18 @@ export class EpisodeEngine {
             this.allTurns[i + 1]?.syntheticProactive
         )
         if (idx === -1) break
-        const [, asst] = this.allTurns.splice(idx, 2)
-        if (asst?.content) {
-          this.recentProactiveNotes.push(clipText(asst.content, 60))
-          if (this.recentProactiveNotes.length > 4) this.recentProactiveNotes.shift()
-        }
+        this.allTurns.splice(idx, 2)
         this.consecutiveUnrepliedProactive -= 1
       }
+      this.memory.recordAssistantRemark(cleanReply, {
+        wallMs: nowMs,
+        mediaPosMs: this.current?.positionMs ?? null,
+        kind: 'proactive',
+      })
       this.lastProactiveAtMs = nowMs
     } else {
       this.consecutiveUnrepliedProactive = 0
+      this.unrepliedProactiveTotal = 0
       const userLine = String(cleanUserUtterance || '').trim()
       if (userLine) {
         if (this.allTurns.length && this.allTurns.at(-1).role === 'user') {
@@ -890,7 +1186,7 @@ export class EpisodeEngine {
       this.allTurns.splice(0, evictStride)
     }
     this.recentAssistantMessages.push(cleanReply)
-    if (this.recentAssistantMessages.length > 6) {
+    if (this.recentAssistantMessages.length > 16) {
       this.recentAssistantMessages.shift()
     }
     const frameMark = newestFrameMs > 0 ? newestFrameMs : this.latestFrameMs
@@ -932,12 +1228,22 @@ export class EpisodeEngine {
   }
 
   _activeCooldownMs() {
-    return this._isShortsEpisode() ? this.shortProactiveCooldownMs : this.normalProactiveCooldownMs
+    if (this._isShortsEpisode()) {
+      return this.shortProactiveCooldownMs
+    }
+    // Capped progressive unreplied backoff (20s -> 30s -> 45s): cuts monologue spam without creating
+    // 85-second blind gaps that drop major comedy/plot setups on 10-minute videos!
+    const base = this.normalProactiveCooldownMs
+    const n = this.unrepliedProactiveTotal
+    if (n >= 4) return Math.max(base, 45_000)
+    if (n >= 2) return Math.max(base, 30_000)
+    return base
   }
 
   evaluateProactiveTrigger(nowMs = Date.now()) {
     if (!this.current) return { allow: false, reason: 'no_episode' }
     if (this.inAnswerTurn) return { allow: false, reason: 'in_answer_turn' }
+    if (this.captureStale) return { allow: false, reason: 'capture_stale' }
     if (!this._isActivelyPlaying(nowMs)) {
       return { allow: false, reason: 'playback_paused' }
     }
@@ -950,21 +1256,33 @@ export class EpisodeEngine {
     if (this.lastProactiveAtMs > 0 && nowMs - this.lastProactiveAtMs < this._activeCooldownMs()) {
       return { allow: false, reason: 'cooldown' }
     }
-    const retryWaitMs = this.consecutiveProactiveSilents >= 3
-      ? this.silentRetryCooldownMs * 2
-      : this.silentRetryCooldownMs
+    if (this.lastUserTurnAtMs > 0 && nowMs - this.lastUserTurnAtMs < this.userReplyGraceMs) {
+      return { allow: false, reason: 'post_user_turn_grace' }
+    }
+    const retryWaitMs =
+      this.consecutiveProactiveSilents >= 6
+        ? this.silentRetryCooldownMs * 4
+        : this.consecutiveProactiveSilents >= 3
+          ? this.silentRetryCooldownMs * 2
+          : this.silentRetryCooldownMs
     if (this.lastProactiveSilentAtMs > 0 && nowMs - this.lastProactiveSilentAtMs < retryWaitMs) {
       return { allow: false, reason: 'silent_retry_cooldown' }
     }
 
     const hasFreshSpeech = this.unseenTranscriptCount > 0
+    const isMeaningfulAudio = this.audioKind === 'speech' || this.audioKind === 'sfx'
     const hasFreshAudio =
+      isMeaningfulAudio &&
       this.lastAudioSignalMs > 0 &&
       this.lastAudioSignalMs > this.proactiveCheckedAudioMs + 3_500
     const hasFreshVisual =
       (this.unseenSceneCut || this.unseenVisualMotion) &&
       (this.latestFrameMs === 0 || this.latestFrameMs > this.proactiveCheckedFrameMs + 3_500)
 
+    // Avoid firing GPU calls on pure BGM/ambient transitions without any speech or scene cut
+    if (!hasFreshSpeech && !hasFreshAudio && !this.unseenSceneCut && (this.audioKind === 'music' || this.audioKind === 'ambient')) {
+      return { allow: false, reason: 'music_or_ambient_only' }
+    }
     if (!hasFreshSpeech && !hasFreshAudio && !hasFreshVisual) {
       return { allow: false, reason: 'idle_scene' }
     }
@@ -986,19 +1304,22 @@ export class EpisodeEngine {
 
   prepareProactiveTurn(nowMs = Date.now()) {
     if (!this.current) return null
-    // Single-line / immediate `[SILENT]` proactive turn (allows subtitle/visual reaction even when quiet, no hardcoded 반말!)
-    const notice =
-      '[Notice] 방금 들린 대사·하단 자막·뚜렷한 행동 변화가 보이면(소리가 작거나 없어도 자막·액션이 뚜렷하면) 한 줄(15~45자)로 친구처럼 반응해. 고정 제목 배너만 보이거나 막연한 표정 추측·직전 말 반복뿐일 때만 첫 토큰부터 [SILENT].'
+    // Clean visual-first prompt WITHOUT `[Notice]` prefix: enforces current-scene reaction + subtitle priority
+    const prompt =
+      '방금 화면(자막 우선)과 소리에 대해서만 눈에 띄는 행동·상황·개그 포인트가 있으면 제3자 친구처럼 한 줄(15~45자)로 반응하고, 지난 장면 뒷북이나 애매한 추측뿐이면 첫 토큰부터 [SILENT]만 출력해.'
 
-    const { messages, dynamicSystemSuffix } = this._assembleTieredPayload(notice, nowMs)
+    const { messages, dynamicSystemSuffix, usedSpeechContext } = this._assembleTieredPayload(prompt, nowMs, {
+      includeRecentSpeech: true,
+      proactiveSpeech: true,
+    })
     return {
       messages,
       dynamicSystemSuffix,
       attachFrame: true,
       attachAudio: true,
-      sinceFrameMs: this.committedFrameMs,
-      sinceAudioMs: this.proactiveCheckedAudioMs,
-      usedSpeechContext: false,
+      sinceFrameMs: Math.max(this.committedFrameMs, this.lastSeekWallMs),
+      sinceAudioMs: Math.max(this.proactiveCheckedAudioMs, this.lastSeekWallMs),
+      usedSpeechContext,
       nowMs,
     }
   }
@@ -1006,7 +1327,7 @@ export class EpisodeEngine {
   isDuplicateDraft(draft) {
     const clean = String(draft || '').trim()
     if (!clean) return true
-    if (this.recentAssistantMessages.slice(-4).some(prev => bigramDice(clean, prev) >= 0.40)) {
+    if (this.recentAssistantMessages.slice(-12).some(prev => bigramDice(clean, prev) >= 0.40)) {
       return true
     }
     const fillerWords = new Set(['진짜', '완전', '너무', '정말', '그냥', '약간', '갑자기', '역시'])
@@ -1022,9 +1343,9 @@ export class EpisodeEngine {
           return true
         }
       }
-      // Topic-saturation gate: reject paraphrased loops sharing >=60% stems with last 2 assistant lines
+      // Topic-saturation gate: reject paraphrased loops sharing >=60% stems with last 4 assistant lines
       const recentKws = this.recentAssistantMessages
-        .slice(-2)
+        .slice(-4)
         .flatMap(m => extractKeywords(m))
         .filter(w => !fillerWords.has(w))
       if (recentKws.length >= 2) {

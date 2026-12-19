@@ -31,11 +31,14 @@ pub struct OsSensingState {
     /// Last (timestamp, URL, window_title, smtc_title) seen per HWND;
     /// refreshes UIA on window/SMTC title change or every 8s.
     url_cache: Mutex<HashMap<usize, (u64, String, String, String)>>,
+    /// Cached executable stem per HWND so `OpenProcess`/`QueryFullProcessImageNameW` runs once per window.
+    exe_cache: Mutex<HashMap<usize, String>>,
 }
 
 impl OsSensingState {
     pub fn clear_cursors(&self) {
         self.url_cache.lock().unwrap().clear();
+        self.exe_cache.lock().unwrap().clear();
     }
 }
 
@@ -94,8 +97,36 @@ pub fn classify_content_format(_url: &str, _title: &str, _duration_ms: u64) -> S
     "general".to_string()
 }
 
+pub fn extrapolate_smtc_position_ms_with_rate(
+    raw_pos_ms: u64,
+    duration_ms: u64,
+    last_updated_100ns: i64,
+    now_unix_ms: u64,
+    is_playing: bool,
+    playback_rate: f64,
+) -> u64 {
+    if !is_playing || last_updated_100ns <= 0 {
+        return raw_pos_ms;
+    }
+    let now_100ns = (now_unix_ms.saturating_add(11_644_473_600_000) as i64).saturating_mul(10_000);
+    let elapsed_ms = (now_100ns.saturating_sub(last_updated_100ns).max(0) / 10_000) as u64;
+    let rate = if playback_rate.is_finite() {
+        playback_rate.clamp(0.25, 4.0)
+    } else {
+        1.0
+    };
+    let scaled_elapsed = ((elapsed_ms.min(6 * 3600 * 1000) as f64) * rate).round() as u64;
+    let extrapolated = raw_pos_ms.saturating_add(scaled_elapsed);
+    if duration_ms > 0 {
+        extrapolated.min(duration_ms)
+    } else {
+        extrapolated
+    }
+}
+
 /// Extrapolate Windows SMTC timeline position using `LastUpdatedTime` (100ns ticks since 1601-01-01)
 /// because Chromium browsers only push SMTC timeline updates on play/pause/seek.
+#[cfg(test)]
 pub fn extrapolate_smtc_position_ms(
     raw_pos_ms: u64,
     duration_ms: u64,
@@ -103,19 +134,14 @@ pub fn extrapolate_smtc_position_ms(
     now_unix_ms: u64,
     is_playing: bool,
 ) -> u64 {
-    if !is_playing || last_updated_100ns <= 0 {
-        return raw_pos_ms;
-    }
-    let now_100ns = (now_unix_ms.saturating_add(11_644_473_600_000) as i64).saturating_mul(10_000);
-    let elapsed_ms = (now_100ns.saturating_sub(last_updated_100ns).max(0) / 10_000) as u64;
-    // Guard against stale/uninitialized SMTC timestamps
-    let bounded_elapsed = elapsed_ms.min(6 * 3600 * 1000);
-    let extrapolated = raw_pos_ms.saturating_add(bounded_elapsed);
-    if duration_ms > 0 {
-        extrapolated.min(duration_ms)
-    } else {
-        extrapolated
-    }
+    extrapolate_smtc_position_ms_with_rate(
+        raw_pos_ms,
+        duration_ms,
+        last_updated_100ns,
+        now_unix_ms,
+        is_playing,
+        1.0,
+    )
 }
 
 /// Matches a Windows SMTC `SourceAppUserModelId` against the shared window's lowercase `.exe` stem
@@ -146,19 +172,16 @@ pub fn smtc_app_matches_exe(app_id: &str, exe_stem: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn read_window_title_and_exe_blocking(window: usize) -> (Option<String>, Option<String>) {
+fn read_window_title_blocking(window: usize) -> Option<String> {
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, HWND},
-        System::Threading::{
-            OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
-        },
-        UI::WindowsAndMessaging::{GetWindowTextW, GetWindowThreadProcessId},
+        Foundation::HWND,
+        UI::WindowsAndMessaging::GetWindowTextW,
     };
     if window == 0 {
-        return (None, None);
+        return None;
     }
     let hwnd = window as HWND;
-    let title = unsafe {
+    unsafe {
         let mut buf = [0u16; 512];
         let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
         if len > 0 {
@@ -169,8 +192,23 @@ fn read_window_title_and_exe_blocking(window: usize) -> (Option<String>, Option<
         } else {
             None
         }
+    }
+}
+
+#[cfg(windows)]
+fn read_window_exe_blocking(window: usize) -> Option<String> {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HWND},
+        System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+        },
+        UI::WindowsAndMessaging::GetWindowThreadProcessId,
     };
-    let exe_stem = unsafe {
+    if window == 0 {
+        return None;
+    }
+    let hwnd = window as HWND;
+    unsafe {
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, &mut pid);
         if pid == 0 {
@@ -195,8 +233,7 @@ fn read_window_title_and_exe_blocking(window: usize) -> (Option<String>, Option<
                 }
             }
         }
-    };
-    (title, exe_stem)
+    }
 }
 
 #[cfg(windows)]
@@ -212,19 +249,31 @@ struct SmtcRaw {
 }
 
 #[cfg(windows)]
-fn read_windows_smtc_blocking(now_unix_ms: u64, target_exe: Option<&str>) -> SmtcRaw {
+fn read_windows_smtc_blocking(
+    now_unix_ms: u64,
+    target_exe: Option<&str>,
+    window_title_hint: &str,
+) -> SmtcRaw {
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSessionManager,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus,
     };
 
     let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
-        return SmtcRaw::default();
+        return SmtcRaw {
+            playback_status: "unknown".into(),
+            ..SmtcRaw::default()
+        };
     };
     let Ok(manager) = op.join() else {
-        return SmtcRaw::default();
+        return SmtcRaw {
+            playback_status: "unknown".into(),
+            ..SmtcRaw::default()
+        };
     };
+    let hint_low = window_title_hint.trim().to_ascii_lowercase();
     let mut chosen_session = None;
+    let mut best_score = 0u8;
     if let Ok(list) = manager.GetSessions() {
         if let Ok(count) = list.Size() {
             for i in 0..count {
@@ -245,12 +294,32 @@ fn read_windows_smtc_blocking(now_unix_ms: u64, target_exe: Option<&str>) -> Smt
                         .is_some_and(|st| {
                             st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing
                         });
-                    if is_playing {
+                    let title_matches = if !hint_low.is_empty() {
+                        s.TryGetMediaPropertiesAsync()
+                            .ok()
+                            .and_then(|op| op.join().ok())
+                            .and_then(|p| p.Title().ok())
+                            .map(|t| {
+                                let tl = t.to_string_lossy().trim().to_ascii_lowercase();
+                                !tl.is_empty() && (hint_low.contains(&tl) || tl.contains(&hint_low))
+                            })
+                            .unwrap_or(false)
+                    } else {
+                        false
+                    };
+                    // Score priority: title+playing (4) > title+paused (3) > other playing (2) > other paused (1)
+                    let score = match (title_matches, is_playing) {
+                        (true, true) => 4,
+                        (true, false) => 3,
+                        (false, true) => 2,
+                        (false, false) => 1,
+                    };
+                    if score > best_score {
+                        best_score = score;
                         chosen_session = Some(s);
-                        break;
-                    }
-                    if chosen_session.is_none() {
-                        chosen_session = Some(s);
+                        if score == 4 {
+                            break;
+                        }
                     }
                 }
             }
@@ -263,15 +332,18 @@ fn read_windows_smtc_blocking(now_unix_ms: u64, target_exe: Option<&str>) -> Smt
         chosen_session.or_else(|| manager.GetCurrentSession().ok())
     };
     let Some(session) = session else {
-        return SmtcRaw::default();
+        return SmtcRaw {
+            playback_status: "unknown".into(),
+            ..SmtcRaw::default()
+        };
     };
     let app_id = session
         .SourceAppUserModelId()
         .map(|s| s.to_string_lossy())
         .unwrap_or_default();
-    let playback_status = session
-        .GetPlaybackInfo()
-        .ok()
+    let playback_info = session.GetPlaybackInfo().ok();
+    let playback_status = playback_info
+        .as_ref()
         .and_then(|info| info.PlaybackStatus().ok())
         .map(|st| match st {
             GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing => "playing",
@@ -281,6 +353,11 @@ fn read_windows_smtc_blocking(now_unix_ms: u64, target_exe: Option<&str>) -> Smt
         })
         .unwrap_or("unknown")
         .to_string();
+    let playback_rate = playback_info
+        .as_ref()
+        .and_then(|info| info.PlaybackRate().ok())
+        .and_then(|r| r.Value().ok())
+        .unwrap_or(1.0);
 
     let (title, artist) = session
         .TryGetMediaPropertiesAsync()
@@ -316,12 +393,13 @@ fn read_windows_smtc_blocking(now_unix_ms: u64, target_exe: Option<&str>) -> Smt
                 .LastUpdatedTime()
                 .map(|dt| dt.UniversalTime)
                 .unwrap_or(0);
-            let pos = extrapolate_smtc_position_ms(
+            let pos = extrapolate_smtc_position_ms_with_rate(
                 raw_pos,
                 end,
                 updated_100ns,
                 now_unix_ms,
                 is_playing,
+                playback_rate,
             );
             (pos, end)
         })
@@ -404,17 +482,32 @@ pub async fn poll_os_media_state(
         let map = os_state.url_cache.lock().unwrap();
         map.get(&window).cloned()
     };
+    let cached_exe = {
+        let map = os_state.exe_cache.lock().unwrap();
+        map.get(&window).cloned()
+    };
     let fallback_title = window_title.clone();
-    let (smtc, live_title, fetched_url, need_uia, title_changed) = tokio::task::spawn_blocking(move || {
+    let (smtc, live_title, fetched_url, fetched_exe, need_uia, title_changed) = tokio::task::spawn_blocking(move || {
         #[cfg(windows)]
-        let (hwnd_title, exe_stem) = read_window_title_and_exe_blocking(window);
+        let hwnd_title = read_window_title_blocking(window);
         #[cfg(not(windows))]
-        let (hwnd_title, exe_stem): (Option<String>, Option<String>) = (None, None);
+        let hwnd_title: Option<String> = None;
+
+        #[cfg(windows)]
+        let (exe_stem, new_exe) = match cached_exe {
+            Some(exe) => (Some(exe), None),
+            None => {
+                let resolved = read_window_exe_blocking(window);
+                (resolved.clone(), resolved)
+            }
+        };
+        #[cfg(not(windows))]
+        let (exe_stem, new_exe): (Option<String>, Option<String>) = (None, None);
 
         let live_title = hwnd_title.unwrap_or(fallback_title);
 
         #[cfg(windows)]
-        let smtc = read_windows_smtc_blocking(now_ms, exe_stem.as_deref());
+        let smtc = read_windows_smtc_blocking(now_ms, exe_stem.as_deref(), &live_title);
         #[cfg(not(windows))]
         let smtc = SmtcRaw::default();
 
@@ -438,10 +531,18 @@ pub async fn poll_os_media_state(
         #[cfg(not(windows))]
         let u: Option<String> = None;
 
-        (smtc, live_title, u, need_uia, title_changed)
+        (smtc, live_title, u, new_exe, need_uia, title_changed)
     })
     .await
     .map_err(|e| e.to_string())?;
+
+    if let Some(exe) = fetched_exe {
+        let mut map = os_state.exe_cache.lock().unwrap();
+        if map.len() > 24 {
+            map.clear();
+        }
+        map.insert(window, exe);
+    }
 
     let url = if let Some(u) = fetched_url {
         let mut map = os_state.url_cache.lock().unwrap();
@@ -461,6 +562,9 @@ pub async fn poll_os_media_state(
             map.insert(window, (now_ms, prev.clone(), live_title.clone(), smtc.title.clone()));
             prev
         } else {
+            // Cache negative UIA lookup with current timestamp so non-browser/fullscreen apps
+            // respect the 8s throttle instead of scanning the full UIA tree every 1.35s!
+            map.insert(window, (now_ms, String::new(), live_title.clone(), smtc.title.clone()));
             String::new()
         }
     } else {

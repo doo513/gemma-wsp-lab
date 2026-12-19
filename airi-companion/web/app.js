@@ -11,6 +11,7 @@ const profilePhoto = responderProfile(invoke)
 const state = {
   settings: {
     baseUrl: 'http://127.0.0.1:9931/v1',
+    apiKey: '',
     model: 'unsloth/gemma-4-E4B-it-GGUF:Q4_K_M',
     mmprojPath: '',
     serverExecutable: 'llama-server.exe',
@@ -19,6 +20,9 @@ const state = {
     voiceEnabled: false,
     companionTone: 'casual',
     proactiveEnabled: true,
+    beatObserverEnabled: true,
+    videoChatterEnabled: false,
+    auditReplayEnabled: true,
     alwaysOnTop: false,
   },
   presets: [],
@@ -36,13 +40,19 @@ const state = {
   speaking: false,
   attachment: null,
   share: null, // { token, window, pid, title, audioActive, timer, tickBusy, tickCount, lastPreviewSeq }
+  desktopWork: null, // { target: { hwnd, pid, exe, title, kind }, timer, busy, lastSnapshot }
   proactiveBusy: false,
+  beatBusy: false,
   manualCropActive: false,
   selectingCrop: false,
   cropDrag: null,
   monitorVisible: true,
+  feedCollapsed: false,
+  theme: localStorage.getItem('airi_theme') || 'dark',
   lastVisualTick: null,
   lastFinishedMeta: null,
+  lastLatencyLabel: '',
+  userNearBottom: true,
 }
 
 const episode = new EpisodeEngine()
@@ -50,6 +60,42 @@ let toastTimer = null
 let warmPromise = null
 let diagTimer = null
 let lastFocus = null
+let scrollRaf = 0
+
+function applyTheme(theme) {
+  const next = theme === 'light' ? 'light' : 'dark'
+  state.theme = next
+  document.documentElement.dataset.theme = next
+  try { localStorage.setItem('airi_theme', next) } catch {}
+  const btn = $('#theme-toggle-btn')
+  if (btn) {
+    btn.textContent = next === 'dark' ? '☀' : '🌙'
+    btn.title = next === 'dark' ? '라이트 테마로 전환' : '다크 테마로 전환'
+  }
+}
+
+function scheduleScrollToBottom(force = false) {
+  const box = $('#messages')
+  const scrollBtn = $('#scroll-bottom-btn')
+  if (!box) return
+  if (!force && !state.userNearBottom) {
+    if (scrollBtn) scrollBtn.hidden = false
+    return
+  }
+  if (scrollBtn) scrollBtn.hidden = true
+  if (scrollRaf) return
+  scrollRaf = requestAnimationFrame(() => {
+    scrollRaf = 0
+    box.scrollTop = box.scrollHeight
+  })
+}
+
+function autoResizeDraft() {
+  const ta = $('#draft')
+  if (!ta) return
+  ta.style.height = 'auto'
+  ta.style.height = `${Math.min(108, Math.max(34, ta.scrollHeight))}px`
+}
 
 function toast(text) {
   const el = $('#toast')
@@ -62,6 +108,10 @@ function toast(text) {
 
 function escapeHtml(v) {
   return String(v || '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+}
+
+function isRemoteEndpoint(url = state.settings.baseUrl) {
+  return /^https:\/\//i.test(String(url || '').trim())
 }
 
 function displayModel(raw = state.settings.model) {
@@ -118,37 +168,75 @@ function pushFeed(kind, text) {
 
 function renderFeed() {
   const box = $('#sensing-feed')
+  const countBadge = $('#feed-count')
+  if (countBadge) countBadge.textContent = String(state.feedItems.length)
   if (!box) return
   if (!state.feedItems.length) {
     box.innerHTML = '<div class="feed-empty">화면 공유를 시작하면 실시간 인식 로그가 여기에 표시됩니다.</div>'
     return
   }
-  const tagLabel = { caption: '자막', speech: '음성', ocr: 'OCR', cut: '화면' }
+  const tagLabel = { caption: '자막', speech: '음성', ocr: 'OCR', cut: '화면', beat: '타임라인', check: '점검' }
   box.innerHTML = state.feedItems.slice(-30).map(item =>
     `<div class="feed-item"><span class="feed-tag ${item.kind}">${tagLabel[item.kind] || item.kind}</span><span class="feed-text"><span class="hint">${item.clock}</span> ${escapeHtml(item.text)}</span></div>`
   ).join('')
   box.scrollTop = box.scrollHeight
 }
 
-function addMessageNode(role, content, { streaming = false, error = false, meta = '' } = {}) {
+function addMessageNode(role, content, { streaming = false, error = false, meta = '', proactive = false } = {}) {
   const box = $('#messages')
   const empty = box.querySelector('.welcome-empty')
   if (empty) empty.remove()
 
   const wrap = document.createElement('div')
-  wrap.className = `message ${role}`
+  wrap.className = `message ${role}${proactive ? ' proactive' : ''}`
   const body = document.createElement('div')
   body.className = 'message-body'
+
+  const bubbleWrap = document.createElement('div')
+  bubbleWrap.className = 'bubble-wrap'
   const bubble = document.createElement('div')
   bubble.className = 'bubble'
   bubble.textContent = content
-  if (error) bubble.style.color = '#b54036'
-  body.append(bubble)
+  if (streaming && !content) bubble.dataset.waiting = 'true'
+  if (error) bubble.style.color = 'var(--danger)'
+  bubbleWrap.append(bubble)
 
-  if (meta) {
+  if (role === 'assistant') {
+    const copyBtn = document.createElement('button')
+    copyBtn.type = 'button'
+    copyBtn.className = 'copy-btn'
+    copyBtn.textContent = '복사'
+    copyBtn.title = '내용 복사'
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(bubble.textContent || '')
+        copyBtn.textContent = '복사됨 ✓'
+        copyBtn.classList.add('copied')
+        setTimeout(() => {
+          copyBtn.textContent = '복사'
+          copyBtn.classList.remove('copied')
+        }, 1500)
+      } catch {}
+    })
+    bubbleWrap.append(copyBtn)
+  }
+
+  body.append(bubbleWrap)
+
+  if (meta || proactive) {
     const m = document.createElement('span')
     m.className = 'msg-meta'
-    m.textContent = meta
+    if (proactive) {
+      const tag = document.createElement('span')
+      tag.className = 'proactive-tag'
+      tag.textContent = '먼저 말하기'
+      m.append(tag)
+    }
+    if (meta) {
+      const txt = document.createElement('span')
+      txt.textContent = meta
+      m.append(txt)
+    }
     body.append(m)
   }
 
@@ -162,7 +250,7 @@ function addMessageNode(role, content, { streaming = false, error = false, meta 
   }
 
   box.append(wrap)
-  box.scrollTop = box.scrollHeight
+  scheduleScrollToBottom(role === 'user')
   if (streaming) state.pendingBubble = bubble
   return { bubble, body }
 }
@@ -174,32 +262,42 @@ function renderAllMessages() {
     box.innerHTML =
       '<div class="welcome-empty">' +
       '<h2>AIRI Companion v2 준비됨</h2>' +
-      '<p>왼쪽에서 함께 볼 창을 선택하면 <strong>전체 창 100%(1280px 2컷) 또는 수동 고정 영역 + 네이티브 원음 + OpenJarvis 계층 기억</strong>으로 친구처럼 대화합니다. 답변 도중 새 메시지를 보내도 즉시 끼어들기(Barge-in)가 동작합니다.</p>' +
+      '<p>함께 볼 창을 선택하면 <strong>1024px 3컷 + 연속 타임라인(BeatLog) + 네이티브 도구 호출</strong>로 화면과 맥락을 함께 이해합니다. 프론티어 API(Gemini 2.5 / GPT-4.1)와 로컬 모델 모두 설정에서 바로 전환할 수 있습니다.</p>' +
+      '<button type="button" class="btn primary" data-action="open-share">함께 볼 창 선택하기</button>' +
       '</div>'
     return
   }
   for (const m of state.messages) {
-    addMessageNode(m.role, typeof m.content === 'string' ? m.content : String(m.content || ''))
+    addMessageNode(m.role, typeof m.content === 'string' ? m.content : String(m.content || ''), {
+      proactive: Boolean(m.proactive),
+    })
   }
 }
 
 function updateStatusUi() {
   const dot = $('#input-status')
   const pillText = $('#model-pill-text')
-  if (dot) dot.dataset.connected = String(state.connected)
+  if (dot) {
+    dot.dataset.connected = String(state.connected)
+    dot.dataset.loading = String(Boolean(state.serverStarting && !state.connected))
+  }
+  const remote = isRemoteEndpoint()
   if (pillText) {
     pillText.textContent = state.connected
-      ? `${displayModel()} · 준비됨`
-      : (state.serverStarting ? `${displayModel()} 로딩 중…` : '모델 미연결')
+      ? `${displayModel()} · ${remote ? '프론티어 API' : '로컬 준비됨'}`
+      : (state.serverStarting ? `${displayModel()} 연결 중…` : (remote ? `${displayModel()} · API 키 필요` : '로컬 모델 미연결'))
   }
 
   const vramPill = $('#vram-pill')
   if (vramPill) {
     const d = state.diagnostics
-    if (d && d.vramUsedMib != null && d.vramTotalMib != null) {
+    if (remote) {
+      vramPill.textContent = state.connected ? '클라우드 API ON' : '클라우드 API'
+      vramPill.title = `${state.settings.baseUrl} · 모델: ${state.settings.model}`
+    } else if (d && d.vramUsedMib != null && d.vramTotalMib != null) {
       const usedGb = (d.vramUsedMib / 1024).toFixed(1)
       const totalGb = (d.vramTotalMib / 1024).toFixed(1)
-      vramPill.textContent = `VRAM ${usedGb} / ${totalGb} GB`
+      vramPill.textContent = `VRAM ${usedGb}/${totalGb} GB`
       vramPill.title = `${d.gpuName || 'GPU'} · mmproj: ${d.mmprojResolved}`
     } else {
       vramPill.textContent = 'GPU 대기'
@@ -209,16 +307,51 @@ function updateStatusUi() {
   const hint = $('#connect-hint')
   if (hint) {
     hint.hidden = state.connected || state.serverStarting
+    const titleEl = $('#connect-hint-title') || hint.querySelector('strong')
     const p = hint.querySelector('p')
-    if (p) p.textContent = state.connectionError || `로컬 멀티모달(${displayModel()}) 서버를 시작해 주세요.`
+    const btn = $('#connect-button')
+    if (remote) {
+      if (titleEl) titleEl.textContent = '프론티어 API 연결이 필요합니다'
+      if (p) p.textContent = state.connectionError || `설정에서 ${displayModel()} API 키를 입력한 뒤 저장하세요.`
+      if (btn) btn.textContent = state.settings.apiKey?.trim() ? '연결 확인' : 'API 설정 열기'
+    } else {
+      if (titleEl) titleEl.textContent = '로컬 모델 서버가 꺼져 있습니다'
+      if (p) p.textContent = state.connectionError || `로컬 멀티모달(${displayModel()}) 서버를 시작해 주세요.`
+      if (btn) btn.textContent = '모델 시작'
+    }
   }
 
   const shareBtn = $('#quick-share')
   const shareLabel = $('#share-label')
+  const workBtn = $('#quick-work')
+  const workLabel = $('#work-label')
+  const workCard = $('#work-status-card')
   const liveControls = $('#share-live-controls')
+  const livePill = $('#preview-live-pill')
+  const quickChips = $('#quick-chips')
   const active = Boolean(state.share)
+  const workActive = Boolean(state.desktopWork?.target)
   if (shareBtn) shareBtn.classList.toggle('active', active)
-  if (shareLabel) shareLabel.textContent = active ? '공유 중' : '화면 공유'
+  if (shareLabel) shareLabel.textContent = active ? '영상 관찰 중' : '영상 공유'
+  if (workBtn) workBtn.classList.toggle('active', workActive)
+  if (workLabel) workLabel.textContent = workActive ? '작업 관찰 중' : '작업 창'
+  if (livePill) livePill.hidden = !active
+  if (quickChips) quickChips.hidden = !active && !workActive
+  if (workCard) {
+    workCard.hidden = !workActive
+    if (workActive) {
+      const snap = state.desktopWork.lastSnapshot
+      const t = snap?.activeTarget || state.desktopWork.target
+      const errCnt = Array.isArray(snap?.errors) ? snap.errors.length : 0
+      if ($('#work-target-title')) $('#work-target-title').textContent = t?.title || '작업 창'
+      if ($('#work-target-url')) $('#work-target-url').textContent = snap?.url || ''
+      const errBadge = $('#work-error-badge')
+      if (errBadge) {
+        errBadge.textContent = errCnt > 0 ? `오류 ${errCnt}건` : '정상'
+        errBadge.classList.toggle('has-error', errCnt > 0)
+      }
+    }
+  }
   if (liveControls) {
     liveControls.hidden = !active
     const audioBtn = liveControls.querySelector('[data-action="toggle-share-audio"]')
@@ -239,6 +372,21 @@ function updateStatusUi() {
     $('#crop-overlay').hidden = !active || !state.selectingCrop
   }
 
+  const sendBtn = $('#send-btn')
+  if (sendBtn) {
+    if (state.busy) {
+      sendBtn.type = 'button'
+      sendBtn.textContent = '중단'
+      sendBtn.className = 'btn danger-solid send-btn'
+      sendBtn.dataset.action = 'abort-chat'
+    } else {
+      sendBtn.type = 'submit'
+      sendBtn.textContent = '전송'
+      sendBtn.className = 'btn primary send-btn'
+      delete sendBtn.dataset.action
+    }
+  }
+
   const pinBtn = $('#pin-top-btn')
   if (pinBtn) {
     pinBtn.classList.toggle('pinned', Boolean(state.settings.alwaysOnTop))
@@ -254,53 +402,62 @@ function updateStatusUi() {
   const proBtn = $('#proactive-toggle-button')
   if (proBtn) {
     proBtn.classList.toggle('active', Boolean(state.settings.proactiveEnabled))
-    proBtn.textContent = state.settings.proactiveEnabled ? '먼저 말하기 ON' : '먼저 말하기 OFF'
+    proBtn.textContent = state.settings.proactiveEnabled ? '작업 제안 ON' : '작업 제안 OFF'
   }
 
   const ep = episode.current
   const fmtBadge = $('#episode-format-badge')
+  const audioKindPill = $('#audio-kind-pill')
   const titleEl = $('#episode-title-text')
   const statPlay = $('#stat-playback')
-  const statSrc = $('#stat-source')
+  const progressFill = $('#playback-progress-fill')
+  const statLatency = $('#stat-latency')
   const statKf = $('#stat-keyframes')
   const statMotion = $('#stat-motion')
 
   if (!active) {
     if (fmtBadge) fmtBadge.textContent = '대기 중'
-    if (titleEl) titleEl.textContent = ''
-    if (statPlay) statPlay.textContent = '공유 안 함'
-    if (statSrc) statSrc.textContent = '-'
+    if (audioKindPill) audioKindPill.textContent = '무음'
+    if (titleEl) titleEl.textContent = '공유 대기 중'
+    if (statPlay) statPlay.textContent = '00:00'
+    if (progressFill) progressFill.style.width = '0%'
+    if (statLatency) statLatency.textContent = state.lastLatencyLabel || '대기'
     if (statKf) statKf.textContent = '0장 · 0줄'
     if (statMotion) statMotion.textContent = '대기'
     if ($('#live-preview-img')) $('#live-preview-img').hidden = true
     if ($('#preview-placeholder')) $('#preview-placeholder').hidden = false
   } else {
-    if (fmtBadge) fmtBadge.textContent = formatLabel()
-    if (titleEl) titleEl.textContent = ep?.title || state.share.title || ''
-    const playGlyph = ep?.playbackStatus === 'paused' ? '⏸ 일시정지' : '▶ 재생 중'
+    if (fmtBadge) fmtBadge.textContent = state.manualCropActive ? '고정 영역' : formatLabel()
+    if (audioKindPill) {
+      const kindMap = { speech: '말소리', music: '음악', sfx: '효과음', silent: '무음' }
+      audioKindPill.textContent = state.share.audioActive ? (kindMap[episode.audioKind] || '수신 중') : '음소거'
+    }
+    if (titleEl) titleEl.textContent = ep?.title || state.share.title || '공유 중'
+    const playGlyph = ep?.playbackStatus === 'paused' ? '⏸' : '▶'
     const clock = ep?.durationMs > 0
       ? `${formatClock(ep.positionMs)} / ${formatClock(ep.durationMs)}`
       : formatClock(ep?.positionMs || 0)
-    if (statPlay) statPlay.textContent = `${playGlyph} · ${clock}`
-    const srcs = ['1280px 2컷 + 원음']
-    if (state.share.audioActive) srcs.push('15초+ Whisper')
-    if (statSrc) statSrc.textContent = srcs.join(' · ')
+    if (statPlay) statPlay.textContent = `${playGlyph} ${clock}`
+    if (progressFill) {
+      const pct = ep?.durationMs > 0 ? Math.min(100, Math.max(0, (ep.positionMs / ep.durationMs) * 100)) : 0
+      progressFill.style.width = `${pct.toFixed(1)}%`
+    }
+    if (statLatency) statLatency.textContent = state.lastLatencyLabel || '준비됨'
     const vt = state.lastVisualTick
     if (statKf) {
-      const mb = vt?.retainedImageBytes ? ` · ${(vt.retainedImageBytes / (1024 * 1024)).toFixed(1)}MB` : ''
-      statKf.textContent = `프레임 ${vt?.keyframeCount ?? 0}장${mb} · 음성 ${episode.speechArchive.length}줄`
+      const mb = vt?.retainedImageBytes ? ` (${(vt.retainedImageBytes / (1024 * 1024)).toFixed(1)}MB)` : ''
+      const beats = episode.beatLog.length ? ` · ${episode.beatLog.length}비트` : ''
+      statKf.textContent = `${vt?.keyframeCount ?? 0}장${mb}${beats} · ${episode.speechArchive.length}줄`
     }
     const mot = vt?.motion
-    const cropTag = vt?.cropActive && vt.cropWidth && vt.cropHeight
-      ? ` · 수동 고정 ${vt.cropWidth}×${vt.cropHeight}`
-      : (vt?.cropWidth && vt?.cropHeight ? ` · 전체 ${vt.cropWidth}×${vt.cropHeight}` : ' · 전체 100%')
+    const dimTag = vt?.cropWidth && vt?.cropHeight ? ` · ${vt.cropWidth}×${vt.cropHeight}` : ''
     if (statMotion) {
-      if (mot?.kind === 'cut') statMotion.textContent = `장면 전환${cropTag}`
-      else if (mot?.kind === 'motion') statMotion.textContent = `움직임${cropTag}`
-      else if (mot?.kind === 'still') statMotion.textContent = `정지${cropTag}`
-      else if (vt?.sceneCut) statMotion.textContent = `장면 전환${cropTag}`
-      else if (vt?.visualMotion) statMotion.textContent = `화면 변화${cropTag}`
-      else statMotion.textContent = vt ? `안정${cropTag}` : '스캔 중'
+      if (mot?.kind === 'cut') statMotion.textContent = `컷 전환${dimTag}`
+      else if (mot?.kind === 'motion') statMotion.textContent = `움직임${dimTag}`
+      else if (mot?.kind === 'still') statMotion.textContent = `정지${dimTag}`
+      else if (vt?.sceneCut) statMotion.textContent = `컷 전환${dimTag}`
+      else if (vt?.visualMotion) statMotion.textContent = `변화${dimTag}`
+      else statMotion.textContent = vt ? `안정${dimTag}` : '스캔 중'
     }
   }
 }
@@ -322,11 +479,29 @@ async function persistHistory() {
 async function ensureLocalModel() {
   if (state.connected) return true
   if (warmPromise) return warmPromise
+  const remote = isRemoteEndpoint()
+  if (remote && !String(state.settings.apiKey || '').trim()) {
+    state.connectionError = `프론티어 API(${displayModel()}) 키가 비어 있습니다. 설정에서 API 키를 입력해 주세요.`
+    updateStatusUi()
+    return false
+  }
   state.serverStarting = true
   state.connectionError = ''
   updateStatusUi()
   warmPromise = (async () => {
     try {
+      if (remote) {
+        const models = await invoke('check_connection')
+        state.connected = true
+        state.serverOwned = false
+        state.connectionError = ''
+        if (!state.settings.model && models.length) {
+          state.settings.model = models[0]
+        }
+        toast(`프론티어 API 연결 완료 · ${displayModel()}`)
+        void refreshDiagnostics()
+        return true
+      }
       await invoke('start_local_server')
       for (let i = 0; i < 150; i += 1) {
         try {
@@ -365,8 +540,10 @@ async function runSensingTick({ forceOs = false } = {}) {
   if (!share || share.tickBusy) return
   share.tickBusy = true
   share.tickCount += 1
-  const pollOsAndAudio = forceOs || share.tickCount % 2 === 1
-  const pollSpeech = share.audioActive && pollOsAndAudio
+  const pollOsAndAudio = forceOs || share.tickCount % 3 === 1
+  const pollAudio = forceOs || share.tickCount % 2 === 1
+  // Whisper archive powers >18s past-recall only; polling every ~2.25s (5 ticks) cuts IPC by 60%!
+  const pollSpeech = share.audioActive && (forceOs || share.tickCount % 5 === 1)
   try {
     const [visualTick, mediaSnap, audioStatus, transcriptSnap] = await Promise.all([
       invoke('v2_poll_visual_summary', {
@@ -376,7 +553,7 @@ async function runSensingTick({ forceOs = false } = {}) {
       pollOsAndAudio
         ? invoke('poll_os_media_state', { window: share.window, windowTitle: share.title }).catch(() => null)
         : Promise.resolve(null),
-      pollOsAndAudio && share.audioActive
+      pollAudio && share.audioActive
         ? invoke('live_audio_status', { token: share.token }).catch(() => null)
         : Promise.resolve(null),
       pollSpeech
@@ -423,6 +600,38 @@ async function runSensingTick({ forceOs = false } = {}) {
         if (mediaSnap.title) share.title = mediaSnap.title
         pushFeed('cut', `새 미디어 전환 → ${episode.current?.title || share.title}`)
       }
+      // P2 temporal awareness: sync playback position & detect rewind/seek/resume into Rust keyframe + audio rings!
+      if (episode.current) {
+        const isPlaying = episode.current.playbackStatus !== 'paused' && episode.current.playbackStatus !== 'stopped'
+        void invoke('v2_sync_playback_clock', {
+          episodeId: episode.current.episodeId,
+          positionMs: Number(episode.current.positionMs || 0),
+          durationMs: Number(episode.current.durationMs || 0),
+          isPlaying,
+        })
+          .then(res => {
+            if (res?.jump === 'rewind' || res?.jump === 'seek_forward') {
+              episode.notePlaybackJump(res.playbackGen, res.jump, Date.now())
+              if (state.share?.audioActive) {
+                void invoke('app_audio_mark_seek', { token: state.share.token }).catch(() => {})
+              }
+              void invoke('v2_abort_background').catch(() => {})
+              pushFeed('cut', `재생 시점 ${res.jump === 'rewind' ? '되감기' : '이동'} → ${formatClock(episode.current?.positionMs || 0)}`)
+            } else {
+              if (res?.playbackGen) {
+                episode.playbackGen = res.playbackGen
+              }
+              if (res?.resumed) {
+                episode.notePlaybackResumed(Date.now())
+                if (state.share?.audioActive) {
+                  void invoke('app_audio_mark_seek', { token: state.share.token }).catch(() => {})
+                }
+                pushFeed('cut', `재생 재개 → ${formatClock(episode.current?.positionMs || 0)}`)
+              }
+            }
+          })
+          .catch(() => {})
+      }
     }
     if (audioStatus) {
       episode.ingestAudioStatus(audioStatus, nowMs)
@@ -465,24 +674,226 @@ async function runSensingTick({ forceOs = false } = {}) {
       }
     }
     if (visualTick) {
-      const vRes = episode.ingestVisualTick(visualTick)
+      const vRes = episode.ingestVisualTick(visualTick, nowMs)
       if (vRes.sceneCut) pushFeed('cut', `장면 전환 (타일 ${visualTick.tileMaxScore})`)
     }
 
     updateStatusUi()
 
     const userTyping = Boolean(($('#draft')?.value || '').trim())
-    const isIdle = state.connected && !state.busy && !state.proactiveBusy && !state.speaking && !userTyping
+    const isIdle = state.connected && !state.busy && !state.proactiveBusy && !state.beatBusy && !state.speaking && !userTyping
 
     if (isIdle && state.settings.proactiveEnabled) {
-      const proGate = episode.evaluateProactiveTrigger(nowMs)
-      if (proGate.allow) {
-        void runProactiveCheck()
-      }
+      void runAgentInterventionCheck(nowMs, userTyping)
+    } else if (isIdle && state.settings.beatObserverEnabled && episode.shouldObserveBeat(nowMs).allow) {
+      void runBeatObserver(nowMs)
     }
   } finally {
     share.tickBusy = false
   }
+}
+
+async function runBeatObserver(nowMs = Date.now()) {
+  if (!state.share || !state.connected || state.busy || state.proactiveBusy || state.beatBusy) return
+  const req = episode.prepareBeatObservation(nowMs)
+  if (!req) return
+  state.beatBusy = true
+  const reqId = crypto.randomUUID()
+  try {
+    const res = await invoke('v2_observe_beat', {
+      requestId: reqId,
+      windowLabel: req.windowLabel,
+      recentSpeechText: req.recentSpeechText,
+      prevBeatHint: req.prevBeatHint,
+      audioToken: state.share?.audioActive ? state.share.token : null,
+      sinceAudioMs: req.sinceAudioMs,
+    })
+    if (res?.beat) {
+      const added = episode.ingestBeat(res.beat, {
+        mediaPosMs: res.mediaPosMs,
+        newestFrameMs: res.newestFrameMs,
+        nowMs: Date.now(),
+      })
+      if (added) {
+        pushFeed('beat', `${req.windowLabel} ${res.beat}`)
+        updateStatusUi()
+      }
+    }
+  } catch (err) {
+    const msg = String(err || '')
+    if (msg && !msg.includes('__ABORTED__')) {
+      pushFeed('beat', `타임라인 관찰 보류: ${msg.slice(0, 64)}`)
+    }
+  } finally {
+    state.beatBusy = false
+  }
+}
+
+async function runVerifyImagePipeline() {
+  if (!state.connected) {
+    toast('먼저 프론티어 API 키를 설정하거나 로컬 모델을 연결해 주세요.')
+    if (isRemoteEndpoint() && !state.settings.apiKey?.trim()) {
+      void openSettingsModal()
+    } else {
+      void ensureLocalModel()
+    }
+    return
+  }
+  if (!state.share) {
+    toast('먼저 "영상 공유"로 창을 선택한 뒤 이미지 점검을 눌러 주세요.')
+    return
+  }
+  toast('실제 캡처 이미지 전달 및 모델 인식 점검 중…')
+  pushFeed('check', '이미지 파이프라인 자가 점검 시작…')
+  try {
+    const res = await invoke('v2_verify_image_pipeline', { testImageDataUrl: null })
+    const dims = Array.isArray(res.jpegDims) ? `${res.jpegDims[0]}×${res.jpegDims[1]}` : '알 수 없음'
+    const kb = (Number(res.jpegBytes || 0) / 1024).toFixed(1)
+    const header = [
+      res.ok ? '✓ 이미지 전달·인식 정상' : '✗ 이미지 점검 실패',
+      `JPEG ${res.jpegMagicValid ? '유효' : '손상'} (${dims}, ${kb}KB)`,
+      `${res.isRemoteApi ? '프론티어 API' : '로컬'} · ${res.model} · ${res.wallMs}ms`,
+    ].join(' | ')
+    const bodyText = `${header}\n\n[모델 판독 결과]\n${res.modelReply || '(응답 없음)'}${res.replayDir ? `\n\n[저장된 리플레이]\n${res.replayDir}` : ''}`
+    addMessageNode('assistant', bodyText, {
+      meta: `이미지 자가 점검 · frame #${res.frameId} · ${dims} · ${res.wallMs}ms`,
+    })
+    pushFeed('check', `${res.ok ? 'PASS' : 'FAIL'} · ${dims} (${kb}KB) · ${res.wallMs}ms`)
+    toast(res.ok ? `이미지 점검 통과 (${dims}, ${res.wallMs}ms)` : '이미지 점검 실패')
+  } catch (err) {
+    const msg = String(err || '')
+    pushFeed('check', `점검 오류: ${msg.slice(0, 88)}`)
+    addMessageNode('assistant', `이미지 파이프라인 점검 실패: ${msg}`, { error: true })
+    toast('이미지 점검 실패: ' + msg.slice(0, 64))
+  }
+}
+
+async function runAgentInterventionCheck(nowMs = Date.now(), userTyping = false) {
+  if (!state.connected || state.busy || state.proactiveBusy || state.speaking || userTyping) return
+  if (!state.settings.proactiveEnabled) return
+  const decision = episode.evaluateAgentIntervention({
+    nowMs,
+    userTyping,
+    videoChatterEnabled: Boolean(state.settings.videoChatterEnabled),
+  })
+  if (decision.decision === 'propose_help' && decision.errorSignal) {
+    await runDesktopProposal(decision.errorSignal)
+  } else if (decision.decision === 'video_chatter' && state.share) {
+    await runProactiveCheck()
+  } else if (state.share && state.settings.beatObserverEnabled && !state.beatBusy && episode.shouldObserveBeat(nowMs).allow) {
+    await runBeatObserver(nowMs)
+  }
+}
+
+async function runDesktopProposal(errorSignal) {
+  if (!state.desktopWork?.target || state.busy || state.proactiveBusy || !state.connected) return
+  const req = episode.prepareDesktopProposalTurn(errorSignal, Date.now())
+  if (!req) return
+  state.proactiveBusy = true
+  const reqId = crypto.randomUUID()
+  const startedAt = performance.now()
+  try {
+    const reply = await invoke('v2_desktop_propose_help', {
+      requestId: reqId,
+      targetHwnd: req.targetHwnd,
+      errorFingerprint: req.errorFingerprint,
+      messages: req.messages,
+    })
+    if (!reply || reply.action !== 'speak' || !reply.message) return
+    if (state.busy || ($('#draft')?.value || '').trim()) return
+
+    // Mark notified AFTER proposal actually succeeds so aborted/failed calls don't drop the error forever!
+    episode.policy.markErrorNotified(errorSignal.fingerprint, Date.now())
+    episode.memory.recordAssistantRemark(reply.message, {
+      wallMs: Date.now(),
+      kind: 'desktop_proposal',
+    })
+    state.messages.push({ role: 'assistant', content: reply.message, proactive: true })
+    const ms = Math.round(performance.now() - startedAt)
+    const { body } = addMessageNode('assistant', reply.message, {
+      proactive: true,
+      meta: `작업 오류 1회 제안 · ${ms}ms`,
+    })
+    const card = document.createElement('div')
+    card.className = 'action-approval-card'
+    card.innerHTML =
+      `<div class="action-approval-head">감지된 실제 작업 오류 (${escapeHtml(errorSignal.category)})</div>` +
+      `<div class="action-approval-detail">${escapeHtml(errorSignal.summary)}</div>` +
+      '<div class="action-approval-btns">' +
+      '<button type="button" class="btn primary" data-action="inspect-work-now">작업 화면 확인해 줘</button>' +
+      '<button type="button" class="btn" data-action="dismiss-proposal">괜찮아, 무시</button>' +
+      '</div>'
+    body.append(card)
+    scheduleScrollToBottom(false)
+    pushFeed('cut', `작업 오류 1회 제안 발송 (${errorSignal.category})`)
+    speakText(reply.message)
+    void persistHistory()
+  } catch (err) {
+    const msg = String(err || '')
+    if (msg && !msg.includes('__ABORTED__')) {
+      pushFeed('cut', `작업 오류 제안 실패: ${msg.slice(0, 72)}`)
+    }
+  } finally {
+    state.proactiveBusy = false
+  }
+}
+
+async function pollDesktopWorkTick() {
+  const dw = state.desktopWork
+  if (!dw || dw.busy) return
+  dw.busy = true
+  try {
+    const snap = await invoke('desktop_poll_snapshot', { hwnd: dw.target.hwnd }).catch(() => null)
+    if (state.desktopWork !== dw || !snap) return
+    dw.lastSnapshot = snap
+    const nowMs = Date.now()
+    episode.ingestDesktopSnapshot(snap, nowMs)
+    if (snap.errors?.length) {
+      pushFeed('ocr', `작업 창 오류 감지: ${snap.errors[0].summary.slice(0, 80)}`)
+    }
+    updateStatusUi()
+    const userTyping = Boolean(($('#draft')?.value || '').trim())
+    void runAgentInterventionCheck(nowMs, userTyping)
+  } finally {
+    dw.busy = false
+  }
+}
+
+async function startDesktopWorkObserver(source) {
+  await stopDesktopWorkObserver()
+  const target = {
+    hwnd: source.window,
+    pid: source.pid,
+    exe: source.exe || 'browser',
+    title: source.title || '작업 창',
+    kind: /chrome|edge|firefox|whale|brave/i.test(source.title || '') ? 'browser' : 'app',
+  }
+  const accepted = await invoke('desktop_set_permitted_targets', { targets: [target] }).catch(() => [])
+  if (!accepted.length) {
+    toast('영상 공유 중인 창과 다른 작업 창을 선택해 주세요.')
+    return
+  }
+  state.desktopWork = {
+    target: accepted[0],
+    busy: false,
+    lastSnapshot: null,
+    timer: setInterval(() => { void pollDesktopWorkTick() }, 1800),
+  }
+  pushFeed('cut', `허용된 작업 창 관찰 시작 (UIA) · ${accepted[0].title}`)
+  updateStatusUi()
+  void pollDesktopWorkTick()
+  toast(`작업 창 관찰 허용 · ${accepted[0].title.slice(0, 36)}`)
+}
+
+async function stopDesktopWorkObserver() {
+  const dw = state.desktopWork
+  if (!dw) return
+  clearInterval(dw.timer)
+  state.desktopWork = null
+  episode.ingestDesktopSnapshot(null, Date.now())
+  episode.policy.reset()
+  await invoke('desktop_set_permitted_targets', { targets: [] }).catch(() => {})
+  updateStatusUi()
 }
 
 async function runProactiveCheck() {
@@ -505,18 +916,12 @@ async function runProactiveCheck() {
       mediaTurnId: reqId,
     })
     if (!reply || reply.action !== 'speak' || !reply.message) {
-      if (reply?.sceneNote) {
-        episode.ingestSceneNote(reply.sceneNote, Date.now())
-      }
       episode.markProactiveSilent({
         newestFrameMs: reply?.newestFrameMs || 0,
         newestAudioMs: reply?.newestAudioMs || 0,
         nowMs: Date.now(),
       })
       return
-    }
-    if (reply.sceneNote) {
-      episode.ingestSceneNote(reply.sceneNote, Date.now())
     }
     if (state.busy || ($('#draft')?.value || '').trim()) return
     if (episode.isDuplicateDraft(reply.message)) {
@@ -535,8 +940,12 @@ async function runProactiveCheck() {
       mediaId: reply.mediaId || null,
       nowMs: Date.now(),
     })
-    state.messages.push({ role: 'assistant', content: reply.message })
+    state.messages.push({ role: 'assistant', content: reply.message, proactive: true })
     const ms = Math.round(performance.now() - startedAt)
+    const kvNote = Number.isFinite(reply.promptCachedTokens) && reply.promptCachedTokens > 0
+      ? ` · KV ${reply.promptCachedTokens}`
+      : ''
+    state.lastLatencyLabel = `${(ms / 1000).toFixed(1)}s${kvNote}`
     const tags = []
     if (reply.attachedCount > 0) tags.push(`${state.manualCropActive ? '고정영역' : '화면'} ${reply.attachedCount}컷`)
     if (reply.attachedAudio) tags.push(`원음 ${(reply.audioDurationMs / 1000).toFixed(1)}초`)
@@ -544,8 +953,10 @@ async function runProactiveCheck() {
       tags.push(`KV ${reply.promptCachedTokens}`)
     }
     addMessageNode('assistant', reply.message, {
-      meta: `먼저 말하기 · ${ms}ms${tags.length ? ' · ' + tags.join(' + ') : ''}`,
+      proactive: true,
+      meta: `${ms}ms${tags.length ? ' · ' + tags.join(' + ') : ''}`,
     })
+    updateStatusUi()
     speakText(reply.message)
     void persistHistory()
   } catch (err) {
@@ -629,6 +1040,7 @@ async function startWindowShare(source) {
       toast('오디오 캡처 실패(화면만 공유): ' + String(sysErr || err).slice(0, 80))
     }
   }
+  await invoke('desktop_set_video_window', { window: source.window }).catch(() => {})
   await invoke('v2_start_visual_stream', {
     window: source.window,
     pid: source.pid,
@@ -654,7 +1066,7 @@ async function startWindowShare(source) {
   state.manualCropActive = false
   state.selectingCrop = false
   state.cropDrag = null
-  pushFeed('cut', `전체 창 100%(1280px 2컷) + 네이티브 원음 공유 시작 · ${source.title}`)
+  pushFeed('cut', `전체 창 100%(1024px 3컷 · 1 FPS) + 네이티브 원음 공유 시작 · ${source.title}`)
   updateStatusUi()
   setTimeout(() => { void runSensingTick({ forceOs: true }) }, 260)
   if (!state.connected) void ensureLocalModel()
@@ -675,14 +1087,15 @@ async function stopWindowShare() {
   await invoke('v2_cancel_brain', { requestId: null }).catch(() => {})
   await invoke('v2_clear_media_cache').catch(() => {})
   await invoke('v2_stop_visual_stream').catch(() => {})
+  await invoke('desktop_set_video_window', { window: null }).catch(() => {})
   await invoke('stop_app_audio', { token: share.token }).catch(() => {})
   await invoke('v2_reset_visual_sensing').catch(() => {})
   updateStatusUi()
 }
 
-async function submitChat() {
+async function submitChat(overrideText = null) {
   const input = $('#draft')
-  const text = (input?.value || '').trim()
+  const text = String(overrideText ?? input?.value ?? '').trim()
   if (!text) return
   if (!state.connected) {
     toast('로컬 모델 서버가 아직 준비 중입니다.')
@@ -698,46 +1111,53 @@ async function submitChat() {
     void invoke('v2_abort_background').catch(() => {})
   }
 
-  input.value = ''
+  if (overrideText === null && input) {
+    input.value = ''
+    autoResizeDraft()
+  }
   const extraImage = state.attachment?.image || null
   state.attachment = null
   if ($('#attachment-label')) $('#attachment-label').textContent = ''
-
-  if (state.share && !state.share.tickBusy) {
-    await runSensingTick({ forceOs: true })
-  }
+  if ($('#attachment-chip')) $('#attachment-chip').hidden = true
 
   const reqId = crypto.randomUUID()
   state.busy = true
   state.requestId = reqId
   state.lastFinishedMeta = null
   episode.beginAnswerTurn()
+  updateStatusUi()
 
   state.messages.push({ role: 'user', content: text })
   addMessageNode('user', text)
   const { bubble, body } = addMessageNode('assistant', '', { streaming: true })
 
-  const turn = state.share
-    ? episode.prepareUserTurn(text, Date.now())
-      : {
-          messages: state.messages.slice(state.toneFloorIndex).slice(-10).map(m => ({ role: m.role, content: m.content })),
-          dynamicSystemSuffix: '',
-          cleanUserUtterance: text,
-          attachFrame: false,
-          attachPair: false,
-          hdDetail: false,
-          attachAudio: false,
-          sinceFrameMs: 0,
-          sinceAudioMs: 0,
-          usedArchive: false,
-        }
+  const turn = (state.share || state.desktopWork)
+    ? episode.prepareUserTurn(text, Date.now(), { requestId: reqId })
+    : {
+        messages: state.messages.slice(state.toneFloorIndex).slice(-10).map(m => ({ role: m.role, content: m.content })),
+        dynamicSystemSuffix: '',
+        cleanUserUtterance: text,
+        intentKind: 'live_chat',
+        targetSource: 'none',
+        targetDesktopHwnd: 0,
+        suggestedAction: null,
+        attachFrame: false,
+        attachPair: false,
+        hdDetail: false,
+        attachAudio: false,
+        sinceFrameMs: 0,
+        sinceAudioMs: 0,
+        usedArchive: false,
+      }
 
   const startedAt = performance.now()
   try {
-    const reply = await invoke('v2_chat_stream', {
+    const res = await invoke('v2_chat_stream', {
       requestId: reqId,
       messages: turn.messages,
       dynamicSystemSuffix: turn.dynamicSystemSuffix || null,
+      intentKind: turn.intentKind || null,
+      targetDesktopHwnd: turn.targetDesktopHwnd || null,
       attachFrame: turn.attachFrame,
       sinceFrameMs: turn.sinceFrameMs,
       attachPair: turn.attachPair,
@@ -749,25 +1169,37 @@ async function submitChat() {
       mediaTurnId: reqId,
     })
     if (state.requestId !== reqId) return
-    const finalText = String(reply || bubble.textContent || '').trim() || '응답을 받지 못했습니다.'
+    delete bubble.dataset.waiting
+    const replyText = typeof res === 'string' ? res : res?.reply
+    const fin = (res && typeof res === 'object') ? res : state.lastFinishedMeta
+    const finalText = String(replyText || bubble.textContent || '').trim() || '응답을 받지 못했습니다.'
     bubble.textContent = finalText
     const ms = Math.round(performance.now() - startedAt)
-    const fin = state.lastFinishedMeta
+    const kvNote = Number.isFinite(fin?.promptCachedTokens) && fin.promptCachedTokens > 0
+      ? ` · KV ${fin.promptCachedTokens}`
+      : ''
+    state.lastLatencyLabel = `${(ms / 1000).toFixed(1)}s${kvNote}`
     const visParts = []
     if (extraImage) {
       visParts.push('첨부 이미지')
+    } else if (turn.targetSource === 'desktop') {
+      visParts.push(fin?.attachedCount > 0 ? '작업창 점검(1280px)' : '작업창 UIA')
     } else if (fin?.attachedCount > 0) {
-      const label = turn.hdDetail ? 'HD' : (state.manualCropActive ? '고정영역' : '화면')
+      const label = turn.intentKind === 'compare_past_current'
+        ? '과거+현재 비교'
+        : (turn.hdDetail ? 'HD' : (state.manualCropActive ? '고정영역' : '화면'))
       visParts.push(`${label} ${fin.attachedCount}컷`)
+    } else if (String(fin?.evidenceStatus || '').startsWith('not_found')) {
+      visParts.push('과거 화면 근거 없음')
     }
     if (fin?.attachedAudio) {
       visParts.push(`원음 ${(fin.audioDurationMs / 1000).toFixed(1)}초`)
     }
+    if (Array.isArray(fin?.toolsUsed) && fin.toolsUsed.length) {
+      visParts.push(`도구 ${fin.toolsUsed.join(',')}`)
+    }
     if (Number.isFinite(fin?.promptCachedTokens) && fin.promptCachedTokens > 0) {
       visParts.push(`KV ${fin.promptCachedTokens}`)
-    }
-    if (turn.usedSpeechContext) {
-      visParts.push('음성인식')
     }
     if (turn.usedArchive) {
       visParts.push('과거기억')
@@ -778,10 +1210,22 @@ async function submitChat() {
     meta.textContent = `${displayModel()} · ${ms}ms${visLabel}`
     body.append(meta)
 
-    if (state.share) {
-      if (fin?.sceneNote) {
-        episode.ingestSceneNote(fin.sceneNote, Date.now())
-      }
+    // P1-4/P1-5: Render an explicit Approval Card from either native `propose_desktop_action` tool
+    // OR explicit user fix intent — NEVER auto-execute without user confirmation!
+    const actionCandidate = fin?.proposedAction
+      ? {
+          kind: fin.proposedAction.kind,
+          targetHwnd: fin.proposedAction.targetHwnd,
+          targetTitle: fin.proposedAction.targetTitle,
+          label: fin.proposedAction.label,
+          args: { controlId: fin.proposedAction.controlId || null },
+        }
+      : turn.suggestedAction
+    if (actionCandidate) {
+      renderActionApprovalCard(body, actionCandidate)
+    }
+
+    if (state.share || state.desktopWork) {
       episode.commitTurn(turn.cleanUserUtterance, finalText, {
         isProactive: false,
         newestFrameMs: fin?.newestFrameMs || 0,
@@ -794,6 +1238,7 @@ async function submitChat() {
     speakText(finalText)
     void persistHistory()
   } catch (err) {
+    delete bubble.dataset.waiting
     const msg = String(err)
     if (msg.includes('__ABORTED__') || state.requestId !== reqId) {
       const partial = String(bubble.textContent || '').trim()
@@ -807,13 +1252,13 @@ async function submitChat() {
         }
         state.messages.push({ role: 'assistant', content: partial })
       } else {
-        bubble.textContent = '(새 메시지로 전환됨)'
-        bubble.style.color = '#647167'
+        bubble.textContent = '(답변 중단됨)'
+        bubble.style.color = 'var(--muted)'
       }
       return
     }
     bubble.textContent = `오류: ${msg}`
-    bubble.style.color = '#b54036'
+    bubble.style.color = 'var(--danger)'
   } finally {
     if (state.requestId === reqId) {
       episode.endAnswerTurn()
@@ -823,6 +1268,95 @@ async function submitChat() {
       updateStatusUi()
     }
   }
+}
+
+function renderActionApprovalCard(parentBody, candidate) {
+  const card = document.createElement('div')
+  card.className = 'action-approval-card'
+  card.innerHTML =
+    `<div class="action-approval-head">실행 승인 요청 · ${escapeHtml(candidate.label)}</div>` +
+    `<div class="action-approval-detail">도구: ${escapeHtml(candidate.kind)} · 대상 창: ${escapeHtml(candidate.targetTitle)} (승인 전 자동 실행 안 함)</div>` +
+    '<div class="action-approval-btns">' +
+    '<button type="button" class="btn primary" data-approve="yes">승인 후 실행</button>' +
+    '<button type="button" class="btn" data-approve="no">취소</button>' +
+    '</div>'
+  const approveBtn = card.querySelector('[data-approve="yes"]')
+  const cancelBtn = card.querySelector('[data-approve="no"]')
+  cancelBtn?.addEventListener('click', () => {
+    card.innerHTML = '<div class="action-approval-detail">실행을 취소했습니다.</div>'
+  })
+  approveBtn?.addEventListener('click', () => {
+    void executeApprovedAction(candidate, card)
+  })
+  parentBody.append(card)
+  scheduleScrollToBottom(false)
+}
+
+async function executeApprovedAction(candidate, card) {
+  card.innerHTML = `<div class="action-approval-detail">승인됨 · '${escapeHtml(candidate.label)}' 실행 및 결과 검증 중…</div>`
+  try {
+    const pending = await invoke('action_request_approval', {
+      kind: candidate.kind,
+      targetHwnd: candidate.targetHwnd,
+      controlId: candidate.args?.controlId || null,
+      textArg: candidate.args?.textArg || null,
+    })
+    const verify = await invoke('action_execute_approved', {
+      approvalToken: pending.approvalToken,
+      kind: candidate.kind,
+      targetHwnd: candidate.targetHwnd,
+    })
+    const statusText = verify.errorResolved
+      ? '검증 완료 · 오류 해소됨'
+      : (verify.remainingErrors?.length ? `검증 완료 · 남은 오류 ${verify.remainingErrors.length}건` : '검증 완료 · 상태 변화 확인')
+    card.innerHTML =
+      `<div class="action-approval-head"><span class="verified-badge${verify.remainingErrors?.length ? ' warn' : ''}">${escapeHtml(statusText)}</span></div>` +
+      `<div class="action-approval-detail">${escapeHtml(verify.detail)}</div>`
+
+    const summaryPrompt =
+      `[승인된 작업 실행 검증]\n` +
+      `- 실행 내용: ${verify.detail}\n` +
+      `- 실행 전 URL: ${verify.beforeUrl || '(없음)'} | 오류: ${verify.beforeErrors?.join(' / ') || '없음'}\n` +
+      `- 실행 후 URL: ${verify.afterUrl || '(없음)'} | 남은 오류: ${verify.remainingErrors?.join(' / ') || '없음'}\n` +
+      `- 해소된 오류: ${verify.resolvedErrors?.join(' / ') || '없음'}\n` +
+      `위 검증 결과를 바탕으로 사용자에게 현재 작업 창 상태를 솔직하고 간결하게 보고해라.`
+
+    const reportText = await invoke('v2_action_verify_explain', {
+      requestId: crypto.randomUUID(),
+      targetHwnd: candidate.targetHwnd,
+      summaryPrompt,
+      afterFrameDataUrl: verify.afterFrameDataUrl || null,
+    }).catch(() => `${verify.detail} (${statusText})`)
+
+    addMessageNode('assistant', reportText, { meta: statusText })
+    state.messages.push({ role: 'assistant', content: reportText })
+    void pollDesktopWorkTick()
+    void persistHistory()
+  } catch (err) {
+    card.innerHTML = `<div class="action-approval-detail" style="color:var(--danger)">실행 거부/실패: ${escapeHtml(String(err))}</div>`
+  }
+}
+
+async function openWorkModal() {
+  lastFocus = document.activeElement
+  const sources = await invoke('audio_sources').catch(() => [])
+  const videoWin = state.share?.window || 0
+  const filtered = sources.filter(s => s.window !== videoWin)
+  const currentHwnd = state.desktopWork?.target?.hwnd || 0
+  const rows = filtered.length
+    ? filtered.map(s =>
+        `<label class="source-row"><input type="radio" name="work-win" value="${s.window}:${s.pid}" data-window="${s.window}" data-pid="${s.pid}" data-title="${escapeHtml(s.title)}"${s.window === currentHwnd ? ' checked' : ''}><span>${escapeHtml(s.title)}</span></label>`
+      ).join('')
+    : '<p class="hint">허용할 수 있는 다른 창이 없습니다. 브라우저나 작업 앱을 열어 두세요.</p>'
+  $('#overlay').innerHTML =
+    '<div class="backdrop"><section class="modal-card" role="dialog" aria-label="허용된 작업 창 설정">' +
+    '<header class="modal-head"><strong>허용된 작업 창 선택 (Desktop Observer · UIA)</strong><button class="close-btn" data-action="close">×</button></header>' +
+    `<div class="modal-body"><p class="hint">영상 관찰 창과 분리되어, 여기에서 허용한 브라우저·앱 창의 실제 오류만 감지하고 요청·승인 시에만 점검/조작합니다.</p>${rows}</div>` +
+    '<div class="modal-actions">' +
+    (currentHwnd ? '<button class="btn danger" data-action="stop-work">작업 관찰 해제</button>' : '') +
+    '<button class="btn" data-action="refresh-work">새로고침</button>' +
+    '<button class="btn primary" data-action="confirm-work">작업 창 허용</button>' +
+    '</div></section></div>'
 }
 
 // ---------------------------------------------------------------------------
@@ -839,7 +1373,7 @@ async function openShareModal() {
   $('#overlay').innerHTML =
     '<div class="backdrop"><section class="modal-card" role="dialog" aria-label="화면 공유">' +
     '<header class="modal-head"><strong>함께 볼 창 선택</strong><button class="close-btn" data-action="close">×</button></header>' +
-    `<div class="modal-body"><p class="hint">기본은 전체 창 100%(1280px 2컷)과 앱 원음(Gemma 4 E4B 직결) + 15초+ Whisper를 연결하며, 필요 시 '영역 지정'으로 원하는 부분만 1회 고정할 수 있습니다.</p>${rows}</div>` +
+    `<div class="modal-body"><p class="hint">기본은 전체 창 100%(1024px 3컷 · 1 FPS)과 앱 원음(Gemma 4 E4B 직결) + 직전 맥락/과거기억 Whisper 아카이브를 연결하며, 필요 시 '영역 지정'으로 영상 플레이어만 1회 고정할 수 있습니다.</p>${rows}</div>` +
     '<div class="modal-actions"><button class="btn" data-action="refresh-share">새로고침</button><button class="btn primary" data-action="confirm-share">공유 시작</button></div>' +
     '</section></div>'
 }
@@ -849,11 +1383,13 @@ async function openSettingsModal() {
   state.presets = await invoke('discover_local_models').catch(() => [])
   const s = state.settings
   const presetCards = state.presets.map(p => {
-    const selected = p.modelPath === s.model
+    const selected = p.modelPath === s.model && (!p.baseUrl || p.baseUrl === s.baseUrl)
     const tags = [
-      `<span class="tag">VRAM ~${(p.vramMib / 1024).toFixed(1)}GB</span>`,
+      p.isRemote
+        ? '<span class="tag">프론티어 API</span>'
+        : `<span class="tag">로컬 VRAM ~${(p.vramMib / 1024).toFixed(1)}GB</span>`,
       p.supportsVision ? '<span class="tag">비전</span>' : '',
-      p.kvCacheVerified ? '<span class="tag">KV캐시 검증</span>' : '<span class="tag warn">KV 미지원</span>',
+      p.isRemote ? '<span class="tag">도구 호출</span>' : (p.kvCacheVerified ? '<span class="tag">KV캐시</span>' : '<span class="tag warn">KV 미지원</span>'),
     ].filter(Boolean).join('')
     return (
       `<button type="button" class="preset-card${selected ? ' selected' : ''}" data-preset-id="${escapeHtml(p.id)}">` +
@@ -864,24 +1400,28 @@ async function openSettingsModal() {
   }).join('')
 
   $('#overlay').innerHTML =
-    '<div class="backdrop"><section class="modal-card" role="dialog" aria-label="모델 및 설정">' +
-    '<header class="modal-head"><strong>로컬 모델 교체 · 설정</strong><button class="close-btn" data-action="close">×</button></header>' +
+    '<div class="backdrop"><section class="modal-card" role="dialog" aria-label="프론티어 API 및 모델 설정">' +
+    '<header class="modal-head"><strong>프론티어 API · 로컬 모델 설정</strong><button class="close-btn" data-action="close">×</button></header>' +
     '<div class="modal-body">' +
-    '<div class="field"><span>검증된 로컬 모델 프리셋 (클릭 시 자동 입력 · 저장하면 즉시 서버 전환)</span>' +
-    `<div class="preset-list">${presetCards || '<p class="hint">자동 탐색된 모델이 없습니다.</p>'}</div></div>` +
+    '<div class="field"><span>프론티어 API 및 로컬 모델 프리셋 (클릭 시 주소·모델 자동 입력)</span>' +
+    `<div class="preset-list">${presetCards || '<p class="hint">탐색된 프리셋이 없습니다.</p>'}</div></div>` +
+    `<label class="field">API 엔드포인트 주소 (HTTPS 프론티어 또는 로컬 http://127.0.0.1:9931/v1)<input id="set-url" value="${escapeHtml(s.baseUrl)}" spellcheck="false"></label>` +
+    `<label class="field">API 키 (프론티어 모델용 Bearer 키 · 로컬 서버는 비워둠)<input id="set-api-key" type="password" autocomplete="off" placeholder="AIza... / sk-... / sk-or-..." value="${escapeHtml(s.apiKey || '')}" spellcheck="false"></label>` +
     `<label class="field">모델 ID 또는 로컬 GGUF 경로<input id="set-model" value="${escapeHtml(s.model)}" spellcheck="false"></label>` +
-    `<label class="field">mmproj GGUF 경로 (비워두면 HF 자동 포함 또는 자동 탐색)<input id="set-mmproj" value="${escapeHtml(s.mmprojPath || '')}" spellcheck="false"></label>` +
+    `<label class="field">mmproj GGUF 경로 (로컬 비전 모델용 · 원격 API는 비워둠)<input id="set-mmproj" value="${escapeHtml(s.mmprojPath || '')}" spellcheck="false"></label>` +
     `<label class="field">LoRA 경로 (선택)<input id="set-lora" value="${escapeHtml(s.loraPath || '')}" spellcheck="false"></label>` +
-    `<label class="field">로컬 llama-server 주소<input id="set-url" value="${escapeHtml(s.baseUrl)}" spellcheck="false"></label>` +
-    `<label class="field">llama-server.exe 경로<input id="set-exe" value="${escapeHtml(s.serverExecutable)}" spellcheck="false"></label>` +
+    `<label class="field">llama-server.exe 경로 (로컬 실행 시)<input id="set-exe" value="${escapeHtml(s.serverExecutable)}" spellcheck="false"></label>` +
     `<label class="field">말투<select id="set-tone"><option value="casual"${s.companionTone !== 'polite' ? ' selected' : ''}>편한 반말 친구체</option><option value="polite"${s.companionTone === 'polite' ? ' selected' : ''}>담백한 해요체</option></select></label>` +
-    `<label class="checkline"><input type="checkbox" id="set-proactive"${s.proactiveEnabled ? ' checked' : ''}>능동 먼저 말하기 켜기 ([SILENT] 기본값)</label>` +
+    `<label class="checkline"><input type="checkbox" id="set-beat-observer"${s.beatObserverEnabled !== false ? ' checked' : ''}>연속 영상 타임라인 기록 켜기 (Append-Only BeatLog · 약 10초 간격)</label>` +
+    `<label class="checkline"><input type="checkbox" id="set-proactive"${s.proactiveEnabled ? ' checked' : ''}>허용된 작업 창 오류 1회 도움 제안 켜기 (기본 침묵 정책)</label>` +
+    `<label class="checkline"><input type="checkbox" id="set-video-chatter"${s.videoChatterEnabled ? ' checked' : ''}>영상 같이 보기 수다 모드 켜기 (선택 · 기본 OFF)</label>` +
+    `<label class="checkline"><input type="checkbox" id="set-audit-replay"${s.auditReplayEnabled ? ' checked' : ''}>리플레이 감사 번들 저장 (logs/replay/ · 전달된 JPEG·요청 확인용)</label>` +
     `<label class="checkline"><input type="checkbox" id="set-voice"${s.voiceEnabled ? ' checked' : ''}>로컬 한국어 TTS 음성 출력 켜기</label>` +
     `<label class="field">고정 사용자 메모 (최대 5줄)<textarea id="set-profile" rows="3">${escapeHtml((s.userProfile || []).join('\n'))}</textarea></label>` +
     '</div>' +
     '<div class="modal-actions">' +
     '<button class="btn danger" data-action="clear-chat">대화 초기화</button>' +
-    '<button class="btn" data-action="restart-server">서버 재시작</button>' +
+    '<button class="btn" data-action="restart-server">재연결 / 재시작</button>' +
     '<button class="btn primary" data-action="save-settings">저장 및 적용</button>' +
     '</div></section></div>'
 }
@@ -899,12 +1439,25 @@ document.addEventListener('click', async e => {
   if (presetBtn) {
     const p = state.presets.find(x => x.id === presetBtn.dataset.presetId)
     if (p) {
+      if ($('#set-url') && p.baseUrl) $('#set-url').value = p.baseUrl
       if ($('#set-model')) $('#set-model').value = p.modelPath
       if ($('#set-mmproj')) $('#set-mmproj').value = p.mmprojPath || ''
       if ($('#set-lora')) $('#set-lora').value = p.loraPath || ''
       document.querySelectorAll('.preset-card').forEach(c => c.classList.toggle('selected', c === presetBtn))
-      toast(`프리셋 선택: ${p.label} — '저장 및 적용'을 누르면 전환됩니다.`)
+      if (p.isRemote && !($('#set-api-key')?.value || '').trim()) {
+        $('#set-api-key')?.focus()
+        toast(`프리셋 선택: ${p.label} — API 키를 입력한 뒤 '저장 및 적용'을 누르세요.`)
+      } else {
+        toast(`프리셋 선택: ${p.label} — '저장 및 적용'을 누르면 전환됩니다.`)
+      }
     }
+    return
+  }
+
+  const quickBtn = e.target.closest('.quick-chip')
+  if (quickBtn) {
+    const prompt = quickBtn.dataset.quickPrompt
+    if (prompt) void submitChat(prompt)
     return
   }
 
@@ -912,8 +1465,44 @@ document.addEventListener('click', async e => {
   if (!btn) return
 
   if (btn.id === 'settings-button') { void openSettingsModal(); return }
-  if (btn.id === 'connect-button') { void ensureLocalModel(); return }
+  if (btn.id === 'connect-button') {
+    if (isRemoteEndpoint() && !String(state.settings.apiKey || '').trim()) {
+      void openSettingsModal()
+    } else {
+      void ensureLocalModel()
+    }
+    return
+  }
   if (btn.id === 'quick-share' || btn.dataset.action === 'open-share') { void openShareModal(); return }
+  if (btn.id === 'quick-work' || btn.dataset.action === 'open-work') { void openWorkModal(); return }
+  if (btn.id === 'theme-toggle-btn') {
+    applyTheme(state.theme === 'dark' ? 'light' : 'dark')
+    return
+  }
+  if (btn.id === 'toggle-feed-btn') {
+    state.feedCollapsed = !state.feedCollapsed
+    $('#feed-drawer')?.classList.toggle('collapsed', state.feedCollapsed)
+    btn.setAttribute('aria-expanded', String(!state.feedCollapsed))
+    return
+  }
+  if (btn.id === 'scroll-bottom-btn') {
+    state.userNearBottom = true
+    scheduleScrollToBottom(true)
+    return
+  }
+  if (btn.id === 'clear-attachment-btn') {
+    state.attachment = null
+    if ($('#attachment-label')) $('#attachment-label').textContent = ''
+    if ($('#attachment-chip')) $('#attachment-chip').hidden = true
+    return
+  }
+  if (btn.dataset.action === 'abort-chat') {
+    stopSpeech()
+    if (state.busy && state.requestId) {
+      void invoke('v2_cancel_brain', { requestId: state.requestId }).catch(() => {})
+    }
+    return
+  }
   if (btn.id === 'toggle-monitor-btn') {
     state.monitorVisible = !state.monitorVisible
     $('#workspace')?.classList.toggle('monitor-hidden', !state.monitorVisible)
@@ -947,6 +1536,35 @@ document.addEventListener('click', async e => {
   const action = btn.dataset.action
   if (action === 'close') { closeOverlay(); return }
   if (action === 'refresh-share') { await openShareModal(); return }
+  if (action === 'refresh-work') { await openWorkModal(); return }
+  if (action === 'confirm-work') {
+    const picked = document.querySelector('input[name="work-win"]:checked')
+    if (!picked) { toast('허용할 작업 창을 선택해 주세요.'); return }
+    const source = {
+      window: Number(picked.dataset.window),
+      pid: Number(picked.dataset.pid),
+      title: picked.dataset.title || '',
+    }
+    closeOverlay()
+    await startDesktopWorkObserver(source)
+    return
+  }
+  if (action === 'stop-work') {
+    closeOverlay()
+    await stopDesktopWorkObserver()
+    toast('작업 창 관찰을 해제했습니다.')
+    return
+  }
+  if (action === 'inspect-work-now') {
+    btn.closest('.action-approval-card')?.remove()
+    void submitChat('작업 화면 오류 확인해 줘')
+    return
+  }
+  if (action === 'dismiss-proposal') {
+    const card = btn.closest('.action-approval-card')
+    if (card) card.innerHTML = '<div class="action-approval-detail">이 오류 제안은 숨겼습니다. 동일 오류가 유지되는 동안 다시 묻지 않습니다.</div>'
+    return
+  }
   if (action === 'confirm-share') {
     const picked = document.querySelector('input[name="share-win"]:checked')
     if (!picked) { toast('공유할 창을 선택해 주세요.'); return }
@@ -957,6 +1575,10 @@ document.addEventListener('click', async e => {
     }
     closeOverlay()
     await startWindowShare(source)
+    return
+  }
+  if (action === 'verify-image-pipeline') {
+    void runVerifyImagePipeline()
     return
   }
   if (action === 'stop-share') {
@@ -975,7 +1597,7 @@ document.addEventListener('click', async e => {
     if (state.manualCropActive) {
       await invoke('v2_set_manual_crop', { x0: null, y0: null, x1: null, y1: null }).catch(() => {})
       state.manualCropActive = false
-      pushFeed('cut', '수동 영역 해제 → 전체 창 100%(1280px) 복귀')
+      pushFeed('cut', '수동 영역 해제 → 전체 창 100%(1024px 3컷) 복귀')
       toast('전체 창 100%로 복귀했습니다.')
       void runSensingTick({ forceOs: false })
       updateStatusUi()
@@ -1043,9 +1665,13 @@ document.addEventListener('click', async e => {
       mmprojPath: $('#set-mmproj').value.trim(),
       loraPath: $('#set-lora').value.trim(),
       baseUrl: $('#set-url').value.trim().replace(/\/$/, ''),
+      apiKey: ($('#set-api-key')?.value || '').trim(),
       serverExecutable: $('#set-exe').value.trim(),
       companionTone: $('#set-tone').value,
+      beatObserverEnabled: Boolean($('#set-beat-observer')?.checked),
       proactiveEnabled: $('#set-proactive').checked,
+      videoChatterEnabled: Boolean($('#set-video-chatter')?.checked),
+      auditReplayEnabled: Boolean($('#set-audit-replay')?.checked),
       voiceEnabled: $('#set-voice').checked,
       userProfile: ($('#set-profile').value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 5),
     }
@@ -1055,6 +1681,7 @@ document.addEventListener('click', async e => {
         next.mmprojPath !== state.settings.mmprojPath ||
         next.loraPath !== state.settings.loraPath ||
         next.baseUrl !== state.settings.baseUrl ||
+        next.apiKey !== state.settings.apiKey ||
         next.serverExecutable !== state.settings.serverExecutable
       const toneChanged = next.companionTone !== state.settings.companionTone
       state.settings = await invoke('save_settings', { settings: next })
@@ -1086,10 +1713,13 @@ document.addEventListener('submit', e => {
 })
 
 document.addEventListener('input', e => {
-  if (e.target.id === 'draft' && e.target.value.trim()) {
-    stopSpeech()
-    if (state.proactiveBusy) {
-      void invoke('v2_abort_background').catch(() => {})
+  if (e.target.id === 'draft') {
+    autoResizeDraft()
+    if (e.target.value.trim()) {
+      stopSpeech()
+      if (state.proactiveBusy) {
+        void invoke('v2_abort_background').catch(() => {})
+      }
     }
   }
 })
@@ -1100,7 +1730,8 @@ document.addEventListener('change', e => {
     const reader = new FileReader()
     reader.onload = () => {
       state.attachment = { name: file.name, image: String(reader.result || '') }
-      if ($('#attachment-label')) $('#attachment-label').textContent = `첨부됨 · ${file.name}`
+      if ($('#attachment-label')) $('#attachment-label').textContent = `첨부 · ${file.name}`
+      if ($('#attachment-chip')) $('#attachment-chip').hidden = false
     }
     reader.readAsDataURL(file)
   }
@@ -1208,7 +1839,22 @@ document.addEventListener('pointerup', async () => {
 })
 
 async function init() {
-  if (!invoke || !listen) return
+  applyTheme(state.theme)
+  $('#messages')?.addEventListener('scroll', () => {
+    const box = $('#messages')
+    if (!box) return
+    const gap = box.scrollHeight - box.scrollTop - box.clientHeight
+    state.userNearBottom = gap < 56
+    const scrollBtn = $('#scroll-bottom-btn')
+    if (scrollBtn) scrollBtn.hidden = state.userNearBottom
+  }, { passive: true })
+
+  if (!invoke || !listen) {
+    renderAllMessages()
+    renderFeed()
+    updateStatusUi()
+    return
+  }
   await profilePhoto.load().catch(() => {})
   state.settings = await invoke('get_settings')
   state.messages = await invoke('load_chat_history').catch(() => [])
@@ -1217,8 +1863,11 @@ async function init() {
 
   await listen('chat-delta', ({ payload }) => {
     if (payload.requestId !== state.requestId || !state.pendingBubble) return
+    if (state.pendingBubble.dataset.waiting) {
+      delete state.pendingBubble.dataset.waiting
+    }
     state.pendingBubble.textContent += payload.content
-    $('#messages').scrollTop = $('#messages').scrollHeight
+    scheduleScrollToBottom(false)
   })
   await listen('chat-finished', ({ payload }) => {
     if (payload.requestId === state.requestId) {

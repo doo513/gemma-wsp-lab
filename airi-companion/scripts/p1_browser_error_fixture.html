@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>AIRI P1 작업 오류 테스트 콘솔</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #121518; color: #e8edf2; margin: 0; padding: 32px; }
+    .card { max-width: 640px; margin: 0 auto; background: #1a1f24; border: 1px solid #2e363f; border-radius: 12px; padding: 24px; }
+    .banner { padding: 14px 16px; border-radius: 8px; margin: 16px 0; font-weight: 600; }
+    .banner.err { background: #3b171b; border: 1px solid #d94c57; color: #ffd4d8; }
+    .banner.ok { background: #143326; border: 1px solid #2fb47a; color: #cdf7e4; }
+    .row { display: flex; gap: 10px; margin-top: 16px; }
+    button { padding: 10px 16px; border-radius: 8px; border: 1px solid #3c4652; background: #262e36; color: #fff; font-size: 14px; cursor: pointer; }
+    button.primary { background: #2f7d5b; border-color: #3da075; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>결제 연동 작업 콘솔 (P1 검증용)</h1>
+    <p>영상 재생 창과 분리된 실제 브라우저 작업 창에서 오류가 발생하고, 승인된 UIA 버튼 실행으로 복구되는지 검증합니다.</p>
+    <div id="status-banner" role="alert" class="banner err">오류: API 요청 실패 (503 Service Unavailable) #1042</div>
+    <div class="row">
+      <button id="retry-btn" class="primary" type="button">다시 시도</button>
+      <button id="trigger-err-btn" type="button">오류 다시 발생</button>
+    </div>
+  </main>
+  <script>
+    let seq = 1042
+    const banner = document.getElementById('status-banner')
+    document.getElementById('retry-btn').addEventListener('click', () => {
+      banner.className = 'banner ok'
+      banner.textContent = '정상 연결됨: 결제 API 응답 200 OK'
+      document.title = 'AIRI P1 작업 콘솔 · 정상'
+    })
+    document.getElementById('trigger-err-btn').addEventListener('click', () => {
+      seq += 1
+      banner.className = 'banner err'
+      banner.textContent = `오류: API 요청 실패 (503 Service Unavailable) #${seq}`
+      document.title = 'AIRI P1 작업 오류 테스트 콘솔'
+    })
+  </script>
+</body>
+</html>

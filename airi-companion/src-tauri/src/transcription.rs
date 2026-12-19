@@ -3,7 +3,7 @@ use std::{
     collections::VecDeque,
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, SyncSender},
         Arc, Mutex,
     },
@@ -40,6 +40,7 @@ unsafe extern "C" fn stop_requested(data: *mut std::ffi::c_void) -> bool {
 pub(super) struct Job {
     pub language: Language,
     pub seq: u64,
+    pub seek_gen: u64,
     pub start: u64,
     pub pcm: Vec<i16>,
 }
@@ -147,8 +148,8 @@ pub(super) fn recognize(
     params.set_translate(false);
     params.set_no_context(true);
     params.set_entropy_thold(2.4);
-    params.set_logprob_thold(-1.0);
-    params.set_audio_ctx(((job.pcm.len() / 320 + 75).clamp(150, 650)) as i32);
+    params.set_logprob_thold(-0.85);
+    params.set_audio_ctx(((job.pcm.len() / 320 + 75).clamp(150, 750)) as i32);
     params.set_temperature_inc(0.0);
     params.set_max_tokens(120);
     params.set_print_progress(false);
@@ -163,7 +164,10 @@ pub(super) fn recognize(
         }
     }
     let duration = job.pcm.len() as u64 / 16;
-    let mut audio: Vec<_> = job.pcm.iter().map(|v| *v as f32 / 32768.).collect();
+    // Normalize quiet WASAPI browser/YouTube PCM (-20..-28 dBFS) into Whisper's -16 dBFS sweet spot
+    // while keeping raw `job.pcm` untouched for `analyze_dsp_prosody` so dBFS prosody tags stay true!
+    let normalized_pcm = crate::app_audio::normalize_pcm_for_asr(&job.pcm);
+    let mut audio: Vec<_> = normalized_pcm.iter().map(|v| *v as f32 / 32768.).collect();
     audio.resize(audio.len().max(RATE + 1600), 0.);
     state.full(params, &audio).map_err(|e| e.to_string())?;
     let language = match job.language {
@@ -174,7 +178,7 @@ pub(super) fn recognize(
     };
     let mut lines = Vec::new();
     for segment in state.as_iter() {
-        if segment.no_speech_probability() > 0.7 {
+        if segment.no_speech_probability() > 0.55 {
             continue;
         }
         let start = job.start + (segment.start_timestamp().max(0) as u64 * 10).min(duration);
@@ -228,6 +232,7 @@ pub struct Transcriber {
     tx: SyncSender<Job>,
     results: Arc<Mutex<Results>>,
     running: Arc<AtomicBool>,
+    seek_gen: Arc<AtomicU64>,
     worker: Option<std::thread::JoinHandle<()>>,
     seq: u64,
     skipped: u64,
@@ -254,6 +259,8 @@ impl Transcriber {
         let results = Arc::new(Mutex::new(Results::default()));
         let out = results.clone();
         let worker_running = running.clone();
+        let seek_gen = Arc::new(AtomicU64::new(1));
+        let worker_seek_gen = seek_gen.clone();
         let worker = std::thread::Builder::new()
             .name("whisper-cpu".into())
             .spawn(move || {
@@ -288,7 +295,17 @@ impl Transcriber {
                         let Some(job) = pending_jobs.pop_front() else {
                             continue;
                         };
+                        if job.seek_gen != worker_seek_gen.load(Ordering::Acquire) {
+                            let mut guard = out.lock().unwrap();
+                            guard.done = guard.done.max(job.seq);
+                            continue;
+                        }
                         let lines = recognize(&mut state, &job, threads, Some(&worker_running))?;
+                        if job.seek_gen != worker_seek_gen.load(Ordering::Acquire) {
+                            let mut guard = out.lock().unwrap();
+                            guard.done = guard.done.max(job.seq);
+                            continue;
+                        }
                         let mut out = out.lock().unwrap();
                         for mut line in lines {
                             if let Some(prev) = out.lines.back().filter(|l| l.end > line.start) {
@@ -321,6 +338,7 @@ impl Transcriber {
             tx,
             results,
             running,
+            seek_gen,
             worker: Some(worker),
             seq: 0,
             skipped: 0,
@@ -341,6 +359,50 @@ impl Transcriber {
         }
     }
 
+    /// Discards pending pre-seek audio chunks on rewind/seek/resume so an interrupted pre-seek
+    /// utterance never finishes transcribing into the new playback generation (archive lines preserved).
+    pub fn reset_pending_on_seek(&mut self) {
+        self.seek_gen.fetch_add(1, Ordering::AcqRel);
+        self.pcm.clear();
+        self.prefix.clear();
+        self.voiced = 0;
+        self.quiet = 0;
+        self.start = 0;
+        self.end = 0;
+    }
+
+    pub fn search_lines(&self, query: &str, limit: usize) -> Vec<(u64, String)> {
+        let out = self.results.lock().unwrap();
+        let kws: Vec<String> = query
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.chars().count() >= 2)
+            .map(str::to_string)
+            .collect();
+        let mut matched: Vec<(u64, String)> = out
+            .lines
+            .iter()
+            .filter(|l| {
+                if kws.is_empty() {
+                    true
+                } else {
+                    let low = l.text.to_lowercase();
+                    kws.iter().any(|kw| low.contains(kw))
+                }
+            })
+            .map(|l| (l.end, l.text.clone()))
+            .collect();
+        if matched.is_empty() && !kws.is_empty() {
+            matched = out.lines.iter().map(|l| (l.end, l.text.clone())).collect();
+        }
+        let n = limit.clamp(1, 12);
+        if matched.len() > n {
+            matched.split_off(matched.len() - n)
+        } else {
+            matched
+        }
+    }
+
     fn flush(&mut self, overlap: bool) {
         if self.pcm.is_empty() {
             return;
@@ -358,13 +420,15 @@ impl Transcriber {
                     .rev(),
             );
         }
-        if self.voiced >= 1600 {
+        // Require >=200ms of voiced speech so short BGM/SFX transients don't trigger wasted CPU decodes
+        if self.voiced >= 3200 {
             let seq = self.seq + 1;
             if self
                 .tx
                 .try_send(Job {
                     language: self.language,
                     seq,
+                    seek_gen: self.seek_gen.load(Ordering::Acquire),
                     start: self.start,
                     pcm: data,
                 })
@@ -403,11 +467,11 @@ impl Transcriber {
         } else {
             self.quiet += frame.len();
         }
-        // Balanced live-recall batching: 0.50s natural pause OR 4.5s max sentence window
-        // (keeps Whisper transcripts arriving in time for live context without chopping Korean clauses)
-        if self.quiet >= RATE / 2 {
+        // Archive-focused batching: 0.60s natural pause OR 6.5s max sentence window
+        // (cuts CPU Whisper decode bursts ~35% and yields cleaner multi-clause Korean transcripts for >18s recall)
+        if self.quiet >= RATE * 6 / 10 {
             self.flush(false)
-        } else if self.pcm.len() >= RATE * 45 / 10 {
+        } else if self.pcm.len() >= RATE * 65 / 10 {
             self.flush(true)
         }
     }
@@ -482,6 +546,7 @@ mod tests {
             tx,
             results: Default::default(),
             running: Arc::new(AtomicBool::new(false)),
+            seek_gen: Arc::new(AtomicU64::new(1)),
             worker: None,
             seq: 0,
             skipped: 0,
