@@ -228,8 +228,10 @@ export class EpisodeEngine {
     this.maxUnrepliedProactiveInL0 = Number(options.maxUnrepliedProactiveInL0 ?? 0)
     this.unrepliedProactiveTotal = 0
 
-    // Dual-layer Speech separation: 0-6s = pure Gemma 4 E4B native WAV,
-    // 6s-24s (proactive, max 2 lines) / 6s-60s (user chat, max 4 lines) = clean Whisper background!
+    // Dual-layer Speech separation:
+    // - When nativeAudioEnabled=true (local Gemma 4 E4B WAV): hold back 0-6s Whisper so WAV owns live speech.
+    // - When nativeAudioEnabled=false (Frontier GPT/Gemini or Qwen3.5): 0ms delay + 3-minute 20-line window!
+    this.nativeAudioEnabled = Boolean(options.nativeAudioEnabled ?? true)
     this.speechLiveDelayMs = Number(options.speechLiveDelayMs ?? 6_000)
     this.liveSpeechWindowMs = Number(options.liveSpeechWindowMs ?? 60_000)
     this.proactiveSpeechWindowMs = Number(options.proactiveSpeechWindowMs ?? 24_000)
@@ -257,9 +259,10 @@ export class EpisodeEngine {
     // Clean Whisper Korean Speech Recognition timeline (live storyline + long-term recall!)
     this.openingArchive = [] // first 2-3 clean sentences of the video
     this.speechArchive = [] // [{ atMs, text, prosody }] up to 140 lines (~20-30 min)
-    // Append-Only BeatLog: chronological 1-line factual visual+speech timeline (code-owned, never rewritten!)
-    this.beatLog = [] // [{ atMs, mediaPosMs, playbackGen, text }] up to 40 beats
-    this.beatIntervalMs = Number(options.beatIntervalMs ?? 10_000)
+    // Append-Only BeatLog: chronological 1-line factual visual+speech timeline (batch-evicted for prompt cache!)
+    this.beatLog = [] // [{ atMs, mediaPosMs, playbackGen, frameIds, text }]
+    this.beatIntervalMs = Number(options.beatIntervalMs ?? 16_000)
+    this.postCutSettleMs = Number(options.postCutSettleMs ?? 3_500)
     this.lastBeatObservedMs = 0
     this.lastBeatFrameMs = 0
 
@@ -654,7 +657,7 @@ export class EpisodeEngine {
    * Appends 1 concise factual beat (`장소 | 인물(옷차림) | 핵심 행동·대사`) into the Append-Only BeatLog.
    * Code owns the timeline — beats are NEVER rewritten or recursively summarized (prevents 4B/9B collapse!).
    */
-  ingestBeat(beat, { mediaPosMs = null, newestFrameMs = 0, nowMs = Date.now() } = {}) {
+  ingestBeat(beat, { mediaPosMs = null, newestFrameMs = 0, frameIds = [], nowMs = Date.now() } = {}) {
     if (!this.current) return false
     const clean = String(beat || '')
       .replace(/\[Notice\].*/gu, '')
@@ -673,14 +676,20 @@ export class EpisodeEngine {
     const posMs = Number.isFinite(mediaPosMs) && mediaPosMs >= 0
       ? mediaPosMs
       : (this.current?.positionMs ?? null)
+    const linkedFrameIds = Array.isArray(frameIds)
+      ? frameIds.map(Number).filter(n => Number.isFinite(n) && n > 0).slice(0, 4)
+      : []
     this.beatLog.push({
       atMs: nowMs,
       mediaPosMs: posMs,
       playbackGen: this.playbackGen,
+      frameIds: linkedFrameIds,
       text: clean,
     })
-    if (this.beatLog.length > 40) {
-      this.beatLog.shift()
+    // Batch-evict 16 oldest beats only past 48 so the append-only timeline prefix stays byte-identical
+    // for OpenAI Prompt Caching across 16+ consecutive turns instead of invalidating on every beat!
+    if (this.beatLog.length > 48) {
+      this.beatLog.splice(0, 16)
     }
     this.lastBeatObservedMs = nowMs
     const frameMark = newestFrameMs > 0 ? newestFrameMs : this.latestFrameMs
@@ -720,10 +729,54 @@ export class EpisodeEngine {
   }
 
   /**
-   * Prepares inputs for `v2_observe_beat`: current media clock window, last 12s clean Whisper text,
-   * and an optional `prevBeatHint` ONLY when no major scene cut or seek occurred since the last beat.
+   * Formats cache-stable append-only prefix (`[Context]` + `[확인된 사실]` + `[영상 시청 타임라인]`)
+   * placed BEFORE volatile `image_url` parts to maximize OpenAI Prompt Caching hits!
    */
-  prepareBeatObservation(nowMs = Date.now()) {
+  formatStableTimelinePrefix() {
+    const sections = []
+    const stableContext = this.context.formatContextPromptText(['media:now-playing'])
+    if (stableContext) {
+      sections.push(stableContext)
+    }
+    const memoryMd = this.facts.formatMarkdown()
+    if (memoryMd) {
+      sections.push(memoryMd)
+    }
+    if (this.beatLog.length) {
+      const curPosMs = Number(this.current?.positionMs || 0)
+      const visibleBeats = this.beatLog.filter(item => {
+        if (
+          curPosMs > 0 &&
+          (item.playbackGen ?? 1) < this.playbackGen &&
+          Number.isFinite(item.mediaPosMs) &&
+          item.mediaPosMs > curPosMs + 5_000
+        ) {
+          return false
+        }
+        return true
+      })
+      if (visibleBeats.length) {
+        const timeline = visibleBeats
+          .map(item => {
+            const clock = Number.isFinite(item.mediaPosMs) && item.mediaPosMs > 0
+              ? `${formatClock(item.mediaPosMs)} `
+              : ''
+            return `- ${clock}${item.text}`
+          })
+          .join('\n')
+        sections.push(`[영상 시청 타임라인 (시간순)]\n${timeline}`)
+      }
+    }
+    return sections.join('\n\n')
+  }
+
+  /**
+   * Prepares inputs for unified 1-call `v2_observe_and_react` (15~20s cadence):
+   * - `stableTimelinePrefix` placed BEFORE images (OpenAI Prompt Cache hit!)
+   * - Post-cut settle guard: suppresses `allowSpeak` during 3.5s right after a major scene cut
+   *   and filters out pre-cut speech when speaking so stale backtalk never triggers.
+   */
+  prepareBeatObservation(nowMs = Date.now(), { allowSpeak = false } = {}) {
     if (!this.current) return null
     const endMs = this.current.positionMs > 0
       ? this.current.positionMs
@@ -731,13 +784,21 @@ export class EpisodeEngine {
     const startMs = Math.max(0, endMs - this.beatIntervalMs)
     const windowLabel = `${formatClock(startMs)}~${formatClock(endMs)}`
 
-    const speechFloor = Math.max(nowMs - 12_000, this.lastSeekWallMs)
+    const inPostCutSettle =
+      this.lastMajorCutWallMs > 0 && nowMs - this.lastMajorCutWallMs < this.postCutSettleMs
+    const effectiveAllowSpeak = Boolean(allowSpeak) && !inPostCutSettle
+
+    const speechCutFloor = effectiveAllowSpeak ? this.lastMajorCutWallMs : 0
+    const speechFloor = Math.max(nowMs - Math.max(16_000, this.beatIntervalMs), this.lastSeekWallMs, speechCutFloor)
     const recentSpeechText = this.speechArchive
       .filter(item => (item.playbackGen ?? 1) === this.playbackGen && item.atMs >= speechFloor)
-      .slice(-3)
-      .map(item => item.text)
-      .join(' / ')
-      .slice(0, 240)
+      .slice(-5)
+      .map(item => {
+        const clock = Number.isFinite(item.mediaPosMs) && item.mediaPosMs > 0 ? `${formatClock(item.mediaPosMs)} ` : ''
+        return `- ${clock}${item.text}`
+      })
+      .join('\n')
+      .slice(0, 360)
 
     const lastBeat = this.beatLog.at(-1) || null
     const cutOrSeekAfterLast =
@@ -746,8 +807,10 @@ export class EpisodeEngine {
 
     return {
       windowLabel,
+      stableTimelinePrefix: this.formatStableTimelinePrefix() || null,
       recentSpeechText: recentSpeechText || null,
       prevBeatHint,
+      allowSpeak: effectiveAllowSpeak,
       sinceAudioMs: Math.max(this.lastBeatObservedMs, this.lastSeekWallMs),
       nowMs,
     }
@@ -821,13 +884,23 @@ export class EpisodeEngine {
    * - `proactive=false` (`live_chat`): wider `6s..60s` window (max 4 lines) so user questions about
    *   recent setups (`방금 저 남자 옷 왜 저래?`) keep full context!
    */
+  setNativeAudioEnabled(enabled) {
+    this.nativeAudioEnabled = Boolean(enabled)
+  }
+
   _formatRecentSpeechContext(nowMs = Date.now(), { proactive = false } = {}) {
     if (!this.speechArchive.length) return ''
-    const winMs = proactive ? this.proactiveSpeechWindowMs : this.liveSpeechWindowMs
-    const maxLines = proactive ? 2 : this.liveSpeechMaxLines
+    const hasWav = this.nativeAudioEnabled
+    const delayMs = hasWav ? this.speechLiveDelayMs : 0
+    const winMs = proactive
+      ? (hasWav ? this.proactiveSpeechWindowMs : Math.max(this.proactiveSpeechWindowMs, 45_000))
+      : (hasWav ? this.liveSpeechWindowMs : Math.max(this.liveSpeechWindowMs, 180_000))
+    const maxLines = proactive
+      ? (hasWav ? 2 : 6)
+      : (hasWav ? this.liveSpeechMaxLines : Math.max(this.liveSpeechMaxLines, 20))
     const sceneFloor = proactive ? Math.max(this.lastSeekWallMs, this.lastMajorCutWallMs) : this.lastSeekWallMs
     const floorMs = Math.max(nowMs - winMs, sceneFloor)
-    const ceilingMs = nowMs - this.speechLiveDelayMs
+    const ceilingMs = nowMs - delayMs
     if (ceilingMs < floorMs) return ''
     const recent = this.speechArchive
       .filter(
@@ -898,34 +971,20 @@ export class EpisodeEngine {
     { includeRecentSpeech = true, proactiveSpeech = false } = {},
   ) {
     const sections = []
-    const stableContext = this.context.formatContextPromptText(['media:now-playing'])
-    if (stableContext) {
-      sections.push(stableContext)
+    // Cache-stable prefix FIRST (Context + Facts + Append-Only Timeline + Previous State),
+    // volatile per-turn speech LAST so `v2_brain.rs` places stable prefix strictly BEFORE `image_url`!
+    const stablePrefix = this.formatStableTimelinePrefix()
+    if (stablePrefix) {
+      sections.push(stablePrefix)
     }
-    const memoryMd = this.facts.formatMarkdown()
-    if (memoryMd) {
-      sections.push(memoryMd)
+    if (previousStateMarkdown) {
+      sections.push(previousStateMarkdown)
     }
     if (includeRecentSpeech) {
       const recentSpeech = this._formatRecentSpeechContext(nowMs, { proactive: proactiveSpeech })
       if (recentSpeech) {
         sections.push(recentSpeech)
       }
-    }
-    if (this.beatLog.length) {
-      const timeline = this.beatLog
-        .slice(-24)
-        .map(item => {
-          const clock = Number.isFinite(item.mediaPosMs) && item.mediaPosMs > 0
-            ? `${formatClock(item.mediaPosMs)} `
-            : ''
-          return `- ${clock}${item.text}`
-        })
-        .join('\n')
-      sections.push(`[영상 시청 타임라인 (시간순)]\n${timeline}`)
-    }
-    if (previousStateMarkdown) {
-      sections.push(previousStateMarkdown)
     }
     return sections.join('\n\n')
   }
@@ -962,14 +1021,8 @@ export class EpisodeEngine {
     const isDetailQ = intent === 'visual_detail' || VISUAL_DETAIL_RE.test(q)
     const isRebuttal = intent === 'rebuttal' || REBUTTAL_OR_FOLLOWUP_RE.test(q)
 
-    if (isDetailQ) {
-      return { attachFrame: true, attachPair: true, hdDetail: true, attachAudio: true, targetSource: 'video', intentKind: 'visual_detail' }
-    }
-    if (isRebuttal && (this.allTurns.length > 0 || this.memory.dialogueNotes.length > 0)) {
-      return { attachFrame: false, attachPair: false, hdDetail: false, attachAudio: false, targetSource: 'none', intentKind: 'rebuttal' }
-    }
-    // Critical RC-2 fix: NEVER attach live current WAV on past-recall / relative-offset questions!
-    // Empirical B4 ablation proved live WAV overwrites past memory 5/5 times on 4B models.
+    // CRITICAL FIX: Temporal/past intents MUST take precedence over `isDetailQ` ("30초 전 화면의 글자 뭐였어?")
+    // so past-subtitle queries NEVER get overwritten as `visual_detail` + `hdDetail: true` (live 1280px)!
     if (intent === 'past_recall' || intent === 'relative_offset') {
       return { attachFrame: true, attachPair: true, hdDetail: false, attachAudio: false, targetSource: 'video', intentKind: intent }
     }
@@ -983,6 +1036,12 @@ export class EpisodeEngine {
         targetSource: 'video',
         intentKind: intent,
       }
+    }
+    if (isDetailQ) {
+      return { attachFrame: true, attachPair: true, hdDetail: true, attachAudio: true, targetSource: 'video', intentKind: 'visual_detail' }
+    }
+    if (isRebuttal && (this.allTurns.length > 0 || this.memory.dialogueNotes.length > 0)) {
+      return { attachFrame: false, attachPair: false, hdDetail: false, attachAudio: false, targetSource: 'none', intentKind: 'rebuttal' }
     }
     return { attachFrame: true, attachPair: true, hdDetail: false, attachAudio: true, targetSource: 'video', intentKind: 'live_chat' }
   }
@@ -1258,6 +1317,9 @@ export class EpisodeEngine {
     }
     if (this.lastUserTurnAtMs > 0 && nowMs - this.lastUserTurnAtMs < this.userReplyGraceMs) {
       return { allow: false, reason: 'post_user_turn_grace' }
+    }
+    if (this.lastMajorCutWallMs > 0 && nowMs - this.lastMajorCutWallMs < this.postCutSettleMs) {
+      return { allow: false, reason: 'post_cut_settle' }
     }
     const retryWaitMs =
       this.consecutiveProactiveSilents >= 6

@@ -95,10 +95,16 @@ export function isCleanArchiveLine(text) {
 }
 
 export function extractKeywords(text) {
+  const STOP = new Set([
+    '아까', '방금', '지금', '이거', '저거', '그거', '여기', '저기', '거기',
+    '영상', '영상에서', '화면', '화면에서', '내용', '어떻게', '무슨', '뭐야', '있어', '했어', '어땠어',
+    '사람', '사람이야', '아니', '아니야', '진짜', '완전', '그냥', '근데', '그래서', '그러면',
+    '계속', '계속해서', '말해', '말해줘', '말해주라', '알려줘', '보여',
+  ])
   return String(text || '')
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/gu)
-    .filter(w => w.length >= 2 && !['아까', '방금', '지금', '이거', '저거', '그거', '영상', '화면', '내용', '어떻게', '무슨', '뭐야', '있어', '했어', '어땠어', '사람', '사람이야'].includes(w))
+    .filter(w => w.length >= 2 && !STOP.has(w))
 }
 
 export function clipText(text, maxChars) {

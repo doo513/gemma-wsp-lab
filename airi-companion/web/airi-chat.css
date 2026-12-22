@@ -1038,6 +1038,29 @@ button, input, select, textarea { font: inherit; color: inherit; }
   background: var(--surface-soft);
   width: 100%;
 }
+.persona-preview {
+  margin-top: 2px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 400;
+}
+.persona-preview-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.persona-preview code {
+  font-size: 11px;
+  color: var(--ink);
+  word-break: break-all;
+}
 .checkline {
   display: flex;
   align-items: center;

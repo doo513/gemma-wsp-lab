@@ -14,6 +14,7 @@ mod desktop_observer;
 mod desktop_shell;
 mod model_adapter;
 mod os_sensing;
+mod persona;
 mod transcription;
 mod turn_audit;
 mod v2_brain;
@@ -111,6 +112,8 @@ pub struct AppSettings {
     pub user_profile: Vec<String>,
     #[serde(default)]
     pub voice_enabled: bool,
+    #[serde(default = "default_persona_id")]
+    pub persona_id: String,
     #[serde(default = "default_companion_tone")]
     pub companion_tone: String,
     #[serde(default = "default_true")]
@@ -167,6 +170,9 @@ fn default_model() -> String {
 fn default_server_executable() -> String {
     "llama-server.exe".into()
 }
+fn default_persona_id() -> String {
+    persona::DEFAULT_PERSONA_ID.into()
+}
 fn default_companion_tone() -> String {
     "casual".into()
 }
@@ -185,6 +191,7 @@ impl Default for AppSettings {
             lora_path: String::new(),
             user_profile: Vec::new(),
             voice_enabled: false,
+            persona_id: default_persona_id(),
             companion_tone: default_companion_tone(),
             proactive_enabled: true,
             beat_observer_enabled: true,
@@ -206,6 +213,7 @@ pub struct AppState {
     pub client: Client,
     pub settings_path: PathBuf,
     pub history_path: PathBuf,
+    pub personas_dir: PathBuf,
     server_child: Mutex<Option<Child>>,
     server_log_path: PathBuf,
     #[cfg(windows)]
@@ -324,13 +332,27 @@ fn normalize_migrated_model(model: &str, base_url: &str) -> String {
 
 fn read_settings(path: &Path) -> AppSettings {
     let existed = path.is_file();
-    let mut settings = fs::read_to_string(path)
+    let raw_text = fs::read_to_string(path)
         .ok()
-        .map(|s| s.trim_start_matches('\u{feff}').to_string())
-        .and_then(|text| serde_json::from_str::<AppSettings>(&text).ok())
+        .map(|s| s.trim_start_matches('\u{feff}').to_string());
+    let had_persona_id = raw_text
+        .as_deref()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .and_then(|v| v.get("personaId").cloned())
+        .is_some();
+    let mut settings = raw_text
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<AppSettings>(text).ok())
         .unwrap_or_default();
 
     let mut migrated = false;
+    if !had_persona_id && settings.companion_tone.eq_ignore_ascii_case("polite") {
+        settings.persona_id = "analyst-polite".into();
+        migrated = true;
+    } else if persona::sanitize_persona_id(&settings.persona_id).is_none() {
+        settings.persona_id = persona::DEFAULT_PERSONA_ID.into();
+        migrated = true;
+    }
     if validate_endpoint_url(&settings.base_url).is_err() {
         settings.base_url = DEFAULT_BASE_URL.into();
         migrated = true;
@@ -519,8 +541,38 @@ fn discover_local_models() -> Vec<LocalModelPreset> {
     let qwen35_mmproj = find_hf_cached_gguf("models--unsloth--Qwen3.5-9B-GGUF", "mmproj");
 
     presets.push(LocalModelPreset {
+        id: "frontier-openai-gpt6-luna".into(),
+        label: "GPT-6 Luna (OpenAI 프론티어 API · 권장)".into(),
+        base_url: "https://api.openai.com/v1".into(),
+        is_remote: true,
+        model_path: "gpt-6-luna".into(),
+        mmproj_path: String::new(),
+        lora_path: String::new(),
+        supports_vision: true,
+        supports_audio: false,
+        kv_cache_verified: true,
+        vram_mib: 0,
+        recommended: true,
+        note: "고속 프론티어 비전·도구 호출(약 1.0~1.4초) · OpenAI API 키 입력 필요 (로컬 VRAM 0GB)".into(),
+    });
+    presets.push(LocalModelPreset {
+        id: "frontier-gemini-3-flash".into(),
+        label: "Gemini 3 Flash Preview (Google 프론티어 API)".into(),
+        base_url: "https://generativelanguage.googleapis.com/v1beta/openai".into(),
+        is_remote: true,
+        model_path: "gemini-3-flash-preview".into(),
+        mmproj_path: String::new(),
+        lora_path: String::new(),
+        supports_vision: true,
+        supports_audio: false,
+        kv_cache_verified: true,
+        vram_mib: 0,
+        recommended: false,
+        note: "Google AI Studio 최신 Flash 비전·도구 API (로컬 VRAM 0GB)".into(),
+    });
+    presets.push(LocalModelPreset {
         id: "frontier-gemini-25-flash".into(),
-        label: "Gemini 2.5 Flash (프론티어 API · 권장)".into(),
+        label: "Gemini 2.5 Flash (Google 프론티어 API)".into(),
         base_url: "https://generativelanguage.googleapis.com/v1beta/openai".into(),
         is_remote: true,
         model_path: "gemini-2.5-flash".into(),
@@ -530,7 +582,7 @@ fn discover_local_models() -> Vec<LocalModelPreset> {
         supports_audio: false,
         kv_cache_verified: true,
         vram_mib: 0,
-        recommended: true,
+        recommended: false,
         note: "프론티어 비전·도구·복선 추론 · Google AI Studio API 키 입력 필요 (로컬 VRAM 0GB)".into(),
     });
     presets.push(LocalModelPreset {
@@ -754,12 +806,17 @@ async fn get_system_diagnostics(
 }
 
 #[tauri::command]
+fn list_personas(state: State<'_, AppState>) -> Vec<persona::PersonaSummary> {
+    let _ = persona::ensure_default_personas(&state.personas_dir);
+    persona::list_personas(&state.personas_dir)
+}
+
+#[tauri::command]
 fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<AppSettings, String> {
-    let tone = if settings.companion_tone.trim().eq_ignore_ascii_case("polite") {
-        "polite".to_string()
-    } else {
-        "casual".to_string()
-    };
+    let persona_id = persona::sanitize_persona_id(&settings.persona_id)
+        .unwrap_or_else(|| persona::DEFAULT_PERSONA_ID.into());
+    let active_persona = persona::load_persona(Some(&state.personas_dir), &persona_id);
+    let tone = active_persona.tone;
     let validated_url = validate_endpoint_url(&settings.base_url)?;
     let remote = is_remote_endpoint(&validated_url);
     let normalized = AppSettings {
@@ -777,6 +834,7 @@ fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<Ap
             .take(5)
             .collect(),
         voice_enabled: settings.voice_enabled,
+        persona_id,
         companion_tone: tone,
         proactive_enabled: settings.proactive_enabled,
         beat_observer_enabled: settings.beat_observer_enabled,
@@ -958,8 +1016,11 @@ fn main() {
         .manage(v2_brain::BrainSlot::default())
         .setup(|app| {
             app_audio::current_unix_ms();
-            let settings_path = app.path().app_config_dir()?.join("settings.json");
-            let history_path = app.path().app_config_dir()?.join("chat-history-v2.json");
+            let config_dir = app.path().app_config_dir()?;
+            let settings_path = config_dir.join("settings.json");
+            let history_path = config_dir.join("chat-history-v2.json");
+            let personas_dir = config_dir.join("personas");
+            let _ = persona::ensure_default_personas(&personas_dir);
             let server_log_path = app.path().app_log_dir()?.join("llama-server.log");
             let settings = read_settings(&settings_path);
             if settings.always_on_top {
@@ -981,6 +1042,7 @@ fn main() {
                     .build()?,
                 settings_path,
                 history_path,
+                personas_dir,
                 server_child: Mutex::new(None),
                 server_log_path,
                 #[cfg(windows)]
@@ -1011,6 +1073,7 @@ fn main() {
             action_controller::action_execute_approved,
             v2_brain::v2_chat_stream,
             v2_brain::v2_observe_beat,
+            v2_brain::v2_observe_and_react,
             v2_brain::v2_proactive_check,
             v2_brain::v2_desktop_propose_help,
             v2_brain::v2_action_verify_explain,
@@ -1019,6 +1082,7 @@ fn main() {
             v2_brain::v2_abort_background,
             v2_brain::v2_cancel_brain,
             get_settings,
+            list_personas,
             save_settings,
             discover_local_models,
             get_system_diagnostics,

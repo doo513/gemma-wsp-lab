@@ -15,10 +15,11 @@ use crate::{
     app_audio::AppAudio,
     desktop_observer::{capture_permitted_desktop_frame_1280, DesktopObserverState},
     model_adapter::{
-        build_agent_tools_schema, build_chat_request_body, build_chat_request_body_with_tools,
-        build_system_prompt, resolve_capabilities, PromptMode,
+        build_agent_tools_schema, build_chat_request_body, build_chat_request_body_for_persona,
+        build_system_prompt_with_persona, resolve_capabilities, PromptMode,
     },
     normalize_base_url,
+    persona::{load_persona, PersonaSpec},
     turn_audit::{append_audit_trace, save_replay_bundle, SelectedFrameAudit, TurnAuditRecord},
     visual_sensing::{EvidenceStatus, LabeledEvidence, VisualSensingState},
     AppSettings, AppState, ChatMessage,
@@ -121,6 +122,27 @@ pub struct ObserveBeatResult {
     pub frame_ids: Vec<u64>,
     pub wall_ms: u64,
     pub prompt_cached_tokens: Option<u64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObserveAndReactResult {
+    pub beat: String,
+    pub action: String, // "speak" | "stay_silent"
+    pub message: String,
+    pub media_pos_ms: Option<u64>,
+    pub newest_frame_ms: u64,
+    pub newest_audio_ms: u64,
+    pub attached_count: usize,
+    pub attached_audio: bool,
+    pub audio_duration_ms: u64,
+    pub media_id: Option<String>,
+    pub frame_ids: Vec<u64>,
+    pub wall_ms: u64,
+    pub prompt_tokens: Option<u64>,
+    pub prompt_cached_tokens: Option<u64>,
+    pub prompt_ms: Option<f64>,
+    pub eval_ms: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -588,14 +610,30 @@ fn strip_internal_control_prefixes(text: &str) -> &str {
     }
 }
 
+/// Normalizes any `[SILENT]` control variant including inner/outer whitespace (`[ SILENT ]`, `[ silent ]`).
+pub fn is_silent_control_token(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let compact: String = trimmed
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .to_ascii_uppercase();
+    compact == "SILENT"
+        || compact == "[SILENT]"
+        || compact.starts_with("[SILENT")
+        || compact == "침묵"
+        || compact == "없음"
+        || compact == "NULL"
+        || compact == "NONE"
+}
+
 pub fn sanitize_foreground_chat_reply(reply: &str, is_polite: bool, has_media: bool) -> String {
     let clean_emoji = strip_chat_emojis(reply);
     let trimmed = strip_internal_control_prefixes(&clean_emoji);
-    let upper = trimmed.to_ascii_uppercase();
-    let is_silent_leak = trimmed.is_empty()
-        || upper == "[SILENT]"
-        || upper == "SILENT"
-        || upper.starts_with("[SILENT");
+    let is_silent_leak = is_silent_control_token(trimmed);
     if is_silent_leak {
         if has_media {
             if is_polite {
@@ -667,22 +705,19 @@ pub fn parse_proactive_chatter_reply(raw: &str, finish_reason: Option<&str>) -> 
     if finish_reason == Some("length") {
         return empty_silent();
     }
-    let no_emoji = strip_chat_emojis(raw);
+    let first_line = raw
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let no_emoji = strip_chat_emojis(first_line);
     let no_jamo = strip_jamo_laugh_cry_tail(&no_emoji);
     let trimmed = strip_internal_control_prefixes(&no_jamo)
         .replace("화면 속 인물이 ", "")
         .replace("화면 속 인물들이 ", "")
         .trim()
         .to_string();
-    let upper = trimmed.to_ascii_uppercase();
-    if trimmed.is_empty()
-        || upper == "SILENT"
-        || upper == "[SILENT]"
-        || upper.starts_with("[SILENT")
-        || trimmed == "침묵"
-        || trimmed == "없음"
-        || is_vague_proactive_filler(&trimmed)
-    {
+    if is_silent_control_token(&trimmed) || is_vague_proactive_filler(&trimmed) {
         return empty_silent();
     }
     ProactiveReply {
@@ -702,14 +737,14 @@ pub fn parse_proactive_chatter_reply(raw: &str, finish_reason: Option<&str>) -> 
 
 /// Parses Desktop Help Proposal output cleanly WITHOUT applying video-chatter tone/filler filters.
 pub fn parse_desktop_proposal_reply(raw: &str) -> ProactiveReply {
-    let no_emoji = strip_chat_emojis(raw);
+    let first_line = raw
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let no_emoji = strip_chat_emojis(first_line);
     let trimmed = strip_internal_control_prefixes(&no_emoji).trim().to_string();
-    let upper = trimmed.to_ascii_uppercase();
-    if trimmed.is_empty()
-        || upper == "SILENT"
-        || upper == "[SILENT]"
-        || upper.starts_with("[SILENT")
-    {
+    if is_silent_control_token(&trimmed) {
         ProactiveReply {
             action: "stay_silent".into(),
             message: String::new(),
@@ -765,16 +800,101 @@ fn build_labeled_evidence_entries(
     (entries, audits)
 }
 
-/// Attaches chronological `(label, image_url)` evidence + optional native `input_audio` WAV to a message.
-pub fn attach_evidence_to_message(
+/// Parses unified 1-call `{"beat":"...","say":"..."}` JSON output (or gracefully falls back to 1-line beat).
+pub fn parse_observe_and_react_output(
+    raw: &str,
+    finish_reason: Option<&str>,
+    allow_speak: bool,
+) -> (String, ProactiveReply) {
+    let trimmed = raw.trim();
+    let unfenced = if let Some(rest) = trimmed.strip_prefix("```") {
+        let after_lang = rest
+            .split_once('\n')
+            .map(|(_, b)| b)
+            .unwrap_or(rest);
+        after_lang.trim().trim_end_matches("```").trim()
+    } else {
+        trimmed
+    };
+    let candidate_json = if let (Some(l), Some(r)) = (unfenced.find('{'), unfenced.rfind('}')) {
+        if r > l {
+            &unfenced[l..=r]
+        } else {
+            unfenced
+        }
+    } else {
+        unfenced
+    };
+
+    if let Ok(val) = serde_json::from_str::<Value>(candidate_json) {
+        let raw_beat = val.get("beat").and_then(Value::as_str).unwrap_or("");
+        let beat = strip_chat_emojis(raw_beat)
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_start_matches(['-', '•', ' '])
+            .chars()
+            .take(160)
+            .collect::<String>();
+        let raw_say = val.get("say").and_then(Value::as_str).unwrap_or("[SILENT]");
+        let reply = if allow_speak {
+            parse_proactive_chatter_reply(raw_say, finish_reason)
+        } else {
+            parse_proactive_chatter_reply("[SILENT]", None)
+        };
+        return (beat, reply);
+    }
+
+    // Graceful fallback if a smaller model emitted plain 1-line text instead of JSON
+    let beat = strip_chat_emojis(unfenced)
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !is_silent_control_token(l))
+        .unwrap_or("")
+        .trim_start_matches(['-', '•', ' '])
+        .chars()
+        .take(160)
+        .collect::<String>();
+    (beat, parse_proactive_chatter_reply("[SILENT]", None))
+}
+
+/// Splits `dynamic_system_suffix` into:
+/// - `stable_prefix`: append-only `[Context]`, `[확인된 사실]`, `[영상 시청 타임라인]`, `[이전 대화 요약]`
+///   placed STRICTLY BEFORE volatile `image_url` parts to activate OpenAI automatic Prompt Caching!
+/// - `volatile_suffix`: per-turn `[직전 영상 대사]` / `[참고 배경]` placed AFTER `image_url` parts.
+pub fn split_stable_and_volatile_context(dynamic_context: Option<&str>) -> (String, String) {
+    let Some(raw) = dynamic_context.map(str::trim).filter(|s| !s.is_empty()) else {
+        return (String::new(), String::new());
+    };
+    let mut stable = Vec::new();
+    let mut volatile = Vec::new();
+    for block in raw.split("\n\n").map(str::trim).filter(|s| !s.is_empty()) {
+        if block.starts_with("[직전 영상 대사]") || block.starts_with("[참고 배경") {
+            volatile.push(block);
+        } else {
+            stable.push(block);
+        }
+    }
+    (stable.join("\n\n"), volatile.join("\n\n"))
+}
+
+/// Places cache-stable prefix text BEFORE volatile `image_url` + `input_audio` parts,
+/// and keeps the volatile turn text/question AFTER media parts.
+pub fn attach_evidence_with_stable_prefix(
     msg: &mut ChatMessage,
+    stable_prefix: Option<&str>,
     frame_entries: &[(String, String)],
     audio_wav_b64: Option<&str>,
 ) -> (usize, bool) {
-    if frame_entries.is_empty() && audio_wav_b64.is_none() {
+    let prefix_clean = stable_prefix.map(str::trim).filter(|s| !s.is_empty());
+    if prefix_clean.is_none() && frame_entries.is_empty() && audio_wav_b64.is_none() {
         return (0, false);
     }
     let mut parts: Vec<Value> = Vec::new();
+    if let Some(p) = prefix_clean {
+        parts.push(json!({ "type": "text", "text": p }));
+    }
     for (label, url) in frame_entries {
         if !label.is_empty() {
             parts.push(json!({ "type": "text", "text": label }));
@@ -800,7 +920,9 @@ pub fn attach_evidence_to_message(
     match &mut msg.content {
         Value::String(text) => {
             let owned = std::mem::take(text);
-            parts.push(json!({ "type": "text", "text": owned }));
+            if !owned.trim().is_empty() {
+                parts.push(json!({ "type": "text", "text": owned }));
+            }
             msg.content = Value::Array(parts);
             (img_count, has_audio)
         }
@@ -812,6 +934,15 @@ pub fn attach_evidence_to_message(
         }
         _ => (0, false),
     }
+}
+
+/// Attaches chronological `(label, image_url)` evidence + optional native `input_audio` WAV to a message.
+pub fn attach_evidence_to_message(
+    msg: &mut ChatMessage,
+    frame_entries: &[(String, String)],
+    audio_wav_b64: Option<&str>,
+) -> (usize, bool) {
+    attach_evidence_with_stable_prefix(msg, None, frame_entries, audio_wav_b64)
 }
 
 fn prepend_context_to_message(msg: &mut ChatMessage, context: &str) {
@@ -1227,6 +1358,10 @@ async fn run_sse_completion(
     Ok(acc)
 }
 
+fn resolve_active_persona(state: &AppState, settings: &AppSettings) -> PersonaSpec {
+    load_persona(Some(state.personas_dir.as_path()), &settings.persona_id)
+}
+
 #[tauri::command]
 pub async fn v2_chat_stream(
     app: tauri::AppHandle,
@@ -1255,7 +1390,8 @@ pub async fn v2_chat_stream(
     };
     let settings = state.settings.read().unwrap().clone();
     let caps = resolve_capabilities(&settings);
-    let frozen_prompt = build_system_prompt(&settings, PromptMode::Chat);
+    let persona = resolve_active_persona(&state, &settings);
+    let frozen_prompt = build_system_prompt_with_persona(&settings, &persona, PromptMode::Chat);
     let desktop_hwnd = target_desktop_hwnd.unwrap_or(0);
     let intent_label = intent_kind.clone().unwrap_or_else(|| "live_chat".into());
 
@@ -1269,9 +1405,10 @@ pub async fn v2_chat_stream(
         || desktop_hwnd != 0
         || (attach_frame && caps.supports_vision)
         || (attach_audio.unwrap_or(false) && caps.supports_audio);
+    let (stable_ctx, volatile_ctx) = split_stable_and_volatile_context(dynamic_system_suffix.as_deref());
     let mut full = assemble_folded_messages(
         frozen_prompt,
-        dynamic_system_suffix.as_deref(),
+        if volatile_ctx.is_empty() { None } else { Some(volatile_ctx.as_str()) },
         messages,
         &brain,
         !will_attach_fresh_media,
@@ -1350,8 +1487,10 @@ pub async fn v2_chat_stream(
             );
             collected_frame_ids = sel.collected_ids;
             evidence_status = format!("{}:{}", sel.status.as_str(), sel.reason);
-            // CRITICAL FIX: Only upgrade to live 1280px HD on live/visual_detail queries — NEVER overwrite past frames!
+            // CRITICAL FIX: Only upgrade to live 1280px HD when selection is strictly `live_recent` —
+            // NEVER overwrite past/relative/comparison frames with the current live frame!
             if hd_detail.unwrap_or(false)
+                && sel.reason == "live_recent"
                 && matches!(intent_label.as_str(), "live_chat" | "visual_detail")
                 && !sel.selected.is_empty()
             {
@@ -1396,7 +1535,12 @@ pub async fn v2_chat_stream(
 
     let (mut attached_count, attached_audio) =
         if let Some(last) = full.last_mut().filter(|m| m.role == "user") {
-            attach_evidence_to_message(last, &frame_entries, audio_b64.as_deref())
+            attach_evidence_with_stable_prefix(
+                last,
+                if stable_ctx.is_empty() { None } else { Some(stable_ctx.as_str()) },
+                &frame_entries,
+                audio_b64.as_deref(),
+            )
         } else {
             (0, false)
         };
@@ -1424,11 +1568,12 @@ pub async fn v2_chat_stream(
     let started = Instant::now();
 
     let work = async {
-        let step1_body = build_chat_request_body_with_tools(
+        let step1_body = build_chat_request_body_for_persona(
             &caps,
             &full,
             PromptMode::Chat,
             true,
+            Some(&persona),
             if tools_schema.is_empty() {
                 None
             } else {
@@ -1516,11 +1661,12 @@ pub async fn v2_chat_stream(
                 }));
             }
 
-            let mut step2_body = build_chat_request_body_with_tools(
+            let mut step2_body = build_chat_request_body_for_persona(
                 &caps,
                 &[],
                 PromptMode::Chat,
                 true,
+                Some(&persona),
                 Some(&tools_schema),
                 Some("none"),
             );
@@ -1534,7 +1680,7 @@ pub async fn v2_chat_stream(
             final_timings = step2.timings;
         }
 
-        let is_polite = settings.companion_tone.eq_ignore_ascii_case("polite");
+        let is_polite = persona.is_polite();
         let generated =
             sanitize_foreground_chat_reply(&final_raw, is_polite, attached_count > 0 || attached_audio);
 
@@ -1700,7 +1846,8 @@ pub async fn v2_observe_beat(
     }
     prompt_blocks.push("위 화면과 음성/자막을 종합해 이번 구간 핵심 사실만 1줄로 기록하라.".into());
 
-    let sys = build_system_prompt(&settings, PromptMode::VisualBeat);
+    let persona = resolve_active_persona(&state, &settings);
+    let sys = build_system_prompt_with_persona(&settings, &persona, PromptMode::VisualBeat);
     let mut full = vec![
         ChatMessage {
             role: "system".into(),
@@ -1717,7 +1864,15 @@ pub async fn v2_observe_beat(
         return Ok(None);
     }
 
-    let body = build_chat_request_body(&caps, &full, PromptMode::VisualBeat, false);
+    let body = build_chat_request_body_for_persona(
+        &caps,
+        &full,
+        PromptMode::VisualBeat,
+        false,
+        Some(&persona),
+        None,
+        None,
+    );
     let trace_path = state.turn_trace_path();
     let logs_dir = state.logs_dir();
     let save_replay = settings.audit_replay_enabled;
@@ -1729,7 +1884,50 @@ pub async fn v2_observe_beat(
             .await
             .map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
-            return Err(format!("HTTP {}", resp.status()));
+            let status = resp.status();
+            let err_txt = resp.text().await.unwrap_or_default();
+            let err_msg = format!(
+                "HTTP {status}: {}",
+                err_txt.chars().take(200).collect::<String>()
+            );
+            let err_rec = TurnAuditRecord {
+                turn_id: request_id.clone(),
+                ts_ms: crate::app_audio::current_unix_ms(),
+                mode: PromptMode::VisualBeat.as_trace_str().into(),
+                prompt_mode: PromptMode::VisualBeat,
+                model: caps.model_id.clone(),
+                capabilities: caps.clone(),
+                intent_kind: "observe_beat".into(),
+                evidence_status: "found".into(),
+                collected_frame_ids,
+                selected_frames: audit_frames.iter().map(|(m, _)| m.clone()).collect(),
+                frames: attached_count,
+                audio_attached: attached_audio,
+                audio_ms: audio_duration_ms,
+                audio_window_ms,
+                desktop_error_fingerprint: None,
+                prompt_tokens: None,
+                cached_tokens: None,
+                prompt_ms: None,
+                eval_tokens: None,
+                eval_ms: None,
+                wall_ms: started.elapsed().as_millis() as u64,
+                decision: "http_error".into(),
+                raw_output: err_msg.clone(),
+                final_reply: String::new(),
+                replay_dir: None,
+            };
+            let _ = persist_turn_audit_async(
+                trace_path,
+                logs_dir,
+                false,
+                body,
+                Vec::new(),
+                None,
+                err_rec,
+            )
+            .await;
+            return Err(err_msg);
         }
         let val: Value = resp.json().await.map_err(|e| e.to_string())?;
         let mut timings = TurnTimings::default();
@@ -1806,6 +2004,300 @@ pub async fn v2_observe_beat(
     Abortable::new(work, reg).await.unwrap_or(Ok(None))
 }
 
+/// Unified 1-call `observe_beat + proactive` (`{beat, say}`) on a 15~20s cadence:
+/// - Places cache-stable `[Context] + [확인된 사실] + [영상 시청 타임라인]` STRICTLY BEFORE `image_url`
+///   so OpenAI Prompt Caching hits automatically on Turn 2+ across the entire append-only timeline!
+/// - Enforces post-cut anti-backtalk: if a major scene cut landed on the latest frame (<3.5s),
+///   logs `beat` while suppressing `say` so the companion never reacts to an already-ended scene.
+#[tauri::command]
+pub async fn v2_observe_and_react(
+    state: State<'_, AppState>,
+    brain: State<'_, BrainSlot>,
+    visual: State<'_, VisualSensingState>,
+    audio: State<'_, AppAudio>,
+    request_id: String,
+    window_label: String,
+    stable_timeline_prefix: Option<String>,
+    recent_speech_text: Option<String>,
+    allow_speak: bool,
+    audio_token: Option<String>,
+    since_audio_ms: Option<u64>,
+    media_turn_id: Option<String>,
+) -> Result<Option<ObserveAndReactResult>, String> {
+    let task_tier = if allow_speak {
+        BrainTask::Proactive
+    } else {
+        BrainTask::Observe
+    };
+    let Some((_lease, reg)) = brain.acquire(&request_id, task_tier) else {
+        return Ok(None);
+    };
+    let settings = state.settings.read().unwrap().clone();
+    let caps = resolve_capabilities(&settings);
+    if !caps.supports_vision {
+        return Ok(None);
+    }
+    let now_ms = crate::app_audio::current_unix_ms();
+    let (collected_frame_ids, frames) = visual.latest_beat_frames(18_000, 2, now_ms);
+    if frames.is_empty() {
+        return Ok(None);
+    }
+
+    // Post-cut anti-backtalk guard: if the latest frame just underwent a sharp scene cut (<3.5s ago),
+    // record `beat` cleanly while suppressing `say` so we never react with stale pre-cut backtalk!
+    let latest_just_cut = frames.len() >= 2
+        && frames.last().is_some_and(|f| {
+            f.scene_cut
+                && f.hist_dist >= 0.30
+                && now_ms.saturating_sub(f.at_ms) < 3_500
+        });
+    let effective_allow_speak = allow_speak && !latest_just_cut;
+
+    let newest_frame_ms = frames.last().map(|f| f.at_ms).unwrap_or(0);
+    let media_pos_ms = frames.last().and_then(|f| f.media_position_ms);
+    let frame_ids: Vec<u64> = frames.iter().map(|f| f.id).collect();
+    let frame_total = frames.len();
+    let labeled: Vec<LabeledEvidence> = frames
+        .into_iter()
+        .enumerate()
+        .map(|(idx, f)| {
+            let role_tag = if idx + 1 == frame_total {
+                "현재 최신 화면"
+            } else {
+                "구간 초반 화면"
+            };
+            let lbl = match f.media_position_ms {
+                Some(mp) => {
+                    let s = mp / 1000;
+                    format!("[{role_tag} · 영상 {:02}:{:02}]", s / 60, s % 60)
+                }
+                None => format!("[{role_tag}]"),
+            };
+            LabeledEvidence { label: lbl, frame: f }
+        })
+        .collect();
+    let (frame_entries, audit_frames) = build_labeled_evidence_entries(&labeled);
+
+    let audio_clip = if caps.supports_audio {
+        audio_token.as_deref().and_then(|tok| {
+            audio.pull_native_wav_filtered(tok, 6_000, since_audio_ms.unwrap_or(0), 10_000, false)
+        })
+    } else {
+        None
+    };
+    let audio_duration_ms = audio_clip.as_ref().map(|c| c.duration_ms).unwrap_or(0);
+    let audio_window_ms = audio_clip.as_ref().map(|c| (c.start_ms, c.end_ms));
+    let newest_audio_ms = audio_clip.as_ref().map(|c| c.end_ms).unwrap_or(0);
+    let audio_b64 = audio_clip.map(|c| c.wav_base64);
+
+    let mut volatile_blocks = Vec::new();
+    volatile_blocks.push(format!("[이번 새 구간: {window_label}]"));
+    if let Some(speech) = recent_speech_text.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        volatile_blocks.push(format!("[최근 음성 전사]\n{speech}"));
+    }
+    if effective_allow_speak {
+        volatile_blocks.push(
+            "지시: beat에는 이번 구간 핵심 사실을 1줄 기록하고, say에는 [현재 최신 화면]에 지금 벌어지는 내용에만 친구처럼 자연스럽게 한 줄 반응하거나(중계체·뒷북 금지) 애매하면 [SILENT]로 답해라. 순수 JSON으로만 출력해라."
+                .into(),
+        );
+    } else {
+        volatile_blocks.push(
+            "지시: 이번 턴은 침묵 관찰 전용이다. beat에 이번 구간 핵심 사실만 1줄 기록하고 say는 반드시 \"[SILENT]\"로 둔 순수 JSON만 출력해라."
+                .into(),
+        );
+    }
+
+    let persona = resolve_active_persona(&state, &settings);
+    let sys = build_system_prompt_with_persona(&settings, &persona, PromptMode::ObserveReact);
+    let mut full = vec![
+        ChatMessage {
+            role: "system".into(),
+            content: json!(sys),
+        },
+        ChatMessage {
+            role: "user".into(),
+            content: json!(volatile_blocks.join("\n")),
+        },
+    ];
+    let (attached_count, attached_audio) = attach_evidence_with_stable_prefix(
+        &mut full[1],
+        stable_timeline_prefix.as_deref(),
+        &frame_entries,
+        audio_b64.as_deref(),
+    );
+    if attached_count == 0 {
+        return Ok(None);
+    }
+
+    let body = build_chat_request_body_for_persona(
+        &caps,
+        &full,
+        PromptMode::ObserveReact,
+        false,
+        Some(&persona),
+        None,
+        None,
+    );
+    let trace_path = state.turn_trace_path();
+    let logs_dir = state.logs_dir();
+    let save_replay = settings.audit_replay_enabled;
+    let started = Instant::now();
+    let mid_candidate = media_turn_id.unwrap_or_else(|| request_id.clone());
+
+    let work = async {
+        let resp = build_completion_post(&state.client, &settings, &body, 30)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_txt = resp.text().await.unwrap_or_default();
+            let err_msg = format!(
+                "HTTP {status}: {}",
+                err_txt.chars().take(200).collect::<String>()
+            );
+            let err_rec = TurnAuditRecord {
+                turn_id: request_id.clone(),
+                ts_ms: crate::app_audio::current_unix_ms(),
+                mode: PromptMode::ObserveReact.as_trace_str().into(),
+                prompt_mode: PromptMode::ObserveReact,
+                model: caps.model_id.clone(),
+                capabilities: caps.clone(),
+                intent_kind: if effective_allow_speak {
+                    "observe_and_react".into()
+                } else {
+                    "observe_only".into()
+                },
+                evidence_status: "found".into(),
+                collected_frame_ids,
+                selected_frames: audit_frames.iter().map(|(m, _)| m.clone()).collect(),
+                frames: attached_count,
+                audio_attached: attached_audio,
+                audio_ms: audio_duration_ms,
+                audio_window_ms,
+                desktop_error_fingerprint: None,
+                prompt_tokens: None,
+                cached_tokens: None,
+                prompt_ms: None,
+                eval_tokens: None,
+                eval_ms: None,
+                wall_ms: started.elapsed().as_millis() as u64,
+                decision: "http_error".into(),
+                raw_output: err_msg.clone(),
+                final_reply: String::new(),
+                replay_dir: None,
+            };
+            let _ = persist_turn_audit_async(
+                trace_path,
+                logs_dir,
+                false,
+                body,
+                Vec::new(),
+                None,
+                err_rec,
+            )
+            .await;
+            return Err(err_msg);
+        }
+        let val: Value = resp.json().await.map_err(|e| e.to_string())?;
+        let mut timings = TurnTimings::default();
+        extract_timings_from_value(&val, &mut timings);
+        let raw = val
+            .pointer("/choices/0/message/content")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let finish_reason = val
+            .pointer("/choices/0/finish_reason")
+            .and_then(Value::as_str);
+        let (beat, parsed_say) =
+            parse_observe_and_react_output(raw, finish_reason, effective_allow_speak);
+        let wall_ms = started.elapsed().as_millis() as u64;
+
+        let decision = if parsed_say.action == "speak" {
+            "beat+speak"
+        } else if !beat.is_empty() {
+            "beat+silent"
+        } else {
+            "empty"
+        };
+        let audit_rec = TurnAuditRecord {
+            turn_id: request_id.clone(),
+            ts_ms: crate::app_audio::current_unix_ms(),
+            mode: PromptMode::ObserveReact.as_trace_str().into(),
+            prompt_mode: PromptMode::ObserveReact,
+            model: caps.model_id.clone(),
+            capabilities: caps.clone(),
+            intent_kind: if effective_allow_speak {
+                "observe_and_react".into()
+            } else {
+                "observe_only".into()
+            },
+            evidence_status: "found".into(),
+            collected_frame_ids,
+            selected_frames: audit_frames.iter().map(|(m, _)| m.clone()).collect(),
+            frames: attached_count,
+            audio_attached: attached_audio,
+            audio_ms: audio_duration_ms,
+            audio_window_ms,
+            desktop_error_fingerprint: None,
+            prompt_tokens: timings.prompt_tokens,
+            cached_tokens: timings.cached_tokens,
+            prompt_ms: timings.prompt_ms,
+            eval_tokens: timings.eval_tokens,
+            eval_ms: timings.eval_ms,
+            wall_ms,
+            decision: decision.into(),
+            raw_output: raw.chars().take(320).collect(),
+            final_reply: if parsed_say.action == "speak" {
+                parsed_say.message.chars().take(180).collect()
+            } else {
+                beat.chars().take(160).collect()
+            },
+            replay_dir: None,
+        };
+        let _ = persist_turn_audit_async(
+            trace_path,
+            logs_dir,
+            save_replay,
+            body,
+            audit_frames,
+            audio_b64.clone(),
+            audit_rec,
+        )
+        .await;
+
+        let mut stored_mid = None;
+        if parsed_say.action == "speak" {
+            brain.store_media(mid_candidate.clone(), frame_entries, audio_b64);
+            stored_mid = Some(mid_candidate);
+        }
+
+        if beat.chars().count() < 6 && parsed_say.action != "speak" {
+            return Ok(None);
+        }
+        Ok(Some(ObserveAndReactResult {
+            beat,
+            action: parsed_say.action,
+            message: parsed_say.message,
+            media_pos_ms,
+            newest_frame_ms,
+            newest_audio_ms,
+            attached_count,
+            attached_audio,
+            audio_duration_ms,
+            media_id: stored_mid,
+            frame_ids,
+            wall_ms,
+            prompt_tokens: timings.prompt_tokens,
+            prompt_cached_tokens: timings.cached_tokens,
+            prompt_ms: timings.prompt_ms,
+            eval_ms: timings.eval_ms,
+        }))
+    };
+
+    Abortable::new(work, reg).await.unwrap_or(Ok(None))
+}
+
 #[tauri::command]
 pub async fn v2_proactive_check(
     state: State<'_, AppState>,
@@ -1827,10 +2319,12 @@ pub async fn v2_proactive_check(
     };
     let settings = state.settings.read().unwrap().clone();
     let caps = resolve_capabilities(&settings);
-    let frozen_prompt = build_system_prompt(&settings, PromptMode::VideoChatter);
+    let persona = resolve_active_persona(&state, &settings);
+    let frozen_prompt = build_system_prompt_with_persona(&settings, &persona, PromptMode::VideoChatter);
+    let (stable_ctx, volatile_ctx) = split_stable_and_volatile_context(dynamic_system_suffix.as_deref());
     let mut full = assemble_folded_messages(
         frozen_prompt,
-        dynamic_system_suffix.as_deref(),
+        if volatile_ctx.is_empty() { None } else { Some(volatile_ctx.as_str()) },
         messages,
         &brain,
         false,
@@ -1839,7 +2333,7 @@ pub async fn v2_proactive_check(
     let now_ms = crate::app_audio::current_unix_ms();
     let (collected_frame_ids, frames) = if attach_frame && caps.supports_vision {
         visual.recent_chronological_frames_since_bounded(
-            caps.max_images_per_turn.min(3),
+            caps.max_images_per_turn.min(2),
             since_frame_ms.unwrap_or(0),
             crate::visual_sensing::LIVE_FRAME_MAX_AGE_MS,
             now_ms,
@@ -1851,10 +2345,16 @@ pub async fn v2_proactive_check(
         return Ok(None);
     }
     let newest_frame_ms = frames.last().map(|f| f.at_ms).unwrap_or(0);
+    let total_f = frames.len();
     let labeled: Vec<LabeledEvidence> = frames
         .into_iter()
-        .map(|f| LabeledEvidence {
-            label: String::new(),
+        .enumerate()
+        .map(|(idx, f)| LabeledEvidence {
+            label: if idx + 1 == total_f {
+                "[현재 최신 화면]".into()
+            } else {
+                "[이전 프레임]".into()
+            },
             frame: f,
         })
         .collect();
@@ -1882,7 +2382,12 @@ pub async fn v2_proactive_check(
 
     let (attached_count, attached_audio) =
         if let Some(last) = full.last_mut().filter(|m| m.role == "user") {
-            attach_evidence_to_message(last, &frame_entries, audio_b64.as_deref())
+            attach_evidence_with_stable_prefix(
+                last,
+                if stable_ctx.is_empty() { None } else { Some(stable_ctx.as_str()) },
+                &frame_entries,
+                audio_b64.as_deref(),
+            )
         } else {
             (0, false)
         };
@@ -1890,7 +2395,15 @@ pub async fn v2_proactive_check(
         return Ok(None);
     }
 
-    let body = build_chat_request_body(&caps, &full, PromptMode::VideoChatter, false);
+    let body = build_chat_request_body_for_persona(
+        &caps,
+        &full,
+        PromptMode::VideoChatter,
+        false,
+        Some(&persona),
+        None,
+        None,
+    );
     let trace_path = state.turn_trace_path();
     let logs_dir = state.logs_dir();
     let save_replay = settings.audit_replay_enabled;
@@ -1905,10 +2418,48 @@ pub async fn v2_proactive_check(
         if !resp.status().is_success() {
             let status = resp.status();
             let err_txt = resp.text().await.unwrap_or_default();
-            return Err(format!(
+            let err_msg = format!(
                 "HTTP {status}: {}",
-                err_txt.chars().take(160).collect::<String>()
-            ));
+                err_txt.chars().take(200).collect::<String>()
+            );
+            let err_rec = TurnAuditRecord {
+                turn_id: request_id.clone(),
+                ts_ms: crate::app_audio::current_unix_ms(),
+                mode: PromptMode::VideoChatter.as_trace_str().into(),
+                prompt_mode: PromptMode::VideoChatter,
+                model: caps.model_id.clone(),
+                capabilities: caps.clone(),
+                intent_kind: "video_chatter".into(),
+                evidence_status: if attached_count > 0 { "found".into() } else { "none".into() },
+                collected_frame_ids,
+                selected_frames: audit_frames.iter().map(|(m, _)| m.clone()).collect(),
+                frames: attached_count,
+                audio_attached: attached_audio,
+                audio_ms: audio_duration_ms,
+                audio_window_ms,
+                desktop_error_fingerprint: None,
+                prompt_tokens: None,
+                cached_tokens: None,
+                prompt_ms: None,
+                eval_tokens: None,
+                eval_ms: None,
+                wall_ms: started.elapsed().as_millis() as u64,
+                decision: "http_error".into(),
+                raw_output: err_msg.clone(),
+                final_reply: String::new(),
+                replay_dir: None,
+            };
+            let _ = persist_turn_audit_async(
+                trace_path,
+                logs_dir,
+                false,
+                body,
+                Vec::new(),
+                None,
+                err_rec,
+            )
+            .await;
+            return Err(err_msg);
         }
         let val: Value = resp.json().await.map_err(|e| e.to_string())?;
         let mut timings = TurnTimings::default();
@@ -1996,7 +2547,8 @@ pub async fn v2_desktop_propose_help(
     };
     let settings = state.settings.read().unwrap().clone();
     let caps = resolve_capabilities(&settings);
-    let sys = build_system_prompt(&settings, PromptMode::DesktopHelpProposal);
+    let persona = resolve_active_persona(&state, &settings);
+    let sys = build_system_prompt_with_persona(&settings, &persona, PromptMode::DesktopHelpProposal);
     let mut full = assemble_folded_messages(sys, None, messages, &brain, false);
 
     let mut frame_entries: Vec<(String, String)> = Vec::new();
@@ -2025,7 +2577,15 @@ pub async fn v2_desktop_propose_help(
         (0, false)
     };
 
-    let body = build_chat_request_body(&caps, &full, PromptMode::DesktopHelpProposal, false);
+    let body = build_chat_request_body_for_persona(
+        &caps,
+        &full,
+        PromptMode::DesktopHelpProposal,
+        false,
+        Some(&persona),
+        None,
+        None,
+    );
     let trace_path = state.turn_trace_path();
     let logs_dir = state.logs_dir();
     let save_replay = settings.audit_replay_enabled;
@@ -2037,7 +2597,50 @@ pub async fn v2_desktop_propose_help(
             .await
             .map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
-            return Err(format!("HTTP {}", resp.status()));
+            let status = resp.status();
+            let err_txt = resp.text().await.unwrap_or_default();
+            let err_msg = format!(
+                "HTTP {status}: {}",
+                err_txt.chars().take(200).collect::<String>()
+            );
+            let err_rec = TurnAuditRecord {
+                turn_id: request_id.clone(),
+                ts_ms: crate::app_audio::current_unix_ms(),
+                mode: PromptMode::DesktopHelpProposal.as_trace_str().into(),
+                prompt_mode: PromptMode::DesktopHelpProposal,
+                model: caps.model_id.clone(),
+                capabilities: caps.clone(),
+                intent_kind: "desktop_error_proposal".into(),
+                evidence_status: if attached_count > 0 { "found".into() } else { "partial".into() },
+                collected_frame_ids: vec![target_hwnd as u64],
+                selected_frames: audit_frames.iter().map(|(m, _)| m.clone()).collect(),
+                frames: attached_count,
+                audio_attached: false,
+                audio_ms: 0,
+                audio_window_ms: None,
+                desktop_error_fingerprint: Some(error_fingerprint),
+                prompt_tokens: None,
+                cached_tokens: None,
+                prompt_ms: None,
+                eval_tokens: None,
+                eval_ms: None,
+                wall_ms: started.elapsed().as_millis() as u64,
+                decision: "http_error".into(),
+                raw_output: err_msg.clone(),
+                final_reply: String::new(),
+                replay_dir: None,
+            };
+            let _ = persist_turn_audit_async(
+                trace_path,
+                logs_dir,
+                false,
+                body,
+                Vec::new(),
+                None,
+                err_rec,
+            )
+            .await;
+            return Err(err_msg);
         }
         let val: Value = resp.json().await.map_err(|e| e.to_string())?;
         let mut timings = TurnTimings::default();
@@ -2114,7 +2717,8 @@ pub async fn v2_action_verify_explain(
     };
     let settings = state.settings.read().unwrap().clone();
     let caps = resolve_capabilities(&settings);
-    let sys = build_system_prompt(&settings, PromptMode::ActionVerify);
+    let persona = resolve_active_persona(&state, &settings);
+    let sys = build_system_prompt_with_persona(&settings, &persona, PromptMode::ActionVerify);
     let mut full = assemble_folded_messages(
         sys,
         None,
@@ -2153,7 +2757,15 @@ pub async fn v2_action_verify_explain(
         (0, false)
     };
 
-    let body = build_chat_request_body(&caps, &full, PromptMode::ActionVerify, false);
+    let body = build_chat_request_body_for_persona(
+        &caps,
+        &full,
+        PromptMode::ActionVerify,
+        false,
+        Some(&persona),
+        None,
+        None,
+    );
     let trace_path = state.turn_trace_path();
     let logs_dir = state.logs_dir();
     let save_replay = settings.audit_replay_enabled;
@@ -2174,7 +2786,7 @@ pub async fn v2_action_verify_explain(
             .pointer("/choices/0/message/content")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let is_polite = settings.companion_tone.eq_ignore_ascii_case("polite");
+        let is_polite = persona.is_polite();
         let reply = sanitize_foreground_chat_reply(raw, is_polite, attached_count > 0);
 
         let audit_rec = TurnAuditRecord {
@@ -2401,6 +3013,7 @@ pub fn v2_cancel_brain(brain: State<'_, BrainSlot>, request_id: Option<String>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model_adapter::{build_chat_request_body_with_tools, build_system_prompt};
 
     #[test]
     fn raw_user_query_is_extracted_before_dynamic_context_folding() {
@@ -2500,6 +3113,60 @@ mod tests {
         assert!(desk.message.contains("503"));
 
         assert_eq!(parse_desktop_proposal_reply("[SILENT]").action, "stay_silent");
+        assert_eq!(parse_desktop_proposal_reply("[ SILENT ]").action, "stay_silent");
+        assert_eq!(parse_proactive_chatter_reply("[ SILENT ]", Some("stop")).action, "stay_silent");
+        assert_eq!(parse_proactive_chatter_reply("  [  silent  ]  ", Some("stop")).action, "stay_silent");
+        assert!(sanitize_foreground_chat_reply("[ SILENT ]", false, true).contains("한 번만 짚어줄래"));
+
+        // Unified ObserveReact JSON parsing (clean JSON, fenced JSON, [ SILENT ] with spaces, allow_speak=false)
+        let (b1, r1) = parse_observe_and_react_output(
+            r#"{"beat":"헬스장 | 남성 | 원판 달고 턱걸이함","say":"와 악력 진짜 미쳤다."}"#,
+            Some("stop"),
+            true,
+        );
+        assert!(b1.contains("턱걸이함"));
+        assert_eq!(r1.action, "speak");
+        assert_eq!(r1.message, "와 악력 진짜 미쳤다.");
+
+        let (b2, r2) = parse_observe_and_react_output(
+            "```json\n{\"beat\":\"설명 화면 | 인물 없음 | 장력 그래프\",\"say\":\"[ SILENT ]\"}\n```",
+            Some("stop"),
+            true,
+        );
+        assert!(b2.contains("장력 그래프"));
+        assert_eq!(r2.action, "stay_silent");
+
+        let (b3, r3) = parse_observe_and_react_output(
+            r#"{"beat":"헬스장 | 남성 | 벤치프레스","say":"와 엄청 무거워 보이네"}"#,
+            Some("stop"),
+            false,
+        );
+        assert!(b3.contains("벤치프레스"));
+        assert_eq!(r3.action, "stay_silent");
+
+        // Prompt-cache prefix layout: stable timeline BEFORE image_url, volatile speech AFTER image_url!
+        let (stable, volatile) = split_stable_and_volatile_context(Some(
+            "[Context]\n- media:now-playing: 힘줄\n\n[영상 시청 타임라인 (시간순)]\n- 00:15 힘줄 설명\n\n[직전 영상 대사]\n- 00:20 바로 힘줄입니다",
+        ));
+        assert!(stable.contains("[영상 시청 타임라인"));
+        assert!(!stable.contains("[직전 영상 대사]"));
+        assert!(volatile.contains("[직전 영상 대사]"));
+
+        let mut msg = ChatMessage {
+            role: "user".into(),
+            content: json!(format!("{volatile}\n\n사용자: 지금 뭐야?")),
+        };
+        let (cnt, _) = attach_evidence_with_stable_prefix(
+            &mut msg,
+            Some(&stable),
+            &[("[현재 최신 화면]".into(), "data:image/jpeg;base64,AAA".into())],
+            None,
+        );
+        assert_eq!(cnt, 1);
+        let parts = msg.content.as_array().unwrap();
+        assert!(parts[0]["text"].as_str().unwrap().contains("[영상 시청 타임라인"));
+        assert_eq!(parts[2]["type"], "image_url");
+        assert!(parts[3]["text"].as_str().unwrap().contains("[직전 영상 대사]"));
 
         // Length-truncated proactive reply is cleanly rejected via finish_reason
         assert_eq!(

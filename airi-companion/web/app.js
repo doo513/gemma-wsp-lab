@@ -18,6 +18,7 @@ const state = {
     loraPath: '',
     userProfile: [],
     voiceEnabled: false,
+    personaId: 'friend-casual',
     companionTone: 'casual',
     proactiveEnabled: true,
     beatObserverEnabled: true,
@@ -26,6 +27,7 @@ const state = {
     alwaysOnTop: false,
   },
   presets: [],
+  personas: [],
   diagnostics: null,
   messages: [],
   toneFloorIndex: 0,
@@ -112,6 +114,11 @@ function escapeHtml(v) {
 
 function isRemoteEndpoint(url = state.settings.baseUrl) {
   return /^https:\/\//i.test(String(url || '').trim())
+}
+
+function syncNativeAudioCapability() {
+  const hasLocalWav = !isRemoteEndpoint() && /gemma-?4|lfm-?3|omni/i.test(String(state.settings.model || ''))
+  episode.setNativeAudioEnabled(hasLocalWav)
 }
 
 function displayModel(raw = state.settings.model) {
@@ -394,6 +401,11 @@ function updateStatusUi() {
     pinBtn.textContent = state.settings.alwaysOnTop ? '항상 위 ON' : '항상 위'
   }
 
+  const chatterBtn = $('#chatter-toggle-button')
+  if (chatterBtn) {
+    chatterBtn.classList.toggle('active', Boolean(state.settings.videoChatterEnabled))
+    chatterBtn.textContent = state.settings.videoChatterEnabled ? '영상 수다 ON' : '영상 수다 OFF'
+  }
   const voiceBtn = $('#voice-toggle-button')
   if (voiceBtn) {
     voiceBtn.classList.toggle('active', Boolean(state.settings.voiceEnabled))
@@ -695,34 +707,95 @@ async function runSensingTick({ forceOs = false } = {}) {
 
 async function runBeatObserver(nowMs = Date.now()) {
   if (!state.share || !state.connected || state.busy || state.proactiveBusy || state.beatBusy) return
-  const req = episode.prepareBeatObservation(nowMs)
+  const wantSpeak = Boolean(
+    state.settings.videoChatterEnabled &&
+    !state.speaking &&
+    episode.evaluateProactiveTrigger(nowMs).allow
+  )
+  const req = episode.prepareBeatObservation(nowMs, { allowSpeak: wantSpeak })
   if (!req) return
   state.beatBusy = true
   const reqId = crypto.randomUUID()
+  const startedAt = performance.now()
   try {
-    const res = await invoke('v2_observe_beat', {
+    const res = await invoke('v2_observe_and_react', {
       requestId: reqId,
       windowLabel: req.windowLabel,
+      stableTimelinePrefix: req.stableTimelinePrefix,
       recentSpeechText: req.recentSpeechText,
-      prevBeatHint: req.prevBeatHint,
+      allowSpeak: req.allowSpeak,
       audioToken: state.share?.audioActive ? state.share.token : null,
       sinceAudioMs: req.sinceAudioMs,
+      mediaTurnId: reqId,
     })
-    if (res?.beat) {
+    if (!res) {
+      if (req.allowSpeak) {
+        episode.markProactiveSilent({ nowMs: Date.now() })
+      }
+      return
+    }
+    if (res.beat) {
       const added = episode.ingestBeat(res.beat, {
         mediaPosMs: res.mediaPosMs,
         newestFrameMs: res.newestFrameMs,
+        frameIds: res.frameIds || [],
         nowMs: Date.now(),
       })
       if (added) {
-        pushFeed('beat', `${req.windowLabel} ${res.beat}`)
-        updateStatusUi()
+        const cacheTag = Number.isFinite(res.promptCachedTokens) && res.promptCachedTokens > 0
+          ? ` [KV ${res.promptCachedTokens}]`
+          : ''
+        pushFeed('beat', `${req.windowLabel} ${res.beat}${cacheTag}`)
       }
     }
+
+    if (req.allowSpeak) {
+      const canEmitSpeak =
+        res.action === 'speak' &&
+        res.message &&
+        !state.busy &&
+        !($('#draft')?.value || '').trim() &&
+        !episode.isDuplicateDraft(res.message)
+
+      if (canEmitSpeak) {
+        episode.commitTurn('', res.message, {
+          isProactive: true,
+          newestFrameMs: res.newestFrameMs || 0,
+          newestAudioMs: res.newestAudioMs || 0,
+          mediaId: res.mediaId || null,
+          nowMs: Date.now(),
+        })
+        state.messages.push({ role: 'assistant', content: res.message, proactive: true })
+        const ms = Math.round(performance.now() - startedAt)
+        const kvNote = Number.isFinite(res.promptCachedTokens) && res.promptCachedTokens > 0
+          ? ` · 캐시 ${res.promptCachedTokens}`
+          : ''
+        state.lastLatencyLabel = `${(ms / 1000).toFixed(1)}s${kvNote}`
+        const tags = []
+        if (res.attachedCount > 0) tags.push(`${state.manualCropActive ? '고정영역' : '화면'} ${res.attachedCount}컷`)
+        if (res.attachedAudio) tags.push(`원음 ${(res.audioDurationMs / 1000).toFixed(1)}초`)
+        if (Number.isFinite(res.promptCachedTokens) && res.promptCachedTokens > 0) {
+          tags.push(`캐시 ${res.promptCachedTokens}`)
+        }
+        addMessageNode('assistant', res.message, {
+          proactive: true,
+          meta: `${ms}ms${tags.length ? ' · ' + tags.join(' + ') : ''}`,
+        })
+        speakText(res.message)
+        void persistHistory()
+      } else {
+        episode.markProactiveSilent({
+          newestFrameMs: res.newestFrameMs || 0,
+          newestAudioMs: res.newestAudioMs || 0,
+          nowMs: Date.now(),
+        })
+      }
+    }
+    updateStatusUi()
   } catch (err) {
     const msg = String(err || '')
     if (msg && !msg.includes('__ABORTED__')) {
-      pushFeed('beat', `타임라인 관찰 보류: ${msg.slice(0, 64)}`)
+      pushFeed('beat', `통합 관찰 보류: ${msg.slice(0, 64)}`)
     }
   } finally {
     state.beatBusy = false
@@ -771,10 +844,14 @@ async function runVerifyImagePipeline() {
 async function runAgentInterventionCheck(nowMs = Date.now(), userTyping = false) {
   if (!state.connected || state.busy || state.proactiveBusy || state.speaking || userTyping) return
   if (!state.settings.proactiveEnabled) return
+  // When beatObserverEnabled is ON, video chatter is merged into the unified 16s `v2_observe_and_react`
+  // single call (cutting API calls & tokens by 65-75% and enabling Prompt Cache hits!).
+  const useStandaloneVideoChatter =
+    Boolean(state.settings.videoChatterEnabled) && !state.settings.beatObserverEnabled
   const decision = episode.evaluateAgentIntervention({
     nowMs,
     userTyping,
-    videoChatterEnabled: Boolean(state.settings.videoChatterEnabled),
+    videoChatterEnabled: useStandaloneVideoChatter,
   })
   if (decision.decision === 'propose_help' && decision.errorSignal) {
     await runDesktopProposal(decision.errorSignal)
@@ -1378,10 +1455,76 @@ async function openShareModal() {
     '</section></div>'
 }
 
+function renderPersonaPreviewHtml(persona) {
+  if (!persona) {
+    return '<span class="hint">페르소나 정보를 불러올 수 없습니다.</span>'
+  }
+  const toneTag = persona.tone === 'polite' ? '해요체' : '반말'
+  const originTag = persona.isBuiltin ? '기본 프리셋' : '커스텀 JSON'
+  const orTemp = Number(persona.observeReactTemperature ?? 0.62).toFixed(2)
+  const chTemp = Number(persona.chatterTemperature ?? 0.72).toFixed(2)
+  const chatTemp = Number(persona.chatTemperature ?? 0.35).toFixed(2)
+  return (
+    `<div class="persona-preview-top"><strong>${escapeHtml(persona.name || 'AIRI')}</strong>` +
+    `<div class="preset-tags"><span class="tag">${toneTag}</span><span class="tag">${originTag}</span>` +
+    `<span class="tag">T: 반응 ${orTemp} · 수다 ${chTemp} · 대화 ${chatTemp}</span></div></div>` +
+    `<p class="hint">${escapeHtml(persona.description || '')}</p>` +
+    `<p class="hint">외부 설정 경로: <code>%APPDATA%\\com.local.airi-companion\\personas\\${escapeHtml(persona.id)}.json</code> (Hard Boundary: beat·도구·보안 규칙은 항상 유지)</p>`
+  )
+}
+
 async function openSettingsModal() {
   lastFocus = document.activeElement
-  state.presets = await invoke('discover_local_models').catch(() => [])
+  const [presets, personas] = await Promise.all([
+    invoke('discover_local_models').catch(() => []),
+    invoke('list_personas').catch(() => []),
+  ])
+  state.presets = presets
+  state.personas = personas.length
+    ? personas
+    : [
+        {
+          id: 'friend-casual',
+          name: 'AIRI',
+          label: '편한 친구 (반말 · 기본)',
+          description: '옆자리에서 같은 화면을 보며 자연스럽게 맞장구치고 돕는 편한 친구 톤.',
+          tone: 'casual',
+          observeReactTemperature: 0.62,
+          chatterTemperature: 0.72,
+          chatTemperature: 0.35,
+          isBuiltin: true,
+        },
+        {
+          id: 'analyst-polite',
+          name: 'AIRI',
+          label: '차분한 분석가 (해요체)',
+          description: '과장 없이 핵심 포인트와 인과관계를 차분하게 짚어 주는 해요체 파트너.',
+          tone: 'polite',
+          observeReactTemperature: 0.45,
+          chatterTemperature: 0.55,
+          chatTemperature: 0.25,
+          isBuiltin: true,
+        },
+        {
+          id: 'streamer-hype',
+          name: 'AIRI',
+          label: '방송 메이트 (하이텐션 반말)',
+          description: '결정적 순간에 에너지 넘치게 호응하고 유쾌하게 맞장구치는 라이브 코워칭 메이트.',
+          tone: 'casual',
+          observeReactTemperature: 0.75,
+          chatterTemperature: 0.85,
+          chatTemperature: 0.45,
+          isBuiltin: true,
+        },
+      ]
   const s = state.settings
+  const activePersonaId = s.personaId || (s.companionTone === 'polite' ? 'analyst-polite' : 'friend-casual')
+  const activePersona = state.personas.find(p => p.id === activePersonaId) || state.personas[0]
+  const personaOptions = state.personas.map(p => {
+    const selected = p.id === activePersona?.id ? ' selected' : ''
+    const suffix = p.isBuiltin ? '' : ' [커스텀]'
+    return `<option value="${escapeHtml(p.id)}"${selected}>${escapeHtml(p.label || p.id)}${suffix}</option>`
+  }).join('')
   const presetCards = state.presets.map(p => {
     const selected = p.modelPath === s.model && (!p.baseUrl || p.baseUrl === s.baseUrl)
     const tags = [
@@ -1411,8 +1554,10 @@ async function openSettingsModal() {
     `<label class="field">mmproj GGUF 경로 (로컬 비전 모델용 · 원격 API는 비워둠)<input id="set-mmproj" value="${escapeHtml(s.mmprojPath || '')}" spellcheck="false"></label>` +
     `<label class="field">LoRA 경로 (선택)<input id="set-lora" value="${escapeHtml(s.loraPath || '')}" spellcheck="false"></label>` +
     `<label class="field">llama-server.exe 경로 (로컬 실행 시)<input id="set-exe" value="${escapeHtml(s.serverExecutable)}" spellcheck="false"></label>` +
-    `<label class="field">말투<select id="set-tone"><option value="casual"${s.companionTone !== 'polite' ? ' selected' : ''}>편한 반말 친구체</option><option value="polite"${s.companionTone === 'polite' ? ' selected' : ''}>담백한 해요체</option></select></label>` +
-    `<label class="checkline"><input type="checkbox" id="set-beat-observer"${s.beatObserverEnabled !== false ? ' checked' : ''}>연속 영상 타임라인 기록 켜기 (Append-Only BeatLog · 약 10초 간격)</label>` +
+    `<div class="field"><label for="set-persona">페르소나 (캐릭터 인격 · 5-Layer)</label>` +
+    `<select id="set-persona">${personaOptions}</select>` +
+    `<div id="persona-preview" class="persona-preview">${renderPersonaPreviewHtml(activePersona)}</div></div>` +
+    `<label class="checkline"><input type="checkbox" id="set-beat-observer"${s.beatObserverEnabled !== false ? ' checked' : ''}>통합 시청 타임라인·반응 켜기 (16초 1회 통합 호출 · 프롬프트 캐시 최적화)</label>` +
     `<label class="checkline"><input type="checkbox" id="set-proactive"${s.proactiveEnabled ? ' checked' : ''}>허용된 작업 창 오류 1회 도움 제안 켜기 (기본 침묵 정책)</label>` +
     `<label class="checkline"><input type="checkbox" id="set-video-chatter"${s.videoChatterEnabled ? ' checked' : ''}>영상 같이 보기 수다 모드 켜기 (선택 · 기본 OFF)</label>` +
     `<label class="checkline"><input type="checkbox" id="set-audit-replay"${s.auditReplayEnabled ? ' checked' : ''}>리플레이 감사 번들 저장 (logs/replay/ · 전달된 JPEG·요청 확인용)</label>` +
@@ -1516,6 +1661,13 @@ document.addEventListener('click', async e => {
     await invoke('save_settings', { settings: state.settings }).catch(() => {})
     updateStatusUi()
     toast(nextPin ? '창을 항상 위에 고정했습니다.' : '항상 위 고정을 해제했습니다.')
+    return
+  }
+  if (btn.id === 'chatter-toggle-button') {
+    state.settings.videoChatterEnabled = !state.settings.videoChatterEnabled
+    await invoke('save_settings', { settings: state.settings }).catch(() => {})
+    updateStatusUi()
+    toast(state.settings.videoChatterEnabled ? '영상 같이 보기 먼저 말하기를 켰습니다.' : '영상 먼저 말하기를 껐습니다.')
     return
   }
   if (btn.id === 'voice-toggle-button') {
@@ -1659,6 +1811,8 @@ document.addEventListener('click', async e => {
     return
   }
   if (action === 'save-settings') {
+    const selectedPersonaId = ($('#set-persona')?.value || state.settings.personaId || 'friend-casual').trim()
+    const selectedPersona = state.personas.find(p => p.id === selectedPersonaId)
     const next = {
       ...state.settings,
       model: $('#set-model').value.trim(),
@@ -1667,7 +1821,8 @@ document.addEventListener('click', async e => {
       baseUrl: $('#set-url').value.trim().replace(/\/$/, ''),
       apiKey: ($('#set-api-key')?.value || '').trim(),
       serverExecutable: $('#set-exe').value.trim(),
-      companionTone: $('#set-tone').value,
+      personaId: selectedPersonaId,
+      companionTone: selectedPersona?.tone || state.settings.companionTone || 'casual',
       beatObserverEnabled: Boolean($('#set-beat-observer')?.checked),
       proactiveEnabled: $('#set-proactive').checked,
       videoChatterEnabled: Boolean($('#set-video-chatter')?.checked),
@@ -1683,17 +1838,26 @@ document.addEventListener('click', async e => {
         next.baseUrl !== state.settings.baseUrl ||
         next.apiKey !== state.settings.apiKey ||
         next.serverExecutable !== state.settings.serverExecutable
-      const toneChanged = next.companionTone !== state.settings.companionTone
+      const personaChanged =
+        next.personaId !== state.settings.personaId ||
+        next.companionTone !== state.settings.companionTone
       state.settings = await invoke('save_settings', { settings: next })
-      if (toneChanged) {
-        // Clear old tone momentum from dialogue history so casual <-> polite switches cleanly on the very next turn!
+      syncNativeAudioCapability()
+      if (personaChanged) {
+        // Clear old persona/tone momentum from dialogue history so switches take effect cleanly on the very next turn!
         episode.resetDialogueHistory()
         state.toneFloorIndex = state.messages.length
         void invoke('v2_clear_media_cache').catch(() => {})
       }
       closeOverlay()
       updateStatusUi()
-      toast(serverChanged ? `모델 전환 중: ${displayModel(next.model)}` : '설정을 저장했습니다.')
+      if (serverChanged) {
+        toast(`모델 전환 중: ${displayModel(next.model)}`)
+      } else if (personaChanged && selectedPersona) {
+        toast(`페르소나 적용: ${selectedPersona.label || selectedPersona.id}`)
+      } else {
+        toast('설정을 저장했습니다.')
+      }
       if (serverChanged) {
         await invoke('stop_local_server').catch(() => {})
         state.connected = false
@@ -1725,6 +1889,14 @@ document.addEventListener('input', e => {
 })
 
 document.addEventListener('change', e => {
+  if (e.target.id === 'set-persona') {
+    const picked = state.personas.find(p => p.id === e.target.value)
+    const preview = $('#persona-preview')
+    if (preview && picked) {
+      preview.innerHTML = renderPersonaPreviewHtml(picked)
+    }
+    return
+  }
   if (e.target.id === 'file' && e.target.files?.[0]) {
     const file = e.target.files[0]
     const reader = new FileReader()
@@ -1857,6 +2029,7 @@ async function init() {
   }
   await profilePhoto.load().catch(() => {})
   state.settings = await invoke('get_settings')
+  syncNativeAudioCapability()
   state.messages = await invoke('load_chat_history').catch(() => [])
   renderAllMessages()
   renderFeed()

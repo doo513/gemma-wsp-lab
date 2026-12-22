@@ -189,6 +189,8 @@ mod tests {
                 supports_audio: false,
                 supports_tools: true,
                 supports_thinking_toggle: false,
+                use_max_completion_tokens: false,
+                force_reasoning_effort_none: false,
                 is_gemma4: false,
                 max_images_per_turn: 4,
             },

@@ -115,10 +115,41 @@ test('15s-boundary dual-layer speech isolates live 0-15s to native WAV while fee
   assert.match(withBeats.dynamicSystemSuffix, /00:55 사무실 \| 방송 진행자 \| 플러컨한테 먹히라고 안내함/)
   assert.doesNotMatch(withBeats.dynamicSystemSuffix, /\[Notice\]/)
 
-  // After major scene cut (histDistance >= 0.35), next BeatLog observation clears prevBeatHint so old outfit/room doesn't bleed
-  eng.ingestVisualTick({ capturedAt: 75_000, lastEncodedMs: 75_000, captureStale: false, sceneCut: true, histDistance: 0.45, visualMotion: true }, 75_000)
-  assert.equal(eng.shouldObserveBeat(75_000).allow, true)
-  assert.equal(eng.prepareBeatObservation(75_000).prevBeatHint, null)
+  // After major scene cut (histDistance >= 0.35), next BeatLog observation clears prevBeatHint
+  // and enforces post-cut 3.5s settle guard (suppressing stale `allowSpeak` right after cut!)
+  eng.ingestVisualTick({ capturedAt: 79_000, lastEncodedMs: 79_000, captureStale: false, sceneCut: true, histDistance: 0.45, visualMotion: true }, 79_000)
+  assert.equal(eng.shouldObserveBeat(80_000).allow, true)
+  const rightAfterCut = eng.prepareBeatObservation(80_000, { allowSpeak: true })
+  assert.equal(rightAfterCut.prevBeatHint, null)
+  assert.equal(rightAfterCut.allowSpeak, false, 'post-cut 3.5s settle guard must suppress stale backtalk right after major cut')
+  assert.match(rightAfterCut.stableTimelinePrefix, /\[영상 시청 타임라인 \(시간순\)\]/)
+  const afterSettle = eng.prepareBeatObservation(83_000, { allowSpeak: true })
+  assert.equal(afterSettle.allowSpeak, true)
+
+  // Regression: "30초 전 화면의 글자 뭐였어?" MUST stay `relative_offset` with `hdDetail: false`, `attachAudio: false`!
+  const pastSubtitleQ = eng.prepareUserTurn('30초 전 화면의 글자 뭐였어?', 80_000)
+  assert.equal(pastSubtitleQ.intentKind, 'relative_offset')
+  assert.equal(pastSubtitleQ.hdDetail, false)
+  assert.equal(pastSubtitleQ.attachAudio, false)
+
+  // Regression: BeatLog stores frameIds provenance & hides future beats after rewind!
+  assert.equal(eng.ingestBeat('카페 | 남자 | 2분대 후반 장면', { mediaPosMs: 140_000, newestFrameMs: 82_000, frameIds: [101, 102], nowMs: 82_000 }), true)
+  assert.deepEqual(eng.beatLog.at(-1).frameIds, [101, 102])
+  eng.syncMedia({ title: '출하 만화 결말 총정리', positionMs: 20_000, durationMs: 600_000, playbackStatus: 'playing' }, 85_000)
+  eng.notePlaybackJump(2, 'rewind', 85_000)
+  const afterRewindTurn = eng.prepareUserTurn('지금 화면 뭐야?', 86_000)
+  assert.doesNotMatch(afterRewindTurn.dynamicSystemSuffix, /2분대 후반 장면/, 'future beats ahead of rewound clock must not leak')
+
+  // Regression: When nativeAudioEnabled=false (e.g. gpt-6-luna), 0-6s delay is removed & 3-min speech window works!
+  const remoteEng = new EpisodeEngine({ nativeAudioEnabled: false })
+  remoteEng.syncMedia({ title: '숏박스 매물', durationMs: 300_000, playbackStatus: 'playing' }, 1_000)
+  remoteEng.ingestSpeechLines([
+    { end: 50_000, text: '아니 내 숙가 이건 1분 전 엉뚱한 대사야.' },
+    { end: 118_000, text: '보증금 천에 월세 오십만 원입니다.' },
+  ], 119_000)
+  const freshTurn = remoteEng.prepareUserTurn('아니 영상에서 방금 얼마랬어?', 120_000)
+  assert.match(freshTurn.dynamicSystemSuffix, /보증금 천에 월세 오십만 원/, '0-2s recent speech must NOT be cut off when nativeAudioEnabled=false')
+  assert.doesNotMatch(freshTurn.messages.at(-1).content, /아니 내 숙가/, 'Korean filler "아니" must not pull unrelated earlier archive')
 
   // Past recall question at t=110s (>90s live window) retrieves older archive via memory:opening-speech & memory:earlier-speech!
   const pastTurn = eng.prepareUserTurn('근데 아까 초반에 몇 페이지 만에 끝내라고 통보받았었지?', 110_000)

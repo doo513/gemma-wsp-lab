@@ -779,14 +779,30 @@ impl VisualSensingState {
             .into_iter()
             .rev()
             .collect();
-        let Some(latest) = s.frames.iter().rev().find(|f| f.data_url.is_some()) else {
+        // Enforce active `s.playback_gen` so right after a rewind/seek before a new frame is
+        // encoded, stale frames from `gen - 1` NEVER leak into live turns!
+        let target_gen = if s.playback_gen > 0 {
+            s.playback_gen
+        } else {
+            s.frames
+                .iter()
+                .rev()
+                .find(|f| f.data_url.is_some())
+                .map(|f| f.playback_gen)
+                .unwrap_or(1)
+        };
+        let Some(latest) = s
+            .frames
+            .iter()
+            .rev()
+            .find(|f| f.data_url.is_some() && f.playback_gen == target_gen)
+        else {
             return (collected_ids, Vec::new());
         };
         let effective_fresh_ms = latest.at_ms.max(s.last_verified_fresh_ms);
         if max_age_ms > 0 && now_ms > 0 && now_ms.saturating_sub(effective_fresh_ms) > max_age_ms {
             return (collected_ids, Vec::new());
         }
-        let target_gen = latest.playback_gen;
         let target_ep = latest.episode_id.as_str();
         let same_gen = |f: &&StoredKeyframe| -> bool {
             f.data_url.is_some()
@@ -907,24 +923,34 @@ impl VisualSensingState {
         });
 
         // 1) Explicit time offset: e.g. "30초 전", "2분 전" — STRICT NotFound if unrecorded!
+        // Anchor relative offsets to question-time wall/media clock rather than a stale stored frame!
         if effective_intent == "relative_offset" || parse_relative_time_offset_ms(query).is_some() {
             if let Some(offset_ms) = parse_relative_time_offset_ms(query) {
-                let target_wall = latest.at_ms.checked_sub(offset_ms);
-                let target_media = latest.media_position_ms.and_then(|p| p.checked_sub(offset_ms));
-                let earliest_wall = same_ep.first().map(|f| f.at_ms).unwrap_or(latest.at_ms);
-                let wall_span = latest.at_ms.saturating_sub(earliest_wall);
+                let ref_wall_ms = if latest.at_ms > 1_000_000_000_000 {
+                    crate::app_audio::current_unix_ms()
+                        .max(s.last_verified_fresh_ms)
+                        .max(latest.at_ms)
+                } else {
+                    s.last_verified_fresh_ms.max(latest.at_ms)
+                };
+                let ref_media_ms = s
+                    .estimate_media_position_ms(ref_wall_ms)
+                    .or(latest.media_position_ms);
+                let target_wall = ref_wall_ms.checked_sub(offset_ms);
+                let target_media = ref_media_ms.and_then(|p| p.checked_sub(offset_ms));
+                let earliest_wall = same_ep.first().map(|f| f.at_ms).unwrap_or(ref_wall_ms);
+                let wall_span = ref_wall_ms.saturating_sub(earliest_wall);
                 let min_gap = (offset_ms / 2).max(5_000);
 
                 // First try matching by media playback position (survives rewinds!), then by wall clock.
                 let media_match = target_media.and_then(|tm| {
-                    let cur_mp = latest.media_position_ms?;
+                    let cur_mp = ref_media_ms?;
                     same_ep
                         .iter()
                         .filter(|f| {
-                            f.id != latest.id
-                                && f.media_position_ms.is_some_and(|mp| {
-                                    mp.abs_diff(tm) <= 12_000 && cur_mp.abs_diff(mp) >= min_gap
-                                })
+                            f.media_position_ms.is_some_and(|mp| {
+                                mp.abs_diff(tm) <= 12_000 && cur_mp.abs_diff(mp) >= min_gap
+                            })
                         })
                         .min_by_key(|f| f.media_position_ms.unwrap_or(u64::MAX).abs_diff(tm))
                         .cloned()
@@ -934,10 +960,9 @@ impl VisualSensingState {
                         same_ep
                             .iter()
                             .filter(|f| {
-                                f.id != latest.id
-                                    && f.at_ms >= tw.saturating_sub(15_000)
+                                f.at_ms >= tw.saturating_sub(15_000)
                                     && f.at_ms <= tw.saturating_add(6_000)
-                                    && latest.at_ms.saturating_sub(f.at_ms) >= min_gap
+                                    && ref_wall_ms.saturating_sub(f.at_ms) >= min_gap
                             })
                             .min_by_key(|f| f.at_ms.abs_diff(tw))
                             .cloned()
@@ -950,12 +975,12 @@ impl VisualSensingState {
 
                 if let Some(past) = media_match.or(wall_match) {
                     let mut selected = vec![LabeledEvidence {
-                        label: format_evidence_label("과거 장면", &past, latest.at_ms),
+                        label: format_evidence_label("과거 장면", &past, ref_wall_ms),
                         frame: past,
                     }];
                     if is_comparison_query(query) {
                         selected.push(LabeledEvidence {
-                            label: format_evidence_label("현재 장면", &latest, latest.at_ms),
+                            label: format_evidence_label("현재 장면", &latest, ref_wall_ms),
                             frame: latest,
                         });
                     }
@@ -1282,16 +1307,30 @@ impl VisualSensingState {
             .into_iter()
             .rev()
             .collect();
-        let Some(latest) = s.frames.iter().rev().find(|f| f.data_url.is_some()) else {
+        let target_gen = if s.playback_gen > 0 {
+            s.playback_gen
+        } else {
+            s.frames
+                .iter()
+                .rev()
+                .find(|f| f.data_url.is_some())
+                .map(|f| f.playback_gen)
+                .unwrap_or(1)
+        };
+        let Some(latest) = s
+            .frames
+            .iter()
+            .rev()
+            .find(|f| f.data_url.is_some() && f.playback_gen == target_gen)
+        else {
             return (collected_ids, Vec::new());
         };
         let effective_fresh_ms = latest.at_ms.max(s.last_verified_fresh_ms);
         if now_ms > 0 && now_ms.saturating_sub(effective_fresh_ms) > LIVE_FRAME_MAX_AGE_MS.saturating_mul(2) {
             return (collected_ids, Vec::new());
         }
-        let target_gen = latest.playback_gen;
         let target_ep = latest.episode_id.as_str();
-        let floor = latest.at_ms.saturating_sub(window_ms.clamp(3_000, 15_000));
+        let floor = latest.at_ms.saturating_sub(window_ms.clamp(3_000, 20_000));
         let pool: Vec<StoredKeyframe> = s
             .frames
             .iter()
@@ -2796,6 +2835,37 @@ mod tests {
         let miss = state.select_frame_near_timestamp(220, 1);
         assert_eq!(miss.status, EvidenceStatus::NotFound);
         assert!(miss.selected.is_empty());
+    }
+
+    #[test]
+    fn post_seek_empty_gen_never_leaks_previous_gen_frames_and_relative_offset_uses_question_clock() {
+        let state = VisualSensingState::default();
+        // Record gen=1 frames at media 00:10 (A) and 00:40 (B)
+        state.sync_playback_clock("ep-ab", 10_000, 300_000, true, 100_000);
+        state.insert_test_frame(10, 100_000, Some(10_000), "data:image/jpeg;base64,FRAME_A_10S".into());
+        state.sync_playback_clock("ep-ab", 40_000, 300_000, true, 130_000);
+        state.insert_test_frame(40, 130_000, Some(40_000), "data:image/jpeg;base64,FRAME_B_40S".into());
+
+        // "30초 전 화면의 글자 뭐였어?" MUST select Frame A (10s), NOT Frame B (40s)!
+        let sel = state.select_evidence_structured("30초 전 화면의 글자 뭐였어?", Some("relative_offset"), 0, 3);
+        assert_eq!(sel.status, EvidenceStatus::Found);
+        assert_eq!(sel.reason, "relative_offset_matched");
+        assert_eq!(sel.selected.len(), 1);
+        assert_eq!(sel.selected[0].frame.id, 10);
+
+        // Even if someone passes `visual_detail` for a query with "30초 전", `relative_offset_matched` is returned
+        // (and v2_brain only applies HD live upgrade when `sel.reason == "live_recent"`!)
+        let sel_guard = state.select_evidence_structured("30초 전 화면의 글자 뭐였어?", Some("visual_detail"), 0, 3);
+        assert_eq!(sel_guard.reason, "relative_offset_matched");
+        assert_eq!(sel_guard.selected[0].frame.id, 10);
+
+        // Now rewind to 00:00 -> playback_gen bumps to 2, BEFORE any gen=2 frame is captured!
+        let (g2, jump, _) = state.sync_playback_clock("ep-ab", 0, 300_000, true, 135_000);
+        assert_eq!(g2, 2);
+        assert_eq!(jump.as_deref(), Some("rewind"));
+        // Live selection MUST return empty instead of leaking gen=1's 00:40 frame!
+        let (_, leaked) = state.recent_chronological_frames_since_bounded(3, 0, LIVE_FRAME_MAX_AGE_MS, 136_000);
+        assert!(leaked.is_empty(), "pre-seek gen=1 frames must NEVER leak before gen=2 frames arrive");
     }
 
     #[cfg(windows)]
