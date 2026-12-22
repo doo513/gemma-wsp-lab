@@ -16,7 +16,7 @@ use crate::{
     desktop_observer::{capture_permitted_desktop_frame_1280, DesktopObserverState},
     model_adapter::{
         build_agent_tools_schema, build_chat_request_body, build_chat_request_body_for_persona,
-        build_system_prompt_with_persona, resolve_capabilities, PromptMode,
+        build_system_prompt_with_persona, describe_tool_catalog, resolve_capabilities, PromptMode,
     },
     normalize_base_url,
     persona::{load_persona, PersonaSpec},
@@ -32,13 +32,25 @@ use futures_util::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, HashSet, VecDeque},
     sync::Mutex,
     time::{Duration, Instant},
 };
 use tauri::{Emitter, State};
 
 const MAX_CACHED_MEDIA_TURNS: usize = 2;
+const MAX_TOOL_STEPS: usize = 4;
+const TOOL_LOOP_BUDGET_MS: u64 = 45_000;
+const MAX_CONSECUTIVE_TOOL_ERRORS: usize = 2;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolTraceStep {
+    pub tool: String,
+    pub args: String,
+    pub result_summary: String,
+    pub error: Option<String>,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -87,6 +99,7 @@ pub struct ChatStreamResult {
     pub eval_ms: Option<f64>,
     pub eval_tokens: Option<u64>,
     pub tools_used: Vec<String>,
+    pub tool_steps: Vec<ToolTraceStep>,
     pub proposed_action: Option<ProposedDesktopAction>,
 }
 
@@ -108,6 +121,7 @@ struct ChatFinished {
     eval_ms: Option<f64>,
     eval_tokens: Option<u64>,
     tools_used: Vec<String>,
+    tool_steps: Vec<ToolTraceStep>,
     proposed_action: Option<ProposedDesktopAction>,
 }
 
@@ -1176,6 +1190,8 @@ struct ExecutedToolOutcome {
     extra_images: Vec<(String, String)>,
     extra_audits: Vec<(SelectedFrameAudit, String)>,
     proposed_action: Option<ProposedDesktopAction>,
+    trace_step: ToolTraceStep,
+    is_error: bool,
 }
 
 async fn execute_agent_tool_call(
@@ -1376,7 +1392,28 @@ async fn execute_agent_tool_call(
                 json!({ "proposed": false, "reason": "허용된 작업 창이 없습니다." })
             }
         }
+        "list_tools" => {
+            let category = args.get("category").and_then(Value::as_str).unwrap_or("all");
+            describe_tool_catalog(
+                category,
+                audio_token.is_some() || visual.latest_hd_keyframe_1280().is_some(),
+                !desktop.permitted_targets().is_empty(),
+            )
+        }
         other => json!({ "error": format!("알 수 없는 도구: {other}") }),
+    };
+
+    let err_msg = result_json
+        .get("error")
+        .and_then(Value::as_str)
+        .map(|s| s.chars().take(160).collect::<String>());
+    let is_error = err_msg.is_some();
+    let result_summary: String = result_json.to_string().chars().take(220).collect();
+    let trace_step = ToolTraceStep {
+        tool: tc.name.clone(),
+        args: tc.arguments.chars().take(200).collect(),
+        result_summary,
+        error: err_msg,
     };
 
     ExecutedToolOutcome {
@@ -1389,6 +1426,8 @@ async fn execute_agent_tool_call(
         extra_images,
         extra_audits,
         proposed_action,
+        trace_step,
+        is_error,
     }
 }
 
@@ -1687,98 +1726,145 @@ pub async fn v2_chat_stream(
 
         let step1 = run_sse_completion(&app, &state.client, &settings, &step1_body, &request_id, true)
             .await?;
-        let tool_calls = step1.tool_calls();
+        let mut pending_calls = step1.tool_calls();
+        let mut pending_content = step1.content.clone();
         let mut final_body = step1_body;
         let mut final_raw = step1.content.clone();
         let mut final_timings = step1.timings.clone();
         let mut tools_used: Vec<String> = Vec::new();
+        let mut tool_steps: Vec<ToolTraceStep> = Vec::new();
         let mut proposed_action: Option<ProposedDesktopAction> = None;
 
-        // Step 2: Native Tool Execution -> Synthesize Grounded Answer (bounded 1 tool round = 2 LLM calls max)
-        if !tool_calls.is_empty() {
-            let mut step2_messages: Vec<Value> = full
+        // Multi-step budget-capped agent loop (`REQ-ACT-02`):
+        // plan -> tool -> observe -> verify -> replan (max 4 rounds, 45s budget, dedup + error circuit breaker)
+        if !pending_calls.is_empty() {
+            let mut loop_messages: Vec<Value> = full
                 .iter()
                 .map(|m| json!({ "role": m.role, "content": m.content }))
                 .collect();
-            let tc_json: Vec<Value> = tool_calls
-                .iter()
-                .take(2)
-                .map(|tc| {
-                    json!({
-                        "id": tc.id,
-                        "type": "function",
-                        "function": {
-                            "name": tc.name,
-                            "arguments": tc.arguments
-                        }
+            let mut seen_call_sigs: HashSet<String> = HashSet::new();
+            let mut consecutive_errors: usize = 0;
+
+            for step_idx in 0..MAX_TOOL_STEPS {
+                let batch: Vec<AccumulatedToolCall> = pending_calls
+                    .into_iter()
+                    .filter(|tc| {
+                        let sig = format!("{}:{}", tc.name, tc.arguments.trim());
+                        seen_call_sigs.insert(sig)
                     })
-                })
-                .collect();
-            step2_messages.push(json!({
-                "role": "assistant",
-                "content": if step1.content.is_empty() { Value::Null } else { json!(step1.content) },
-                "tool_calls": tc_json,
-            }));
-
-            let mut step2_extra_images: Vec<(String, String)> = Vec::new();
-            for tc in tool_calls.iter().take(2) {
-                tools_used.push(tc.name.clone());
-                let outcome = execute_agent_tool_call(
-                    tc,
-                    &state.client,
-                    &visual,
-                    &audio,
-                    &desktop,
-                    audio_token.as_deref(),
-                )
-                .await;
-                step2_messages.push(outcome.tool_message);
-                step2_extra_images.extend(outcome.extra_images);
-                audit_frames.extend(outcome.extra_audits);
-                if outcome.proposed_action.is_some() {
-                    proposed_action = outcome.proposed_action;
+                    .take(2)
+                    .collect();
+                if batch.is_empty() {
+                    break;
                 }
-            }
 
-            if !step2_extra_images.is_empty() {
-                attached_count += step2_extra_images.len();
-                let mut parts: Vec<Value> = Vec::new();
-                for (label, url) in &step2_extra_images {
-                    if !label.is_empty() {
-                        parts.push(json!({ "type": "text", "text": label }));
+                let tc_json: Vec<Value> = batch
+                    .iter()
+                    .map(|tc| {
+                        json!({
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {
+                                "name": tc.name,
+                                "arguments": tc.arguments
+                            }
+                        })
+                    })
+                    .collect();
+                loop_messages.push(json!({
+                    "role": "assistant",
+                    "content": if pending_content.is_empty() { Value::Null } else { json!(pending_content) },
+                    "tool_calls": tc_json,
+                }));
+
+                let mut step_extra_images: Vec<(String, String)> = Vec::new();
+                let mut round_had_error = false;
+                for tc in &batch {
+                    tools_used.push(tc.name.clone());
+                    let outcome = execute_agent_tool_call(
+                        tc,
+                        &state.client,
+                        &visual,
+                        &audio,
+                        &desktop,
+                        audio_token.as_deref(),
+                    )
+                    .await;
+                    if outcome.is_error {
+                        round_had_error = true;
+                    }
+                    tool_steps.push(outcome.trace_step);
+                    loop_messages.push(outcome.tool_message);
+                    step_extra_images.extend(outcome.extra_images);
+                    audit_frames.extend(outcome.extra_audits);
+                    if outcome.proposed_action.is_some() {
+                        proposed_action = outcome.proposed_action;
+                    }
+                }
+                if round_had_error {
+                    consecutive_errors += 1;
+                } else {
+                    consecutive_errors = 0;
+                }
+
+                if !step_extra_images.is_empty() {
+                    attached_count += step_extra_images.len();
+                    let mut parts: Vec<Value> = Vec::new();
+                    for (label, url) in &step_extra_images {
+                        if !label.is_empty() {
+                            parts.push(json!({ "type": "text", "text": label }));
+                        }
+                        parts.push(json!({
+                            "type": "image_url",
+                            "image_url": { "url": url }
+                        }));
                     }
                     parts.push(json!({
-                        "type": "image_url",
-                        "image_url": { "url": url }
+                        "type": "text",
+                        "text": "위 도구 조회 결과와 이미지를 근거로 필요한 추가 조회가 없으면 사용자 질문에 간결하고 정확하게 답해라."
+                    }));
+                    loop_messages.push(json!({
+                        "role": "user",
+                        "content": parts,
                     }));
                 }
-                parts.push(json!({
-                    "type": "text",
-                    "text": "위 도구 조회 결과와 이미지를 근거로 사용자 질문에 간결하고 정확하게 답해라."
-                }));
-                step2_messages.push(json!({
-                    "role": "user",
-                    "content": parts,
-                }));
+
+                let budget_exhausted = started.elapsed().as_millis() as u64 >= TOOL_LOOP_BUDGET_MS;
+                let force_finish = step_idx + 1 >= MAX_TOOL_STEPS
+                    || budget_exhausted
+                    || consecutive_errors >= MAX_CONSECUTIVE_TOOL_ERRORS
+                    || proposed_action.is_some();
+                if force_finish && (budget_exhausted || consecutive_errors >= MAX_CONSECUTIVE_TOOL_ERRORS) {
+                    loop_messages.push(json!({
+                        "role": "user",
+                        "content": "도구 실행 예산 또는 오류 한도에 도달했다. 지금까지 실제로 확인한 사실과 아직 확인하지 못한 부분을 솔직하게 구분해 답해라."
+                    }));
+                }
+
+                let next_tool_choice = if force_finish { "none" } else { "auto" };
+                let mut step_body = build_chat_request_body_for_persona(
+                    &caps,
+                    &[],
+                    PromptMode::Chat,
+                    true,
+                    Some(&persona),
+                    Some(&tools_schema),
+                    Some(next_tool_choice),
+                );
+                step_body["messages"] = json!(loop_messages);
+
+                let next_step =
+                    run_sse_completion(&app, &state.client, &settings, &step_body, &request_id, true)
+                        .await?;
+                final_body = step_body;
+                final_raw = next_step.content.clone();
+                final_timings = next_step.timings.clone();
+                pending_content = next_step.content.clone();
+                pending_calls = next_step.tool_calls();
+                if force_finish || pending_calls.is_empty() {
+                    break;
+                }
             }
-
-            let mut step2_body = build_chat_request_body_for_persona(
-                &caps,
-                &[],
-                PromptMode::Chat,
-                true,
-                Some(&persona),
-                Some(&tools_schema),
-                Some("none"),
-            );
-            step2_body["messages"] = json!(step2_messages);
-
-            let step2 =
-                run_sse_completion(&app, &state.client, &settings, &step2_body, &request_id, true)
-                    .await?;
-            final_body = step2_body;
-            final_raw = step2.content;
-            final_timings = step2.timings;
         }
 
         let is_polite = persona.is_polite();
@@ -1849,6 +1935,7 @@ pub async fn v2_chat_stream(
                 eval_ms: final_timings.eval_ms,
                 eval_tokens: final_timings.eval_tokens,
                 tools_used: tools_used.clone(),
+                tool_steps: tool_steps.clone(),
                 proposed_action: proposed_action.clone(),
             },
         );
@@ -1870,6 +1957,7 @@ pub async fn v2_chat_stream(
             eval_ms: final_timings.eval_ms,
             eval_tokens: final_timings.eval_tokens,
             tools_used,
+            tool_steps,
             proposed_action,
         })
     };
@@ -3490,7 +3578,7 @@ mod tests {
         let msg_parts = reqs[0].1["messages"][1]["content"].as_array().unwrap();
         assert_eq!(msg_parts[1]["type"], "image_url");
         assert!(msg_parts[1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
-        assert_eq!(reqs[0].1["tools"].as_array().unwrap().len(), 4);
+        assert_eq!(reqs[0].1["tools"].as_array().unwrap().len(), 5);
         let step2_parts = reqs[1].1["messages"][2]["content"].as_array().unwrap();
         assert_eq!(step2_parts[1]["type"], "image_url");
         assert!(step2_parts[1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
@@ -3539,5 +3627,19 @@ mod tests {
             .acquire_with_concurrency("fg-chat-2", BrainTask::Foreground, false)
             .unwrap();
         assert!(Abortable::new(std::future::ready(()), pro_reg).await.is_err());
+    }
+
+    #[test]
+    fn phase2_dynamic_tool_catalog_reports_permissions_cleanly() {
+        let cat = describe_tool_catalog("all", true, false);
+        let list = cat["tools"].as_array().unwrap();
+        assert!(list.iter().any(|t| t["name"] == "inspect_past_frames" && t["available"] == true));
+        assert!(list.iter().any(|t| t["name"] == "web_search" && t["permission"] == "read_only_untrusted"));
+        assert!(list.iter().any(|t| t["name"] == "propose_desktop_action" && t["available"] == false));
+
+        let desktop_only = describe_tool_catalog("desktop", false, true);
+        let dlist = desktop_only["tools"].as_array().unwrap();
+        assert_eq!(dlist.len(), 2);
+        assert!(dlist.iter().all(|t| t["available"] == true));
     }
 }

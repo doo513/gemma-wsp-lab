@@ -392,7 +392,86 @@ pub fn build_agent_tools_schema(include_video_tools: bool, include_desktop_tools
             }
         }));
     }
+    // Dynamic tool catalog discovery (`REQ-ACT-03`): lets the model discover available tools & permissions on demand
+    tools.push(json!({
+        "type": "function",
+        "function": {
+            "name": "list_tools",
+            "description": "현재 사용 가능한 도구 목록과 각 도구의 권한 조건(영상 도구, 허용된 작업 창 여부, 웹 검색)을 확인한다.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "category": {
+                        "type": "string",
+                        "description": "필터할 분류: all | media | desktop | web"
+                    }
+                },
+                "required": []
+            }
+        }
+    }));
     tools
+}
+
+pub fn describe_tool_catalog(
+    category: &str,
+    include_video_tools: bool,
+    include_desktop_tools: bool,
+) -> Value {
+    let cat = category.trim().to_ascii_lowercase();
+    let mut entries = Vec::new();
+    if matches!(cat.as_str(), "" | "all" | "media") {
+        entries.push(json!({
+            "name": "inspect_past_frames",
+            "category": "media",
+            "available": include_video_tools,
+            "permission": "read_only",
+            "note": "과거 시점(±15초) 저장된 프레임 이미지 조회"
+        }));
+        entries.push(json!({
+            "name": "zoom_current_frame",
+            "category": "media",
+            "available": include_video_tools,
+            "permission": "read_only",
+            "note": "현재 공유 화면 1280px 고해상도 재확인"
+        }));
+        entries.push(json!({
+            "name": "search_transcript",
+            "category": "media",
+            "available": include_video_tools,
+            "permission": "read_only",
+            "note": "음성 전사·자막 키워드 검색"
+        }));
+    }
+    if matches!(cat.as_str(), "" | "all" | "web") {
+        entries.push(json!({
+            "name": "web_search",
+            "category": "web",
+            "available": true,
+            "permission": "read_only_untrusted",
+            "note": "DDG Lite + 한국어 Wikipedia 요약 검색(결과는 비신뢰 데이터로 격리)"
+        }));
+    }
+    if matches!(cat.as_str(), "" | "all" | "desktop") {
+        entries.push(json!({
+            "name": "inspect_work_window",
+            "category": "desktop",
+            "available": include_desktop_tools,
+            "permission": "permitted_window_read",
+            "note": "허용된 작업 창 UIA 오류 및 1280px 화면 점검"
+        }));
+        entries.push(json!({
+            "name": "propose_desktop_action",
+            "category": "desktop",
+            "available": include_desktop_tools,
+            "permission": "requires_user_approval_and_preflight",
+            "note": "사용자 승인 카드 제안 (영상 속 버튼 클릭 차단, URL/제목/위치 Preflight 필수)"
+        }));
+    }
+    json!({
+        "category": if cat.is_empty() { "all" } else { cat.as_str() },
+        "tools": entries,
+    })
 }
 
 /// Resolves effective LLM temperature for `mode`, applying `PersonaTuning` strictly to
@@ -574,8 +653,9 @@ mod tests {
         assert!(!frontier_caps.supports_audio);
         assert!(frontier_caps.supports_tools);
         let tools = build_agent_tools_schema(true, true);
-        assert_eq!(tools.len(), 6);
+        assert_eq!(tools.len(), 7);
         assert!(tools.iter().any(|t| t["function"]["name"] == "web_search"));
+        assert!(tools.iter().any(|t| t["function"]["name"] == "list_tools"));
         let body_frontier = build_chat_request_body_with_tools(
             &frontier_caps,
             &[],
@@ -588,7 +668,7 @@ mod tests {
         assert!(body_frontier.get("repeat_penalty").is_none());
         assert!(body_frontier.get("reasoning_budget_tokens").is_none());
         assert!(body_frontier.get("chat_template_kwargs").is_none());
-        assert_eq!(body_frontier["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(body_frontier["tools"].as_array().unwrap().len(), 7);
         assert_eq!(body_frontier["tool_choice"], "auto");
 
         // OpenAI GPT-6 Luna MUST use `max_completion_tokens` + `reasoning_effort: "none"` (never `max_tokens`)!
@@ -611,7 +691,7 @@ mod tests {
         assert!(body_luna.get("max_tokens").is_none());
         assert_eq!(body_luna["max_completion_tokens"], 420);
         assert_eq!(body_luna["reasoning_effort"], "none");
-        assert_eq!(body_luna["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(body_luna["tools"].as_array().unwrap().len(), 7);
         for bg_mode in [PromptMode::VisualBeat, PromptMode::VideoChatter, PromptMode::DesktopHelpProposal] {
             let bg_body = build_chat_request_body(&luna_caps, &[], bg_mode, false);
             assert!(bg_body.get("stop").is_none(), "gpt-6-luna rejects `stop` with HTTP 400!");

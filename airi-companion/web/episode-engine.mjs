@@ -264,10 +264,12 @@ export class EpisodeEngine {
     // Append-Only BeatLog: chronological 1-line factual visual+speech timeline (batch-evicted for prompt cache!)
     this.beatLog = [] // [{ atMs, mediaPosMs, playbackGen, frameIds, text }]
     this.beatIntervalMs = Number(options.beatIntervalMs ?? 16_000)
+    this.minEventBeatGapMs = Number(options.minEventBeatGapMs ?? 4_500)
     this.postCutSettleMs = Number(options.postCutSettleMs ?? 3_500)
     this.lastBeatObservedMs = 0
     this.lastBeatFrameMs = 0
     this.lastInterpretedFrameMs = 0
+    this.unseenDesktopError = false
     // Unified EventRecord v1 ledger + 3-layer short-term memory (`REQ-MEM-01`, `REQ-MEM-02`, `REQ-OBS-02`)
     this.ledger = new EventLedger({ sessionId: options.sessionId || `ses-${Date.now()}` })
 
@@ -347,6 +349,7 @@ export class EpisodeEngine {
     this.lastBeatObservedMs = 0
     this.lastBeatFrameMs = floorFrameMs
     this.lastInterpretedFrameMs = floorFrameMs
+    this.unseenDesktopError = false
     this.ledger.reset(`ses-${Date.now()}`)
     this.playbackGen = 1
     this.captureStale = false
@@ -484,6 +487,9 @@ export class EpisodeEngine {
     this.intent.updateDesktopObservation(snapshot, nowMs)
     this.policy.observeDesktopSnapshot(snapshot, nowMs)
     if (snapshot?.activeTarget && !snapshot.isMediaPlaybackUrl && Array.isArray(snapshot.errors)) {
+      if (snapshot.errors.length > 0) {
+        this.unseenDesktopError = true
+      }
       for (const err of snapshot.errors) {
         this.memory.recordEvent({
           source: 'desktop',
@@ -794,6 +800,10 @@ export class EpisodeEngine {
     if (frameMark > this.lastInterpretedFrameMs) {
       this.lastInterpretedFrameMs = frameMark
     }
+    this.unseenSceneCut = false
+    this.unseenVisualMotion = false
+    this.unseenTranscriptCount = 0
+    this.unseenDesktopError = false
     this.ledger.resolvePendingSpansUpTo(frameMark, { playbackGen: this.playbackGen })
     return true
   }
@@ -866,8 +876,20 @@ export class EpisodeEngine {
         return { allow: false, reason: 'post_user_chat_grace' }
       }
     }
-    if (this.lastBeatObservedMs > 0 && nowMs - this.lastBeatObservedMs < this.beatIntervalMs) {
-      return { allow: false, reason: 'beat_interval' }
+    const hasPending = Boolean(this.ledger.activePendingSpan(this.playbackGen))
+    const hasEventTrigger =
+      hasPending ||
+      this.unseenSceneCut ||
+      this.unseenTranscriptCount >= 2 ||
+      this.unseenDesktopError
+    if (this.lastBeatObservedMs > 0) {
+      const elapsed = nowMs - this.lastBeatObservedMs
+      // Event-driven trigger (`REQ-ACT-01`): fire early on real scene cut / caption burst / pending span / desktop error
+      // past a small anti-spam floor; keep `beatIntervalMs` strictly as fallback ceiling on continuous motion.
+      const requiredGap = hasEventTrigger ? this.minEventBeatGapMs : this.beatIntervalMs
+      if (elapsed < requiredGap) {
+        return { allow: false, reason: 'beat_interval' }
+      }
     }
     if (this.lastBeatObservedMs === 0) {
       if (nowMs - (this.current.startedAtMs || 0) < 4_000) {
@@ -878,10 +900,19 @@ export class EpisodeEngine {
       }
       return { allow: true, reason: 'initial_beat' }
     }
-    if (this.latestFrameMs <= this.lastBeatFrameMs + 1_500) {
+    if (this.latestFrameMs <= this.lastBeatFrameMs + 1_500 && !this.unseenDesktopError) {
       return { allow: false, reason: 'no_new_frames' }
     }
-    return { allow: true, reason: this.ledger.activePendingSpan(this.playbackGen) ? 'catchup_pending_span' : 'periodic_beat' }
+    const reason = hasPending
+      ? 'catchup_pending_span'
+      : this.unseenDesktopError
+        ? 'event_desktop_error'
+        : this.unseenSceneCut
+          ? 'event_scene_cut'
+          : this.unseenTranscriptCount >= 2
+            ? 'event_caption_burst'
+            : 'periodic_beat'
+    return { allow: true, reason }
   }
 
   _visibleBeats() {
@@ -1359,6 +1390,10 @@ export class EpisodeEngine {
       const notesBlock = this.memory.formatDialogueNotes(4)
       if (notesBlock) turnBlocks.push(notesBlock)
     }
+    const taskBlock = this.ledger.formatRecentTaskMemory(3)
+    if (taskBlock) {
+      turnBlocks.push(`[이전 도구 실행 기억]\n${taskBlock}`)
+    }
     turnBlocks.push(`사용자: ${cleanQ}`)
 
     const includeRecentSpeech =
@@ -1567,22 +1602,19 @@ export class EpisodeEngine {
     if (!hasFreshSpeech && !hasFreshAudio && !this.unseenSceneCut && (this.audioKind === 'music' || this.audioKind === 'ambient')) {
       return { allow: false, reason: 'music_or_ambient_only' }
     }
-    if (!hasFreshSpeech && !hasFreshAudio && !hasFreshVisual) {
+    const hasPendingSpan = Boolean(this.ledger.activePendingSpan(this.playbackGen))
+    if (!hasFreshSpeech && !hasFreshAudio && !hasFreshVisual && !hasPendingSpan && !this.unseenDesktopError) {
       return { allow: false, reason: 'idle_scene' }
     }
-    if (
-      !hasFreshSpeech &&
-      !hasFreshVisual &&
-      hasFreshAudio &&
-      this.audioVoicedNow &&
-      this.audioActiveSinceMs > 0 &&
-      nowMs - this.audioActiveSinceMs < 3_500
-    ) {
-      return { allow: false, reason: 'mid_speech_wait' }
-    }
-    const reason = hasFreshSpeech
-      ? 'speech_transcript_beat'
-      : (hasFreshAudio ? 'native_audio_beat' : 'visual_beat')
+    const reason = this.unseenDesktopError
+      ? 'desktop_error_event'
+      : hasFreshSpeech
+        ? 'speech_transcript_beat'
+        : hasFreshVisual
+          ? 'visual_beat'
+          : hasPendingSpan
+            ? 'pending_span_catchup'
+            : 'native_audio_beat'
     return { allow: true, reason }
   }
 

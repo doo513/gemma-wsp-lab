@@ -1465,6 +1465,20 @@ async function submitChat(overrideText = null) {
     if (Array.isArray(fin?.toolsUsed) && fin.toolsUsed.length) {
       visParts.push(`도구 ${fin.toolsUsed.join(',')}`)
     }
+    // Persist executed tool steps into EventLedger Layer 2 Task Memory (`REQ-MEM-02` / `REQ-ACT-02`)
+    if (Array.isArray(fin?.toolSteps) && fin.toolSteps.length) {
+      for (const st of fin.toolSteps) {
+        episode.recordToolOutcome({
+          goal: text,
+          tool: st.tool,
+          reason: 'agent_tool_call',
+          args: st.args,
+          result: st.resultSummary,
+          error: st.error || null,
+          wallMs: Date.now(),
+        })
+      }
+    }
     if (Number.isFinite(fin?.promptCachedTokens) && fin.promptCachedTokens > 0) {
       visParts.push(`KV ${fin.promptCachedTokens}`)
     }
