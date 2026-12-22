@@ -41,6 +41,83 @@ pub struct PendingApproval {
     pub control_id: Option<String>,
     pub text_arg: Option<String>,
     pub created_at_ms: u64,
+    /// Exact-Call + Observation-Bound Preflight metadata captured at approval time.
+    #[serde(default)]
+    pub snapshot_hash: String,
+    #[serde(default)]
+    pub expected_url: String,
+    #[serde(default)]
+    pub expected_title: String,
+    #[serde(default)]
+    pub expected_control_bounds: Option<(i32, i32, i32, i32)>,
+}
+
+const PREFLIGHT_MAX_CONTROL_DRIFT_PX: i32 = 40;
+
+/// NOCA / Amadeus Observation-Bound Preflight verification:
+/// compares the live pre-execution `DesktopSnapshot` against the exact observation state bound
+/// into `PendingApproval` when the user clicked Approve. Rejects execution if the page navigated,
+/// the window title changed, or the target UIA control disappeared / shifted >40px!
+pub fn verify_observation_bound_preflight(
+    pending: &PendingApproval,
+    live_before: &DesktopSnapshot,
+) -> Result<(), String> {
+    if matches!(
+        pending.kind,
+        ActionKind::CopyToClipboard | ActionKind::InspectWorkWindow | ActionKind::FocusWindow
+    ) {
+        return Ok(());
+    }
+    if let Some(active) = live_before.active_target.as_ref() {
+        if active.hwnd != pending.target_hwnd {
+            return Err("승인된 작업 창 대상이 바뀌어 안전을 위해 실행을 취소했습니다. 다시 확인해 주세요.".into());
+        }
+    }
+    if !pending.expected_url.is_empty()
+        && !live_before.url.is_empty()
+        && live_before.url.trim() != pending.expected_url.trim()
+    {
+        return Err(format!(
+            "승인 후 작업 창 URL이 변경되어({}) 안전을 위해 실행을 취소했습니다. 최신 화면을 다시 확인해 주세요.",
+            live_before.url.chars().take(80).collect::<String>()
+        ));
+    }
+    if !pending.expected_title.is_empty()
+        && !live_before.document_title.is_empty()
+        && live_before.document_title.trim() != pending.expected_title.trim()
+    {
+        return Err(format!(
+            "승인 후 작업 창 화면 제목이 변경되어('{}') 안전을 위해 실행을 취소했습니다. 다시 확인해 주세요.",
+            live_before.document_title.chars().take(60).collect::<String>()
+        ));
+    }
+    if pending.kind == ActionKind::UiaInvokeControl {
+        let Some(cid) = pending.control_id.as_deref() else {
+            return Err("승인된 UIA 컨트롤 ID가 없습니다.".into());
+        };
+        let Some(live_ctrl) = live_before
+            .interactive_controls
+            .iter()
+            .find(|c| c.control_id == cid)
+        else {
+            return Err("승인한 UIA 버튼이 현재 화면에서 사라져 실행을 취소했습니다. 다시 확인해 주세요.".into());
+        };
+        if let Some((ex0, ey0, ex1, ey1)) = pending.expected_control_bounds {
+            let (lx0, ly0, lx1, ly1) = live_ctrl.bounds;
+            let expected_cx = (ex0 + ex1) / 2;
+            let expected_cy = (ey0 + ey1) / 2;
+            let live_cx = (lx0 + lx1) / 2;
+            let live_cy = (ly0 + ly1) / 2;
+            let dx = (live_cx - expected_cx).abs();
+            let dy = (live_cy - expected_cy).abs();
+            if dx > PREFLIGHT_MAX_CONTROL_DRIFT_PX || dy > PREFLIGHT_MAX_CONTROL_DRIFT_PX {
+                return Err(format!(
+                    "승인한 UIA 컨트롤 위치가 이동해(Δx={dx}px, Δy={dy}px) 안전을 위해 실행을 취소했습니다."
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -82,15 +159,30 @@ impl ActionControllerState {
         if kind != ActionKind::CopyToClipboard && !desktop.is_permitted_hwnd(target_hwnd) {
             return Err("허용된 작업 창이 아닌 대상에는 실행 승인을 발급할 수 없습니다.".into());
         }
+        let mut expected_control_bounds = None;
         if kind == ActionKind::UiaInvokeControl {
             let cid = control_id
                 .as_deref()
                 .filter(|s| !s.is_empty())
                 .ok_or("조작할 UIA 컨트롤 ID가 필요합니다.")?;
-            if desktop.find_verified_control(target_hwnd, cid).is_none() {
-                return Err("허용된 작업 창의 검증된 UIA 컨트롤만 실행할 수 있습니다.".into());
-            }
+            let verified = desktop
+                .find_verified_control(target_hwnd, cid)
+                .ok_or("허용된 작업 창의 검증된 UIA 컨트롤만 실행할 수 있습니다.")?;
+            expected_control_bounds = Some(verified.bounds);
         }
+        let bound_snap = desktop
+            .last_snapshot()
+            .filter(|s| s.active_target.as_ref().map(|t| t.hwnd) == Some(target_hwnd));
+        let snapshot_hash = bound_snap
+            .as_ref()
+            .map(DesktopSnapshot::compute_snapshot_hash)
+            .unwrap_or_default();
+        let expected_url = bound_snap.as_ref().map(|s| s.url.clone()).unwrap_or_default();
+        let expected_title = bound_snap
+            .as_ref()
+            .map(|s| s.document_title.clone())
+            .unwrap_or_default();
+
         let now = crate::app_audio::current_unix_ms();
         let mut inner = self.0.lock().unwrap();
         inner.next_seq += 1;
@@ -102,6 +194,10 @@ impl ActionControllerState {
             control_id,
             text_arg,
             created_at_ms: now,
+            snapshot_hash,
+            expected_url,
+            expected_title,
+            expected_control_bounds,
         };
         // Evict stale tokens (>5 min)
         inner
@@ -395,6 +491,7 @@ pub async fn action_execute_approved(
     };
 
     let before = desktop.poll_target_sync(Some(target_hwnd));
+    verify_observation_bound_preflight(&pending, &before)?;
     let exec_kind = kind.clone();
     let text_arg = pending.text_arg.clone();
 
@@ -585,5 +682,81 @@ mod tests {
         );
         assert!(!diff_bad.error_resolved);
         assert_eq!(diff_bad.remaining_errors, vec!["503 Service Unavailable"]);
+    }
+
+    #[test]
+    fn observation_bound_preflight_blocks_url_title_and_control_drift_after_approval() {
+        let desktop = DesktopObserverState::default();
+        let actions = ActionControllerState::default();
+        desktop.set_permitted_targets(vec![PermittedTarget {
+            hwnd: 200,
+            pid: 55,
+            exe: "chrome".into(),
+            title: "Dashboard".into(),
+            kind: "browser".into(),
+        }]);
+        let base_snap = DesktopSnapshot {
+            observed_at_ms: 1_000,
+            foreground_hwnd: 200,
+            active_target: Some(PermittedTarget {
+                hwnd: 200,
+                pid: 55,
+                exe: "chrome".into(),
+                title: "Dashboard".into(),
+                kind: "browser".into(),
+            }),
+            url: "https://app.example.com/billing".into(),
+            document_title: "Billing Error 503".into(),
+            is_media_playback_url: false,
+            errors: vec![],
+            interactive_controls: vec![UiaControlRef {
+                control_id: "button:retry".into(),
+                control_type: "Button".into(),
+                automation_id: "retry".into(),
+                name: "다시 시도".into(),
+                bounds: (100, 200, 220, 240),
+            }],
+        };
+        desktop.store_snapshot(base_snap.clone());
+
+        let approved = actions
+            .issue_approval(
+                &desktop,
+                ActionKind::UiaInvokeControl,
+                200,
+                Some("button:retry".into()),
+                None,
+            )
+            .unwrap();
+        assert!(!approved.snapshot_hash.is_empty());
+        assert_eq!(approved.expected_url, "https://app.example.com/billing");
+        assert_eq!(approved.expected_control_bounds, Some((100, 200, 220, 240)));
+
+        assert!(verify_observation_bound_preflight(&approved, &base_snap).is_ok());
+
+        // 1) Page navigated to another URL -> BLOCKED!
+        let mut nav_snap = base_snap.clone();
+        nav_snap.url = "https://bank.example.com/transfer".into();
+        assert!(verify_observation_bound_preflight(&approved, &nav_snap).is_err());
+
+        // 2) Document title changed -> BLOCKED!
+        let mut title_snap = base_snap.clone();
+        title_snap.document_title = "Confirm Delete Account".into();
+        assert!(verify_observation_bound_preflight(&approved, &title_snap).is_err());
+
+        // 3) Target UIA button disappeared -> BLOCKED!
+        let mut gone_snap = base_snap.clone();
+        gone_snap.interactive_controls.clear();
+        assert!(verify_observation_bound_preflight(&approved, &gone_snap).is_err());
+
+        // 4) Target UIA button shifted >40px -> BLOCKED!
+        let mut shifted_snap = base_snap.clone();
+        shifted_snap.interactive_controls[0].bounds = (260, 200, 380, 240);
+        assert!(verify_observation_bound_preflight(&approved, &shifted_snap).is_err());
+
+        // Small <=40px layout jitter still allowed
+        let mut jitter_snap = base_snap;
+        jitter_snap.interactive_controls[0].bounds = (112, 205, 232, 245);
+        assert!(verify_observation_bound_preflight(&approved, &jitter_snap).is_ok());
     }
 }

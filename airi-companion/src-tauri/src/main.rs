@@ -10,6 +10,7 @@
 
 mod action_controller;
 mod app_audio;
+mod asr_router;
 mod desktop_observer;
 mod desktop_shell;
 mod model_adapter;
@@ -19,6 +20,8 @@ mod transcription;
 mod turn_audit;
 mod v2_brain;
 mod visual_sensing;
+mod web_search;
+mod ws_ingest;
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -127,6 +130,9 @@ pub struct AppSettings {
     /// P0 observability: writes replayable per-turn media+request bundles under `logs/replay/`.
     #[serde(default = "default_true")]
     pub audit_replay_enabled: bool,
+    /// Lazy ASR fallback mode for captionless live streams via browser extension: "cloud" | "local_lazy" | "off".
+    #[serde(default = "default_asr_fallback_mode")]
+    pub asr_fallback_mode: String,
     #[serde(default)]
     pub always_on_top: bool,
 }
@@ -179,6 +185,9 @@ fn default_companion_tone() -> String {
 fn default_true() -> bool {
     true
 }
+fn default_asr_fallback_mode() -> String {
+    "cloud".into()
+}
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -197,6 +206,7 @@ impl Default for AppSettings {
             beat_observer_enabled: true,
             video_chatter_enabled: false,
             audit_replay_enabled: true,
+            asr_fallback_mode: default_asr_fallback_mode(),
             always_on_top: false,
         }
     }
@@ -840,6 +850,9 @@ fn save_settings(settings: AppSettings, state: State<'_, AppState>) -> Result<Ap
         beat_observer_enabled: settings.beat_observer_enabled,
         video_chatter_enabled: settings.video_chatter_enabled,
         audit_replay_enabled: settings.audit_replay_enabled,
+        asr_fallback_mode: asr_router::AsrFallbackMode::from_setting(&settings.asr_fallback_mode)
+            .as_str()
+            .into(),
         always_on_top: settings.always_on_top,
     };
     if normalized.model.is_empty() {
@@ -1009,6 +1022,8 @@ async fn check_connection(state: State<'_, AppState>) -> Result<Vec<String>, Str
 fn main() {
     tauri::Builder::default()
         .manage(app_audio::AppAudio::default())
+        .manage(asr_router::AsrRouterState::default())
+        .manage(ws_ingest::WsIngestState::default())
         .manage(os_sensing::OsSensingState::default())
         .manage(visual_sensing::VisualSensingState::default())
         .manage(desktop_observer::DesktopObserverState::default())
@@ -1021,6 +1036,9 @@ fn main() {
             let history_path = config_dir.join("chat-history-v2.json");
             let personas_dir = config_dir.join("personas");
             let _ = persona::ensure_default_personas(&personas_dir);
+            let bridge_token_path = config_dir.join("bridge-token.txt");
+            app.state::<ws_ingest::WsIngestState>()
+                .init_token_file(&bridge_token_path);
             let server_log_path = app.path().app_log_dir()?.join("llama-server.log");
             let settings = read_settings(&settings_path);
             if settings.always_on_top {
@@ -1048,6 +1066,7 @@ fn main() {
                 #[cfg(windows)]
                 child_job,
             });
+            ws_ingest::spawn_ws_server(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1081,6 +1100,9 @@ fn main() {
             v2_brain::v2_clear_media_cache,
             v2_brain::v2_abort_background,
             v2_brain::v2_cancel_brain,
+            ws_ingest::ws_ingest_status,
+            ws_ingest::get_bridge_token,
+            ws_ingest::rotate_bridge_token,
             get_settings,
             list_personas,
             save_settings,

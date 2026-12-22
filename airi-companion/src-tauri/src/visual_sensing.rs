@@ -667,13 +667,20 @@ impl VisualSensingState {
 
     /// Encodes the latest captured viewport (full 100% or fixed manual crop) at crisp 1280px Bilinear.
     pub fn latest_hd_keyframe_1280(&self) -> Option<StoredKeyframe> {
-        let (raw, motion, crop_norm, id, episode_id, media_position_ms, playback_gen) = {
+        let (raw_opt, fallback_latest, motion, crop_norm, id, episode_id, media_position_ms, playback_gen) = {
             let s = self.inner.lock().unwrap();
-            let raw = s.latest_raw_bgra.clone()?;
-            let raw_ts = raw.3;
+            let raw_opt = s.latest_raw_bgra.clone();
+            let fallback_latest = s
+                .frames
+                .iter()
+                .rev()
+                .find(|f| f.data_url.is_some())
+                .cloned();
+            let raw_ts = raw_opt.as_ref().map(|r| r.3).unwrap_or(0);
             let back = s.frames.back();
             (
-                raw,
+                raw_opt,
+                fallback_latest,
                 s.last_motion.clone(),
                 s.manual_crop,
                 back.map(|f| f.id).unwrap_or(0),
@@ -681,6 +688,10 @@ impl VisualSensingState {
                 s.estimate_media_position_ms(raw_ts),
                 s.playback_gen,
             )
+        };
+        let Some(raw) = raw_opt else {
+            // Extension-ingested 1024px 100%-cropped video frames have no raw BGRA buffer; return latest JPEG directly!
+            return fallback_latest;
         };
         let crop = crop_norm.and_then(|c| c.to_pixel_rect(raw.1, raw.2));
         #[cfg(windows)]
@@ -1248,7 +1259,9 @@ impl VisualSensingState {
             })
             .collect();
 
-        if matches.is_empty() {
+        // Only fall back to wall-clock offset from episode start when frames have NO real `media_position_ms`;
+        // if real playback positions exist and none are within ±15s of `target_ms`, honestly return NotFound!
+        if matches.is_empty() && !same_ep.iter().any(|f| f.media_position_ms.is_some()) {
             if let Some(first_wall) = same_ep.first().map(|f| f.at_ms) {
                 let target_wall = first_wall.saturating_add(target_ms);
                 matches = same_ep
@@ -1285,6 +1298,166 @@ impl VisualSensingState {
             selected,
             reason: format!("timestamp_near_{timestamp_sec}s"),
         }
+    }
+
+    /// Ingests a pre-cropped 1024px JPEG frame pushed from an external adapter (e.g. Chrome/Edge MV3 extension
+    /// over `ws://127.0.0.1:9935`), validating JPEG SOI/EOI magic bytes and populating the exact same 24 MB
+    /// keyframe ring + `playback_gen` + live preview used by `inspect_past_frames`, `latest_beat_frames`, and `logs/replay/`.
+    pub fn ingest_external_frame(
+        &self,
+        jpeg_base64: &str,
+        width: u32,
+        height: u32,
+        media_pos_ms: Option<u64>,
+        wall_ms: u64,
+        scene_cut: bool,
+        title: Option<&str>,
+    ) -> Result<VisualTickResult, String> {
+        let raw_b64 = jpeg_base64
+            .trim()
+            .strip_prefix("data:image/jpeg;base64,")
+            .or_else(|| jpeg_base64.trim().strip_prefix("data:image/jpg;base64,"))
+            .unwrap_or_else(|| jpeg_base64.trim());
+        if raw_b64.is_empty() || raw_b64.len() > 2_800_000 {
+            return Err("외부 JPEG 페이로드 크기가 유효 범위를 벗어났습니다.".into());
+        }
+        let decoded = STANDARD
+            .decode(raw_b64)
+            .map_err(|e| format!("외부 JPEG base64 디코딩 실패: {e}"))?;
+        let byte_len = decoded.len();
+        let magic_ok = byte_len >= 4
+            && decoded[0] == 0xFF
+            && decoded[1] == 0xD8
+            && decoded[byte_len - 2] == 0xFF
+            && decoded[byte_len - 1] == 0xD9;
+        if !magic_ok {
+            return Err("유효한 JPEG 매직 바이트(FFD8..FFD9)가 아닙니다.".into());
+        }
+
+        // Fast 64-bit FNV-1a perceptual/payload hash for duplicate suppression
+        let mut hash = 0xcbf29ce484222325u64;
+        let stride = (byte_len / 2048).max(1);
+        for &b in decoded.iter().step_by(stride) {
+            hash ^= b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+
+        let data_url = format!("data:image/jpeg;base64,{raw_b64}");
+        let eff_wall = if wall_ms > 0 {
+            wall_ms
+        } else {
+            crate::app_audio::current_unix_ms()
+        };
+
+        let mut s = self.inner.lock().unwrap();
+        if let Some(t) = title.map(str::trim).filter(|t| !t.is_empty()) {
+            s.title = t.to_string();
+        }
+        let w = width.max(1);
+        let h = height.max(1);
+        s.width = w;
+        s.height = h;
+        s.last_encoded_dims = (w, h);
+        s.last_captured_at = eff_wall;
+        s.last_verified_fresh_ms = eff_wall;
+        s.latest_raw_bgra = None;
+
+        let prev_hash = s.frames.back().map(|f| f.hash).unwrap_or(0);
+        let is_exact_dup = prev_hash != 0 && prev_hash == hash && !scene_cut;
+        let is_keyframe = scene_cut
+            || s.frames.is_empty()
+            || eff_wall.saturating_sub(s.last_keyframe_ms) >= KEYFRAME_INTERVAL_MS;
+        let motion_kind = if scene_cut {
+            "cut"
+        } else if is_exact_dup {
+            "still"
+        } else {
+            "motion"
+        };
+        let motion = ScreenMotion {
+            kind: motion_kind.into(),
+            direction: if scene_cut { "mixed".into() } else { "none".into() },
+            vector_x: 0.0,
+            vector_y: 0.0,
+            changed_fraction: if scene_cut { 0.45 } else if is_exact_dup { 0.0 } else { 0.12 },
+            quality: 1.0,
+            global_motion: scene_cut,
+            frame_delta_ms: eff_wall.saturating_sub(s.last_encoded_ms).min(10_000),
+            measured_at: eff_wall,
+        };
+
+        let resolved_media_pos = media_pos_ms.or_else(|| s.estimate_media_position_ms(eff_wall));
+        let should_push = !is_exact_dup || eff_wall.saturating_sub(s.last_encoded_ms) >= PLAYING_REFRESH_INTERVAL_MS;
+        if should_push {
+            s.next_frame_id += 1;
+            let frame_id = s.next_frame_id;
+            let stored_bytes = data_url.len();
+            let ep = s.episode_id.clone();
+            let pgen = s.playback_gen.max(1);
+            s.frames.push_back(StoredKeyframe {
+                id: frame_id,
+                episode_id: ep,
+                source: EvidenceSource::Video,
+                at_ms: eff_wall,
+                media_position_ms: resolved_media_pos,
+                playback_gen: pgen,
+                hash,
+                keyframe: is_keyframe,
+                motion_energy: if scene_cut { 22.0 } else if is_exact_dup { 0.0 } else { 9.0 },
+                hist_dist: if scene_cut { 0.40 } else if is_exact_dup { 0.0 } else { 0.10 },
+                scene_cut,
+                motion: motion.clone(),
+                bytes: stored_bytes,
+                data_url: Some(data_url.clone()),
+            });
+            s.image_bytes += stored_bytes;
+            s.last_encoded_ms = eff_wall;
+            if is_keyframe {
+                s.last_keyframe_ms = eff_wall;
+            }
+            s.preview_seq += 1;
+            s.latest_preview_url = Some(data_url);
+            s.last_preview_ms = eff_wall;
+            s.trim_volatile(eff_wall);
+        }
+
+        s.last_motion = motion.clone();
+        s.last_change_score = if scene_cut { 0.45 } else if is_exact_dup { 0.0 } else { 0.12 };
+        s.last_tile_max_score = if scene_cut { 28.0 } else if is_exact_dup { 0.0 } else { 10.0 };
+        s.last_hist_dist = if scene_cut { 0.40 } else if is_exact_dup { 0.0 } else { 0.10 };
+        if scene_cut {
+            s.pending_scene_cut = true;
+        } else if !is_exact_dup {
+            s.pending_visual_motion = true;
+        }
+
+        let keyframe_count = s
+            .frames
+            .iter()
+            .filter(|f| f.keyframe && f.data_url.is_some())
+            .count();
+        Ok(VisualTickResult {
+            captured_at: eff_wall,
+            last_encoded_ms: s.last_encoded_ms,
+            capture_stale: false,
+            title: s.title.clone(),
+            width: w,
+            height: h,
+            change_score: s.last_change_score,
+            tile_max_score: s.last_tile_max_score,
+            subtitle_change_score: 0.0,
+            hist_distance: s.last_hist_dist,
+            scene_cut,
+            visual_motion: !is_exact_dup,
+            motion,
+            keyframe_count,
+            retained_image_bytes: s.image_bytes,
+            crop_active: true,
+            crop_width: w,
+            crop_height: h,
+            preview_seq: s.preview_seq,
+            preview_data_url: s.latest_preview_url.clone(),
+        })
     }
 
     /// Selects up to `max_frames` (typically 2) evenly spaced frames across the last `window_ms`

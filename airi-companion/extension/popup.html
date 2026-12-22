@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>AIRI Companion Bridge</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="wrap">
+    <header class="head">
+      <strong>AIRI Companion Bridge</strong>
+      <span id="status-badge" class="badge off">대기</span>
+    </header>
+
+    <label class="field">
+      <span>로컬 브리지 토큰 (AIRI 설정에서 1회 복사)</span>
+      <input id="token-input" type="password" placeholder="64자리 브리지 토큰 붙여넣기" autocomplete="off" spellcheck="false">
+    </label>
+
+    <label class="checkline">
+      <input id="audio-perm" type="checkbox" checked>
+      <span>무자막 라이브용 탭 오디오/DRM 폴백 허용</span>
+    </label>
+
+    <div class="actions">
+      <button id="connect-btn" class="btn primary" type="button">현재 유튜브 탭 연결</button>
+      <button id="disconnect-btn" class="btn" type="button" hidden>연결 해제</button>
+    </div>
+
+    <div id="info-box" class="info">
+      유튜브 영상 탭을 연 뒤 연결하면 100% 영상 크롭·자막·광고 차단이 자동으로 AIRI에 전송됩니다.
+    </div>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

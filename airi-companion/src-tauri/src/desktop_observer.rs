@@ -53,6 +53,45 @@ pub struct DesktopSnapshot {
     pub interactive_controls: Vec<UiaControlRef>,
 }
 
+impl DesktopSnapshot {
+    /// Deterministic FNV-1a 64-bit observation hash binding window HWND, URL, document title,
+    /// active errors, and verified UIA control bounds for Observation-Bound Preflight safety.
+    pub fn compute_snapshot_hash(&self) -> String {
+        let mut h = 0xcbf29ce484222325u64;
+        let mut feed = |bytes: &[u8]| {
+            for &b in bytes {
+                h ^= b as u64;
+                h = h.wrapping_mul(0x100000001b3);
+            }
+            h ^= 0xff;
+            h = h.wrapping_mul(0x100000001b3);
+        };
+        let target_hwnd = self.active_target.as_ref().map(|t| t.hwnd).unwrap_or(0);
+        feed(&target_hwnd.to_le_bytes());
+        feed(self.url.trim().as_bytes());
+        feed(self.document_title.trim().as_bytes());
+        let mut err_fps: Vec<&str> = self.errors.iter().map(|e| e.fingerprint.as_str()).collect();
+        err_fps.sort_unstable();
+        for fp in err_fps {
+            feed(fp.as_bytes());
+        }
+        let mut ctrls: Vec<(&str, (i32, i32, i32, i32))> = self
+            .interactive_controls
+            .iter()
+            .map(|c| (c.control_id.as_str(), c.bounds))
+            .collect();
+        ctrls.sort_by(|a, b| a.0.cmp(b.0));
+        for (cid, b) in ctrls {
+            feed(cid.as_bytes());
+            feed(&b.0.to_le_bytes());
+            feed(&b.1.to_le_bytes());
+            feed(&b.2.to_le_bytes());
+            feed(&b.3.to_le_bytes());
+        }
+        format!("{h:016x}")
+    }
+}
+
 #[derive(Default)]
 struct DesktopObserverInner {
     permitted_targets: Vec<PermittedTarget>,

@@ -1004,6 +1004,31 @@ pub fn extract_raw_last_user_query(input_messages: &[BrainInputMessage]) -> Stri
     }
 }
 
+/// Converts finalized 6-beat immutable timeline blocks into separate prior `(user, assistant)`
+/// message pairs inserted directly after `messages[0]` (`system`), enabling OpenAI Prompt Caching
+/// to cache past the system-prompt boundary across long videos!
+pub fn build_frozen_beat_chunk_messages(chunks: Option<&[String]>) -> Vec<ChatMessage> {
+    let Some(list) = chunks else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(list.len() * 2);
+    for (idx, raw) in list.iter().enumerate() {
+        let clean = raw.trim();
+        if clean.is_empty() {
+            continue;
+        }
+        out.push(ChatMessage {
+            role: "user".into(),
+            content: json!(format!("[고정 시청 타임라인 블록 #{}]\n{}", idx + 1, clean)),
+        });
+        out.push(ChatMessage {
+            role: "assistant".into(),
+            content: json!("확인."),
+        });
+    }
+    out
+}
+
 pub fn assemble_folded_messages(
     frozen_system_prompt: String,
     dynamic_context: Option<&str>,
@@ -1091,8 +1116,9 @@ struct ExecutedToolOutcome {
     proposed_action: Option<ProposedDesktopAction>,
 }
 
-fn execute_agent_tool_call(
+async fn execute_agent_tool_call(
     tc: &AccumulatedToolCall,
+    client: &reqwest::Client,
     visual: &VisualSensingState,
     audio: &AppAudio,
     desktop: &DesktopObserverState,
@@ -1170,7 +1196,7 @@ fn execute_agent_tool_call(
                     "found": false,
                     "query": query,
                     "lines": [],
-                    "note": "해당 키워드와 일치하는 음성 전사 기록이 없습니다."
+                    "note": "해당 키워드와 일치하는 음성 전사·자막 기록이 없습니다."
                 })
             } else {
                 let lines: Vec<String> = hits.into_iter().map(|(_, text)| text).collect();
@@ -1180,6 +1206,10 @@ fn execute_agent_tool_call(
                     "lines": lines
                 })
             }
+        }
+        "web_search" => {
+            let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+            crate::web_search::execute_web_search(client, query).await
         }
         "inspect_work_window" => {
             let targets = desktop.permitted_targets();
@@ -1373,6 +1403,7 @@ pub async fn v2_chat_stream(
     request_id: String,
     messages: Vec<BrainInputMessage>,
     dynamic_system_suffix: Option<String>,
+    frozen_beat_chunks: Option<Vec<String>>,
     intent_kind: Option<String>,
     target_desktop_hwnd: Option<usize>,
     attach_frame: bool,
@@ -1413,6 +1444,12 @@ pub async fn v2_chat_stream(
         &brain,
         !will_attach_fresh_media,
     );
+    let chunk_msgs = build_frozen_beat_chunk_messages(frozen_beat_chunks.as_deref());
+    if !chunk_msgs.is_empty() && !full.is_empty() && full[0].role == "system" {
+        let tail = full.split_off(1);
+        full.extend(chunk_msgs);
+        full.extend(tail);
+    }
 
     let mut collected_frame_ids: Vec<u64> = Vec::new();
     let mut audit_frames: Vec<(SelectedFrameAudit, String)> = Vec::new();
@@ -1626,11 +1663,13 @@ pub async fn v2_chat_stream(
                 tools_used.push(tc.name.clone());
                 let outcome = execute_agent_tool_call(
                     tc,
+                    &state.client,
                     &visual,
                     &audio,
                     &desktop,
                     audio_token.as_deref(),
-                );
+                )
+                .await;
                 step2_messages.push(outcome.tool_message);
                 step2_extra_images.extend(outcome.extra_images);
                 audit_frames.extend(outcome.extra_audits);
@@ -2017,6 +2056,7 @@ pub async fn v2_observe_and_react(
     audio: State<'_, AppAudio>,
     request_id: String,
     window_label: String,
+    frozen_beat_chunks: Option<Vec<String>>,
     stable_timeline_prefix: Option<String>,
     recent_speech_text: Option<String>,
     allow_speak: bool,
@@ -2109,22 +2149,25 @@ pub async fn v2_observe_and_react(
 
     let persona = resolve_active_persona(&state, &settings);
     let sys = build_system_prompt_with_persona(&settings, &persona, PromptMode::ObserveReact);
-    let mut full = vec![
-        ChatMessage {
-            role: "system".into(),
-            content: json!(sys),
-        },
-        ChatMessage {
-            role: "user".into(),
-            content: json!(volatile_blocks.join("\n")),
-        },
-    ];
-    let (attached_count, attached_audio) = attach_evidence_with_stable_prefix(
-        &mut full[1],
-        stable_timeline_prefix.as_deref(),
-        &frame_entries,
-        audio_b64.as_deref(),
-    );
+    let mut full = vec![ChatMessage {
+        role: "system".into(),
+        content: json!(sys),
+    }];
+    full.extend(build_frozen_beat_chunk_messages(frozen_beat_chunks.as_deref()));
+    full.push(ChatMessage {
+        role: "user".into(),
+        content: json!(volatile_blocks.join("\n")),
+    });
+    let (attached_count, attached_audio) = if let Some(last) = full.last_mut() {
+        attach_evidence_with_stable_prefix(
+            last,
+            stable_timeline_prefix.as_deref(),
+            &frame_entries,
+            audio_b64.as_deref(),
+        )
+    } else {
+        (0, false)
+    };
     if attached_count == 0 {
         return Ok(None);
     }
@@ -3330,7 +3373,7 @@ mod tests {
         assert_eq!(tcs.len(), 1);
         assert_eq!(tcs[0].name, "inspect_past_frames");
 
-        let outcome = execute_agent_tool_call(&tcs[0], &visual, &audio, &desktop, None);
+        let outcome = execute_agent_tool_call(&tcs[0], &client, &visual, &audio, &desktop, None).await;
         assert_eq!(outcome.extra_images.len(), 1, "inspect_past_frames(50) must return the 00:52 JPEG!");
         let mut step2_user_parts = vec![
             json!({ "type": "text", "text": outcome.extra_images[0].0 }),
@@ -3361,9 +3404,26 @@ mod tests {
         let msg_parts = reqs[0].1["messages"][1]["content"].as_array().unwrap();
         assert_eq!(msg_parts[1]["type"], "image_url");
         assert!(msg_parts[1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
-        assert_eq!(reqs[0].1["tools"].as_array().unwrap().len(), 3);
+        assert_eq!(reqs[0].1["tools"].as_array().unwrap().len(), 4);
         let step2_parts = reqs[1].1["messages"][2]["content"].as_array().unwrap();
         assert_eq!(step2_parts[1]["type"], "image_url");
         assert!(step2_parts[1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
+    }
+
+    #[test]
+    fn frozen_beat_chunks_produce_immutable_prefix_message_pairs_after_system() {
+        let chunks = vec![
+            "- 00:04 비트1\n- 00:20 비트2".to_string(),
+            "- 01:40 비트7\n- 01:56 비트8".to_string(),
+        ];
+        let pairs = build_frozen_beat_chunk_messages(Some(&chunks));
+        assert_eq!(pairs.len(), 4);
+        assert_eq!(pairs[0].role, "user");
+        assert!(pairs[0].content.as_str().unwrap().starts_with("[고정 시청 타임라인 블록 #1]"));
+        assert_eq!(pairs[1].role, "assistant");
+        assert_eq!(pairs[1].content.as_str().unwrap(), "확인.");
+        assert_eq!(pairs[2].role, "user");
+        assert!(pairs[2].content.as_str().unwrap().starts_with("[고정 시청 타임라인 블록 #2]"));
+        assert_eq!(pairs[3].role, "assistant");
     }
 }

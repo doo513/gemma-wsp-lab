@@ -881,9 +881,38 @@ impl Drop for Session {
 }
 
 #[derive(Default)]
-pub struct AppAudio(Mutex<Option<Session>>);
+pub struct AppAudio {
+    active: Mutex<Option<Session>>,
+    external_transcripts: Mutex<VecDeque<(u64, String)>>,
+}
 
 impl AppAudio {
+    /// Stops any running OS WASAPI/Whisper audio session (used by Exclusive Input when a browser extension connects).
+    pub fn stop_any_active(&self) -> bool {
+        self.active.lock().unwrap().take().is_some()
+    }
+
+    /// Appends a clean external caption/ASR line (from browser extension DOM captions or `asr_router`)
+    /// so `search_transcript` works identically with zero local Whisper loaded.
+    pub fn push_external_transcript_line(&self, at_ms: u64, text: &str) {
+        let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if clean.chars().count() < 2 {
+            return;
+        }
+        let mut ring = self.external_transcripts.lock().unwrap();
+        if ring.back().is_some_and(|(_, prev)| prev == &clean) {
+            return;
+        }
+        ring.push_back((at_ms, clean));
+        while ring.len() > 240 {
+            ring.pop_front();
+        }
+    }
+
+    pub fn clear_external_transcripts(&self) {
+        self.external_transcripts.lock().unwrap().clear();
+    }
+
     /// Pulls raw 16kHz mono WAV directly inside Rust for Gemma 4 E4B native `input_audio` (zero IPC base64 overhead).
     pub fn pull_native_wav(
         &self,
@@ -895,28 +924,62 @@ impl AppAudio {
         self.pull_native_wav_filtered(token, max_ms, since_ms, max_stale_ms, false)
     }
 
-    /// Searches the active session's Whisper transcript archive directly for tool calling (`search_transcript`).
+    /// Searches BOTH the external caption/ASR ring (extension mode) AND the active Whisper archive (`search_transcript`).
     pub fn search_transcript_lines(&self, token: Option<&str>, query: &str, limit: usize) -> Vec<(u64, String)> {
+        let max_out = limit.clamp(1, 20);
+        let q_tokens: Vec<String> = query
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase())
+            .filter(|w| w.chars().count() >= 2)
+            .collect();
+
+        let mut results: Vec<(u64, String)> = {
+            let ext = self.external_transcripts.lock().unwrap();
+            if q_tokens.is_empty() {
+                ext.iter().rev().take(max_out).cloned().collect::<Vec<_>>().into_iter().rev().collect()
+            } else {
+                let mut hits: Vec<(u64, String)> = ext
+                    .iter()
+                    .filter(|(_, text)| {
+                        let low = text.to_lowercase();
+                        q_tokens.iter().any(|kw| low.contains(kw))
+                    })
+                    .cloned()
+                    .collect();
+                if hits.len() > max_out {
+                    hits = hits.split_off(hits.len() - max_out);
+                }
+                hits
+            }
+        };
+
         let speech = {
-            let active = self.0.lock().unwrap();
-            let Some(session) = active.as_ref() else {
-                return Vec::new();
-            };
-            if let Some(tok) = token {
-                if !tok.is_empty() && session.token != tok {
-                    return Vec::new();
+            let active = self.active.lock().unwrap();
+            active.as_ref().and_then(|session| {
+                if let Some(tok) = token {
+                    if !tok.is_empty() && session.token != tok {
+                        return None;
+                    }
+                }
+                Some(session.speech.clone())
+            })
+        };
+        if let Some(speech) = speech {
+            let guard = speech.lock().unwrap();
+            if let Some(tr) = guard.as_ref() {
+                if let Ok(t) = tr.lock() {
+                    for line in t.search_lines(query, max_out) {
+                        if !results.iter().any(|(_, existing)| existing == &line.1) {
+                            results.push(line);
+                        }
+                    }
                 }
             }
-            session.speech.clone()
-        };
-        let guard = speech.lock().unwrap();
-        let Some(tr) = guard.as_ref() else {
-            return Vec::new();
-        };
-        tr.lock()
-            .ok()
-            .map(|t| t.search_lines(query, limit))
-            .unwrap_or_default()
+        }
+        if results.len() > max_out {
+            results = results.split_off(results.len() - max_out);
+        }
+        results
     }
 
     pub fn pull_native_wav_filtered(
@@ -928,7 +991,7 @@ impl AppAudio {
         require_speech_or_sfx: bool,
     ) -> Option<LiveAudioClip> {
         let live = {
-            let active = self.0.lock().unwrap();
+            let active = self.active.lock().unwrap();
             active.as_ref().filter(|s| s.token == token)?.live.clone()
         };
         let now = current_unix_ms();
@@ -961,7 +1024,7 @@ fn clean_verbatim_model_path(p: std::path::PathBuf) -> std::path::PathBuf {
     }
 }
 
-fn resolve_whisper_model_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+pub(crate) fn resolve_whisper_model_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     let mut candidates = Vec::new();
     if let Ok(res) = app.path().resource_dir() {
         candidates.push(res.join("models").join("ggml-small-q5_1.bin"));
@@ -1025,7 +1088,7 @@ pub fn start_app_audio(
         AudioScope::App => "app",
         AudioScope::System => "system",
     };
-    let mut active = state.0.lock().unwrap();
+    let mut active = state.active.lock().unwrap();
     if active.is_some() {
         return Err("이전 소리 공유를 먼저 종료해 주세요.".into());
     }
@@ -1176,7 +1239,7 @@ fn capture(
 #[tauri::command]
 pub fn live_audio_status(state: State<AppAudio>, token: String) -> Option<LiveAudioStatus> {
     let (live, running, has_whisper, scope, err) = {
-        let active = state.0.lock().unwrap();
+        let active = state.active.lock().unwrap();
         let session = active.as_ref().filter(|s| s.token == token)?;
         let has_w = session.speech.lock().unwrap().is_some();
         let err = session.error.lock().unwrap().clone();
@@ -1206,7 +1269,7 @@ pub async fn app_transcript(
     since: Option<u64>,
 ) -> Result<Snapshot, String> {
     let speech = {
-        let active = state.0.lock().unwrap();
+        let active = state.active.lock().unwrap();
         let session = active
             .as_ref()
             .filter(|s| s.token == token)
@@ -1238,7 +1301,7 @@ pub async fn app_transcript(
 
 #[tauri::command]
 pub fn stop_app_audio(state: State<AppAudio>, token: String) {
-    let mut active = state.0.lock().unwrap();
+    let mut active = state.active.lock().unwrap();
     if active.as_ref().is_some_and(|s| s.token == token) {
         active.take();
     }
@@ -1247,7 +1310,7 @@ pub fn stop_app_audio(state: State<AppAudio>, token: String) {
 #[tauri::command]
 pub fn app_audio_mark_seek(state: State<AppAudio>, token: String) {
     let now_ms = current_unix_ms();
-    let active = state.0.lock().unwrap();
+    let active = state.active.lock().unwrap();
     if let Some(session) = active.as_ref().filter(|s| s.token == token) {
         session.live.lock().unwrap().mark_seek_boundary(now_ms);
         if let Some(speech) = session.speech.lock().unwrap().as_ref() {

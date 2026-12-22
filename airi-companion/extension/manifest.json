@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "AIRI Companion Bridge",
+  "version": "0.1.0",
+  "description": "Streams 100%-cropped video frames, accurate playback clock, DOM captions, and ad filtering directly to local AIRI Companion (ws://127.0.0.1:9935).",
+  "permissions": [
+    "activeTab",
+    "tabs",
+    "tabCapture",
+    "offscreen",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "*://www.youtube.com/*",
+    "*://m.youtube.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "AIRI Companion Bridge",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://www.youtube.com/*",
+        "*://m.youtube.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

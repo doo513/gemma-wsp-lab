@@ -283,6 +283,7 @@ export class EpisodeEngine {
     this.audioVoicedNow = false
     this.audioKind = 'silent'
     this.audioActiveSinceMs = 0
+    this.lastCaptionWallMs = 0
     this.unseenTranscriptCount = 0
 
     this.inAnswerTurn = false
@@ -352,6 +353,7 @@ export class EpisodeEngine {
     this.committedAudioMs = floorAudioMs
     this.proactiveCheckedAudioMs = floorAudioMs
     this.audioActiveSinceMs = 0
+    this.lastCaptionWallMs = 0
     this.unseenTranscriptCount = 0
     this.inAnswerTurn = false
     this.lastProactiveSilentAtMs = 0
@@ -687,15 +689,63 @@ export class EpisodeEngine {
       text: clean,
     })
     // Batch-evict 16 oldest beats only past 48 so the append-only timeline prefix stays byte-identical
-    // for OpenAI Prompt Caching across 16+ consecutive turns instead of invalidating on every beat!
+    // Append-only batch eviction aligned to 6-beat immutable cache chunks (evict 12 beats once >48)
+    // so frozen timeline blocks remain byte-identical for OpenAI Prompt Caching across 12+ consecutive turns!
     if (this.beatLog.length > 48) {
-      this.beatLog.splice(0, 16)
+      this.beatLog.splice(0, 12)
     }
     this.lastBeatObservedMs = nowMs
     const frameMark = newestFrameMs > 0 ? newestFrameMs : this.latestFrameMs
     if (frameMark > this.lastBeatFrameMs) {
       this.lastBeatFrameMs = frameMark
     }
+    return true
+  }
+
+  hasActiveCaptions(nowMs = Date.now()) {
+    return this.lastCaptionWallMs > 0 && nowMs - this.lastCaptionWallMs < 15_000
+  }
+
+  /**
+   * Ingests a clean browser DOM caption, live chat message, or cloud/lazy ASR line from `ws_ingest.rs`.
+   * Bypasses Whisper gibberish heuristics (since DOM captions are ground truth) while keeping
+   * strict prompt-injection quarantine (`isSafeMemoryText`) and rolling-line deduplication.
+   */
+  ingestCaptionLine({ kind = 'caption', text = '', author = null, mediaPosMs = null, wallMs = Date.now() } = {}) {
+    if (!this.current) return false
+    const clean = String(text || '').replace(/\s+/gu, ' ').trim()
+    if (clean.length < 2 || !isSafeMemoryText(clean)) return false
+    const formatted =
+      kind === 'chat'
+        ? `[라이브 채팅${author ? ` ${String(author).slice(0, 20)}` : ''}] ${clean}`
+        : clean
+    const recentTail = this.speechArchive.slice(-6)
+    if (recentTail.some(item => item.text === formatted || bigramDice(item.text, formatted) >= 0.88)) {
+      return false
+    }
+    const atMs = Number.isFinite(wallMs) && wallMs > 0 ? wallMs : Date.now()
+    const posMs = Number.isFinite(mediaPosMs) ? mediaPosMs : (this.current?.positionMs ?? null)
+    const rec = {
+      atMs,
+      mediaPosMs: posMs,
+      playbackGen: this.playbackGen,
+      text: formatted.slice(0, 180),
+      prosody: [],
+      source: kind,
+    }
+    this.speechArchive.push(rec)
+    if (this.speechArchive.length > 160) {
+      this.speechArchive.shift()
+    }
+    if (kind !== 'chat' && this.openingArchive.length < 3) {
+      this.openingArchive.push(rec)
+    }
+    if (kind === 'caption' || kind === 'asr') {
+      this.lastCaptionWallMs = Math.max(this.lastCaptionWallMs, atMs)
+      this.audioKind = 'speech'
+      this.lastAudioSignalMs = Math.max(this.lastAudioSignalMs, atMs)
+    }
+    this.unseenTranscriptCount += 1
     return true
   }
 
@@ -728,6 +778,67 @@ export class EpisodeEngine {
     return { allow: true, reason: 'periodic_beat' }
   }
 
+  _visibleBeats() {
+    if (!this.beatLog.length) return []
+    const curPosMs = Number(this.current?.positionMs || 0)
+    return this.beatLog.filter(item => {
+      if (
+        curPosMs > 0 &&
+        (item.playbackGen ?? 1) < this.playbackGen &&
+        Number.isFinite(item.mediaPosMs) &&
+        item.mediaPosMs > curPosMs + 5_000
+      ) {
+        return false
+      }
+      return true
+    })
+  }
+
+  _formatBeatLines(beats) {
+    return beats
+      .map(item => {
+        const clock = Number.isFinite(item.mediaPosMs) && item.mediaPosMs > 0
+          ? `${formatClock(item.mediaPosMs)} `
+          : ''
+        return `- ${clock}${item.text}`
+      })
+      .join('\n')
+  }
+
+  /**
+   * Splits visible `BeatLog` entries into byte-immutable 6-beat blocks (`frozenBeatChunks`)
+   * plus the remaining 0..5 newest uncommitted beats (`tailBeatsText`).
+   * Sending each full 6-beat chunk as an immutable prior message lets OpenAI Prompt Caching
+   * cache past the `messages[0]` system prompt boundary across long videos!
+   */
+  formatChunkedTimelineForCache(chunkSize = 6) {
+    const size = Math.max(2, Number(chunkSize) || 6)
+    const visible = this._visibleBeats()
+    const fullBlocks = Math.floor(visible.length / size)
+    const frozenBeatChunks = []
+    for (let i = 0; i < fullBlocks; i += 1) {
+      const slice = visible.slice(i * size, (i + 1) * size)
+      frozenBeatChunks.push(this._formatBeatLines(slice))
+    }
+    const tailSlice = visible.slice(fullBlocks * size)
+    const tailBeatsText = tailSlice.length
+      ? `[영상 시청 타임라인 (최근 구간)]\n${this._formatBeatLines(tailSlice)}`
+      : ''
+
+    const headSections = []
+    const stableContext = this.context.formatContextPromptText(['media:now-playing'])
+    if (stableContext) headSections.push(stableContext)
+    const memoryMd = this.facts.formatMarkdown()
+    if (memoryMd) headSections.push(memoryMd)
+    if (tailBeatsText) headSections.push(tailBeatsText)
+
+    return {
+      frozenBeatChunks,
+      tailPrefix: headSections.join('\n\n'),
+      fullPrefix: this.formatStableTimelinePrefix(),
+    }
+  }
+
   /**
    * Formats cache-stable append-only prefix (`[Context]` + `[확인된 사실]` + `[영상 시청 타임라인]`)
    * placed BEFORE volatile `image_url` parts to maximize OpenAI Prompt Caching hits!
@@ -742,39 +853,18 @@ export class EpisodeEngine {
     if (memoryMd) {
       sections.push(memoryMd)
     }
-    if (this.beatLog.length) {
-      const curPosMs = Number(this.current?.positionMs || 0)
-      const visibleBeats = this.beatLog.filter(item => {
-        if (
-          curPosMs > 0 &&
-          (item.playbackGen ?? 1) < this.playbackGen &&
-          Number.isFinite(item.mediaPosMs) &&
-          item.mediaPosMs > curPosMs + 5_000
-        ) {
-          return false
-        }
-        return true
-      })
-      if (visibleBeats.length) {
-        const timeline = visibleBeats
-          .map(item => {
-            const clock = Number.isFinite(item.mediaPosMs) && item.mediaPosMs > 0
-              ? `${formatClock(item.mediaPosMs)} `
-              : ''
-            return `- ${clock}${item.text}`
-          })
-          .join('\n')
-        sections.push(`[영상 시청 타임라인 (시간순)]\n${timeline}`)
-      }
+    const visibleBeats = this._visibleBeats()
+    if (visibleBeats.length) {
+      sections.push(`[영상 시청 타임라인 (시간순)]\n${this._formatBeatLines(visibleBeats)}`)
     }
     return sections.join('\n\n')
   }
 
   /**
    * Prepares inputs for unified 1-call `v2_observe_and_react` (15~20s cadence):
-   * - `stableTimelinePrefix` placed BEFORE images (OpenAI Prompt Cache hit!)
+   * - `frozenBeatChunks` emitted as immutable prior messages (breaks the `messages[0]` cache ceiling!)
+   * - `stableTimelinePrefix` carries `[Context]` + uncommitted tail beats BEFORE images
    * - Post-cut settle guard: suppresses `allowSpeak` during 3.5s right after a major scene cut
-   *   and filters out pre-cut speech when speaking so stale backtalk never triggers.
    */
   prepareBeatObservation(nowMs = Date.now(), { allowSpeak = false } = {}) {
     if (!this.current) return null
@@ -804,10 +894,12 @@ export class EpisodeEngine {
     const cutOrSeekAfterLast =
       lastBeat && (this.lastMajorCutWallMs > lastBeat.atMs || this.lastSeekWallMs > lastBeat.atMs)
     const prevBeatHint = lastBeat && !cutOrSeekAfterLast ? lastBeat.text : null
+    const chunked = this.formatChunkedTimelineForCache(6)
 
     return {
       windowLabel,
-      stableTimelinePrefix: this.formatStableTimelinePrefix() || null,
+      frozenBeatChunks: chunked.frozenBeatChunks,
+      stableTimelinePrefix: (chunked.frozenBeatChunks.length ? chunked.tailPrefix : chunked.fullPrefix) || null,
       recentSpeechText: recentSpeechText || null,
       prevBeatHint,
       allowSpeak: effectiveAllowSpeak,
@@ -892,12 +984,19 @@ export class EpisodeEngine {
     if (!this.speechArchive.length) return ''
     const hasWav = this.nativeAudioEnabled
     const delayMs = hasWav ? this.speechLiveDelayMs : 0
+    // Phase 2-Delta: When BeatLog or clean DOM captions already cover medium-term storyline,
+    // keep live_chat recent raw speech tight (30s / max 6 lines) instead of duplicating 3 min / 20 lines!
+    const hasTimelineOrCaptions = this.beatLog.length > 0 || this.hasActiveCaptions(nowMs)
     const winMs = proactive
-      ? (hasWav ? this.proactiveSpeechWindowMs : Math.max(this.proactiveSpeechWindowMs, 45_000))
-      : (hasWav ? this.liveSpeechWindowMs : Math.max(this.liveSpeechWindowMs, 180_000))
+      ? (hasWav ? this.proactiveSpeechWindowMs : Math.max(this.proactiveSpeechWindowMs, 30_000))
+      : (hasWav
+          ? this.liveSpeechWindowMs
+          : (hasTimelineOrCaptions ? 30_000 : 60_000))
     const maxLines = proactive
-      ? (hasWav ? 2 : 6)
-      : (hasWav ? this.liveSpeechMaxLines : Math.max(this.liveSpeechMaxLines, 20))
+      ? (hasWav ? 2 : 5)
+      : (hasWav
+          ? this.liveSpeechMaxLines
+          : (hasTimelineOrCaptions ? 6 : 8))
     const sceneFloor = proactive ? Math.max(this.lastSeekWallMs, this.lastMajorCutWallMs) : this.lastSeekWallMs
     const floorMs = Math.max(nowMs - winMs, sceneFloor)
     const ceilingMs = nowMs - delayMs
@@ -968,14 +1067,20 @@ export class EpisodeEngine {
   _buildDynamicSystemSuffix(
     previousStateMarkdown,
     nowMs = Date.now(),
-    { includeRecentSpeech = true, proactiveSpeech = false } = {},
+    { includeRecentSpeech = true, proactiveSpeech = false, useChunkedTimeline = false } = {},
   ) {
     const sections = []
     // Cache-stable prefix FIRST (Context + Facts + Append-Only Timeline + Previous State),
     // volatile per-turn speech LAST so `v2_brain.rs` places stable prefix strictly BEFORE `image_url`!
-    const stablePrefix = this.formatStableTimelinePrefix()
-    if (stablePrefix) {
-      sections.push(stablePrefix)
+    let frozenBeatChunks = []
+    if (useChunkedTimeline) {
+      const chunked = this.formatChunkedTimelineForCache(6)
+      frozenBeatChunks = chunked.frozenBeatChunks
+      const stablePrefix = chunked.frozenBeatChunks.length ? chunked.tailPrefix : chunked.fullPrefix
+      if (stablePrefix) sections.push(stablePrefix)
+    } else {
+      const stablePrefix = this.formatStableTimelinePrefix()
+      if (stablePrefix) sections.push(stablePrefix)
     }
     if (previousStateMarkdown) {
       sections.push(previousStateMarkdown)
@@ -986,7 +1091,7 @@ export class EpisodeEngine {
         sections.push(recentSpeech)
       }
     }
-    return sections.join('\n\n')
+    return { text: sections.join('\n\n'), frozenBeatChunks }
   }
 
   decideUserMediaAttachment(question, intentKind = null) {
@@ -1078,13 +1183,16 @@ export class EpisodeEngine {
     }
     messages.push({ role: 'user', content: finalUserContent })
 
-    const dynamicSystemSuffix = this._buildDynamicSystemSuffix(tiered.previousStateMarkdown, nowMs, {
+    const built = this._buildDynamicSystemSuffix(tiered.previousStateMarkdown, nowMs, {
       includeRecentSpeech,
       proactiveSpeech,
+      useChunkedTimeline: !proactiveSpeech,
     })
+    const dynamicSystemSuffix = built.text
     return {
       messages,
       dynamicSystemSuffix,
+      frozenBeatChunks: built.frozenBeatChunks,
       usedSpeechContext:
         dynamicSystemSuffix.includes('[직전 영상 대사]') ||
         dynamicSystemSuffix.includes('[참고 배경'),
@@ -1143,7 +1251,7 @@ export class EpisodeEngine {
     const includeRecentSpeech =
       media.targetSource === 'video' &&
       !['past_recall', 'relative_offset', 'compare_past_current'].includes(media.intentKind)
-    const { messages, dynamicSystemSuffix, usedSpeechContext, tiered } = this._assembleTieredPayload(
+    const { messages, dynamicSystemSuffix, frozenBeatChunks, usedSpeechContext, tiered } = this._assembleTieredPayload(
       turnBlocks.join('\n\n'),
       nowMs,
       { includeRecentSpeech },
@@ -1156,6 +1264,7 @@ export class EpisodeEngine {
     return {
       messages,
       dynamicSystemSuffix,
+      frozenBeatChunks,
       cleanUserUtterance: cleanQ,
       intentKind: media.intentKind,
       targetSource: media.targetSource,

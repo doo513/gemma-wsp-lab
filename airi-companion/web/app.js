@@ -24,10 +24,14 @@ const state = {
     beatObserverEnabled: true,
     videoChatterEnabled: false,
     auditReplayEnabled: true,
+    asrFallbackMode: 'cloud',
     alwaysOnTop: false,
   },
   presets: [],
   personas: [],
+  bridgeStatus: null,
+  bridgeToken: '',
+  extBridge: null, // { connected, site, url, title, isAd, watchable, captionActive, asrActive, timer, tickBusy, lastPreviewSeq }
   diagnostics: null,
   messages: [],
   toneFloorIndex: 0,
@@ -281,6 +285,10 @@ function renderAllMessages() {
   }
 }
 
+function hasActiveVideoSource() {
+  return Boolean(state.share || state.extBridge?.connected)
+}
+
 function updateStatusUi() {
   const dot = $('#input-status')
   const pillText = $('#model-pill-text')
@@ -336,10 +344,15 @@ function updateStatusUi() {
   const liveControls = $('#share-live-controls')
   const livePill = $('#preview-live-pill')
   const quickChips = $('#quick-chips')
-  const active = Boolean(state.share)
+  const extActive = Boolean(state.extBridge?.connected)
+  const active = Boolean(state.share || extActive)
   const workActive = Boolean(state.desktopWork?.target)
   if (shareBtn) shareBtn.classList.toggle('active', active)
-  if (shareLabel) shareLabel.textContent = active ? '영상 관찰 중' : '영상 공유'
+  if (shareLabel) {
+    shareLabel.textContent = extActive
+      ? (state.extBridge?.isAd ? '확장 · 광고 차단' : '확장 직결 (100%)')
+      : (state.share ? '영상 관찰 중' : '영상 공유')
+  }
   if (workBtn) workBtn.classList.toggle('active', workActive)
   if (workLabel) workLabel.textContent = workActive ? '작업 관찰 중' : '작업 창'
   if (livePill) livePill.hidden = !active
@@ -360,7 +373,7 @@ function updateStatusUi() {
     }
   }
   if (liveControls) {
-    liveControls.hidden = !active
+    liveControls.hidden = !state.share
     const audioBtn = liveControls.querySelector('[data-action="toggle-share-audio"]')
     if (audioBtn) {
       audioBtn.textContent = !state.share?.audioActive
@@ -439,12 +452,22 @@ function updateStatusUi() {
     if ($('#live-preview-img')) $('#live-preview-img').hidden = true
     if ($('#preview-placeholder')) $('#preview-placeholder').hidden = false
   } else {
-    if (fmtBadge) fmtBadge.textContent = state.manualCropActive ? '고정 영역' : formatLabel()
-    if (audioKindPill) {
-      const kindMap = { speech: '말소리', music: '음악', sfx: '효과음', silent: '무음' }
-      audioKindPill.textContent = state.share.audioActive ? (kindMap[episode.audioKind] || '수신 중') : '음소거'
+    if (fmtBadge) {
+      fmtBadge.textContent = extActive
+        ? (state.extBridge?.isAd ? '광고 차단' : '확장 100% 크롭')
+        : (state.manualCropActive ? '고정 영역' : formatLabel())
     }
-    if (titleEl) titleEl.textContent = ep?.title || state.share.title || '공유 중'
+    if (audioKindPill) {
+      if (extActive) {
+        audioKindPill.textContent = state.extBridge?.captionActive
+          ? 'DOM 자막 (0MB)'
+          : (state.extBridge?.asrActive ? 'ASR 폴백' : '자막 대기')
+      } else {
+        const kindMap = { speech: '말소리', music: '음악', sfx: '효과음', silent: '무음' }
+        audioKindPill.textContent = state.share?.audioActive ? (kindMap[episode.audioKind] || '수신 중') : '음소거'
+      }
+    }
+    if (titleEl) titleEl.textContent = ep?.title || state.extBridge?.title || state.share?.title || '공유 중'
     const playGlyph = ep?.playbackStatus === 'paused' ? '⏸' : '▶'
     const clock = ep?.durationMs > 0
       ? `${formatClock(ep.positionMs)} / ${formatClock(ep.durationMs)}`
@@ -705,8 +728,141 @@ async function runSensingTick({ forceOs = false } = {}) {
   }
 }
 
+async function runExtensionBridgeTick() {
+  const ext = state.extBridge
+  if (!ext || !ext.connected || ext.tickBusy) return
+  ext.tickBusy = true
+  try {
+    const visualTick = await invoke('v2_poll_visual_summary', {
+      sincePreviewSeq: ext.lastPreviewSeq || 0,
+      includePreview: state.monitorVisible,
+    }).catch(() => null)
+    if (state.extBridge !== ext) return
+    const nowMs = Date.now()
+    if (visualTick) {
+      state.lastVisualTick = visualTick
+      if (Number.isFinite(visualTick.previewSeq)) {
+        ext.lastPreviewSeq = visualTick.previewSeq
+      }
+      if (visualTick.previewDataUrl) {
+        const img = $('#live-preview-img')
+        const ph = $('#preview-placeholder')
+        if (img) {
+          img.src = visualTick.previewDataUrl
+          img.hidden = false
+        }
+        if (ph) ph.hidden = true
+      }
+      if (!ext.isAd && ext.watchable) {
+        const vRes = episode.ingestVisualTick(visualTick, nowMs)
+        if (vRes.sceneCut) pushFeed('cut', '확장 장면 전환 (100% 크롭)')
+      }
+    }
+    updateStatusUi()
+
+    const userTyping = Boolean(($('#draft')?.value || '').trim())
+    const isIdle = state.connected && !state.busy && !state.proactiveBusy && !state.beatBusy && !state.speaking && !userTyping
+    if (isIdle && !ext.isAd && ext.watchable) {
+      if (state.settings.proactiveEnabled) {
+        void runAgentInterventionCheck(nowMs, userTyping)
+      } else if (state.settings.beatObserverEnabled && episode.shouldObserveBeat(nowMs).allow) {
+        void runBeatObserver(nowMs)
+      }
+    }
+  } finally {
+    ext.tickBusy = false
+  }
+}
+
+async function handleWsIngestStatus(payload) {
+  if (!payload) return
+  state.bridgeStatus = payload
+  if (payload.connected) {
+    // Exclusive Input: immediately shut down any OS GDI/WASAPI share loop when extension connects!
+    if (state.share) {
+      await stopWindowShare({ keepVisualReset: false })
+      pushFeed('cut', '브라우저 확장 직결 감지 → OS GDI/Whisper 캡처 자동 종료 (상호 배타 모드)')
+    }
+    if (!state.extBridge) {
+      state.extBridge = {
+        ...payload,
+        tickBusy: false,
+        lastPreviewSeq: 0,
+        timer: setInterval(() => { void runExtensionBridgeTick() }, 900),
+      }
+      pushFeed('cut', `브라우저 확장 연결됨 (${payload.client || 'MV3'} · 100% <video> 크롭)`)
+      toast('브라우저 확장 연결됨 — OS 캡처·상시 Whisper를 끄고 직결 모드로 전환합니다.')
+      if (!state.connected) void ensureLocalModel()
+    } else {
+      Object.assign(state.extBridge, payload)
+    }
+  } else if (state.extBridge) {
+    clearInterval(state.extBridge.timer)
+    state.extBridge = null
+    pushFeed('cut', '브라우저 확장 연결 종료 (OS 캡처 폴백 사용 가능)')
+  }
+  updateStatusUi()
+}
+
+function handleWsIngestMedia(payload) {
+  if (!payload) return
+  if (state.extBridge) {
+    state.extBridge.site = payload.site
+    state.extBridge.url = payload.url
+    state.extBridge.title = payload.title
+    state.extBridge.isAd = Boolean(payload.isAd)
+    state.extBridge.watchable = Boolean(payload.watchable)
+  }
+  if (payload.isAd || !payload.watchable) {
+    updateStatusUi()
+    return
+  }
+  const nowMs = Date.now()
+  const syncRes = episode.syncMedia({
+    title: payload.title,
+    artist: payload.artist,
+    videoId: payload.videoId,
+    isShorts: Boolean(payload.isShorts),
+    durationMs: Number(payload.durationMs || 0),
+    positionMs: Number(payload.positionMs || 0),
+    playbackStatus: payload.playbackStatus || 'playing',
+  }, nowMs)
+  if (syncRes.switched) {
+    stopSpeech()
+    void invoke('v2_cancel_brain', { requestId: null }).catch(() => {})
+    void invoke('v2_clear_media_cache').catch(() => {})
+    pushFeed('cut', `확장 미디어 전환 → ${episode.current?.title || payload.title}`)
+  }
+  if (payload.jump === 'rewind' || payload.jump === 'seek_forward') {
+    episode.notePlaybackJump(payload.playbackGen || 1, payload.jump, nowMs)
+    void invoke('v2_abort_background').catch(() => {})
+    pushFeed('cut', `확장 시점 ${payload.jump === 'rewind' ? '되감기' : '이동'} → ${formatClock(payload.positionMs || 0)}`)
+  } else if (payload.resumed) {
+    episode.notePlaybackResumed(nowMs)
+    pushFeed('cut', `재생 재개 → ${formatClock(payload.positionMs || 0)}`)
+  }
+  updateStatusUi()
+}
+
+function handleWsIngestCaption(payload) {
+  if (!payload || !payload.text) return
+  const added = episode.ingestCaptionLine({
+    kind: payload.kind || 'caption',
+    text: payload.text,
+    author: payload.author || null,
+    mediaPosMs: payload.mediaPosMs ?? null,
+    wallMs: payload.wallMs || Date.now(),
+  })
+  if (added) {
+    const tag = payload.kind === 'chat' ? 'caption' : (payload.kind === 'asr' ? 'speech' : 'caption')
+    const prefix = payload.kind === 'chat' && payload.author ? `[${payload.author}] ` : ''
+    pushFeed(tag, `${prefix}${payload.text}`)
+  }
+}
+
 async function runBeatObserver(nowMs = Date.now()) {
-  if (!state.share || !state.connected || state.busy || state.proactiveBusy || state.beatBusy) return
+  if (!hasActiveVideoSource() || !state.connected || state.busy || state.proactiveBusy || state.beatBusy) return
+  if (state.extBridge?.connected && (state.extBridge.isAd || !state.extBridge.watchable)) return
   const wantSpeak = Boolean(
     state.settings.videoChatterEnabled &&
     !state.speaking &&
@@ -721,6 +877,7 @@ async function runBeatObserver(nowMs = Date.now()) {
     const res = await invoke('v2_observe_and_react', {
       requestId: reqId,
       windowLabel: req.windowLabel,
+      frozenBeatChunks: req.frozenBeatChunks?.length ? req.frozenBeatChunks : null,
       stableTimelinePrefix: req.stableTimelinePrefix,
       recentSpeechText: req.recentSpeechText,
       allowSpeak: req.allowSpeak,
@@ -772,7 +929,10 @@ async function runBeatObserver(nowMs = Date.now()) {
           : ''
         state.lastLatencyLabel = `${(ms / 1000).toFixed(1)}s${kvNote}`
         const tags = []
-        if (res.attachedCount > 0) tags.push(`${state.manualCropActive ? '고정영역' : '화면'} ${res.attachedCount}컷`)
+        if (res.attachedCount > 0) {
+          const srcTag = state.extBridge?.connected ? '확장' : (state.manualCropActive ? '고정영역' : '화면')
+          tags.push(`${srcTag} ${res.attachedCount}컷`)
+        }
         if (res.attachedAudio) tags.push(`원음 ${(res.audioDurationMs / 1000).toFixed(1)}초`)
         if (Number.isFinite(res.promptCachedTokens) && res.promptCachedTokens > 0) {
           tags.push(`캐시 ${res.promptCachedTokens}`)
@@ -812,8 +972,8 @@ async function runVerifyImagePipeline() {
     }
     return
   }
-  if (!state.share) {
-    toast('먼저 "영상 공유"로 창을 선택한 뒤 이미지 점검을 눌러 주세요.')
+  if (!hasActiveVideoSource()) {
+    toast('먼저 "영상 공유"로 창을 선택하거나 브라우저 확장을 연결한 뒤 이미지 점검을 눌러 주세요.')
     return
   }
   toast('실제 캡처 이미지 전달 및 모델 인식 점검 중…')
@@ -855,9 +1015,9 @@ async function runAgentInterventionCheck(nowMs = Date.now(), userTyping = false)
   })
   if (decision.decision === 'propose_help' && decision.errorSignal) {
     await runDesktopProposal(decision.errorSignal)
-  } else if (decision.decision === 'video_chatter' && state.share) {
+  } else if (decision.decision === 'video_chatter' && hasActiveVideoSource()) {
     await runProactiveCheck()
-  } else if (state.share && state.settings.beatObserverEnabled && !state.beatBusy && episode.shouldObserveBeat(nowMs).allow) {
+  } else if (hasActiveVideoSource() && state.settings.beatObserverEnabled && !state.beatBusy && episode.shouldObserveBeat(nowMs).allow) {
     await runBeatObserver(nowMs)
   }
 }
@@ -1150,7 +1310,7 @@ async function startWindowShare(source) {
   toast(`공유 시작 · ${source.title.slice(0, 38)}`)
 }
 
-async function stopWindowShare() {
+async function stopWindowShare({ keepVisualReset = true } = {}) {
   const share = state.share
   if (!share) return
   clearInterval(share.timer)
@@ -1166,7 +1326,9 @@ async function stopWindowShare() {
   await invoke('v2_stop_visual_stream').catch(() => {})
   await invoke('desktop_set_video_window', { window: null }).catch(() => {})
   await invoke('stop_app_audio', { token: share.token }).catch(() => {})
-  await invoke('v2_reset_visual_sensing').catch(() => {})
+  if (keepVisualReset) {
+    await invoke('v2_reset_visual_sensing').catch(() => {})
+  }
   updateStatusUi()
 }
 
@@ -1208,11 +1370,12 @@ async function submitChat(overrideText = null) {
   addMessageNode('user', text)
   const { bubble, body } = addMessageNode('assistant', '', { streaming: true })
 
-  const turn = (state.share || state.desktopWork)
+  const turn = (hasActiveVideoSource() || state.desktopWork)
     ? episode.prepareUserTurn(text, Date.now(), { requestId: reqId })
     : {
         messages: state.messages.slice(state.toneFloorIndex).slice(-10).map(m => ({ role: m.role, content: m.content })),
         dynamicSystemSuffix: '',
+        frozenBeatChunks: [],
         cleanUserUtterance: text,
         intentKind: 'live_chat',
         targetSource: 'none',
@@ -1233,6 +1396,7 @@ async function submitChat(overrideText = null) {
       requestId: reqId,
       messages: turn.messages,
       dynamicSystemSuffix: turn.dynamicSystemSuffix || null,
+      frozenBeatChunks: turn.frozenBeatChunks?.length ? turn.frozenBeatChunks : null,
       intentKind: turn.intentKind || null,
       targetDesktopHwnd: turn.targetDesktopHwnd || null,
       attachFrame: turn.attachFrame,
@@ -1302,7 +1466,7 @@ async function submitChat(overrideText = null) {
       renderActionApprovalCard(body, actionCandidate)
     }
 
-    if (state.share || state.desktopWork) {
+    if (hasActiveVideoSource() || state.desktopWork) {
       episode.commitTurn(turn.cleanUserUtterance, finalText, {
         isProactive: false,
         newestFrameMs: fin?.newestFrameMs || 0,
@@ -1475,11 +1639,15 @@ function renderPersonaPreviewHtml(persona) {
 
 async function openSettingsModal() {
   lastFocus = document.activeElement
-  const [presets, personas] = await Promise.all([
+  const [presets, personas, bridgeStatus, bridgeToken] = await Promise.all([
     invoke('discover_local_models').catch(() => []),
     invoke('list_personas').catch(() => []),
+    invoke('ws_ingest_status').catch(() => null),
+    invoke('get_bridge_token').catch(() => ''),
   ])
   state.presets = presets
+  state.bridgeStatus = bridgeStatus
+  state.bridgeToken = bridgeToken || ''
   state.personas = personas.length
     ? personas
     : [
@@ -1557,6 +1725,18 @@ async function openSettingsModal() {
     `<div class="field"><label for="set-persona">페르소나 (캐릭터 인격 · 5-Layer)</label>` +
     `<select id="set-persona">${personaOptions}</select>` +
     `<div id="persona-preview" class="persona-preview">${renderPersonaPreviewHtml(activePersona)}</div></div>` +
+    `<div class="field"><span>브라우저 확장 브리지 (ws://127.0.0.1:9935 · 상호 배타 입력)</span>` +
+    `<div class="persona-preview">` +
+    `<div class="persona-preview-top"><strong>${state.bridgeStatus?.connected ? '확장 연결됨 (100% <video> 크롭 · OS 캡처 OFF)' : (state.bridgeStatus?.running ? '로컬 WS 서버 대기 중 (9935)' : 'WS 대기')}</strong>` +
+    `<div class="preset-tags"><button type="button" class="btn" data-action="copy-bridge-token">토큰 복사</button><button type="button" class="btn" data-action="rotate-bridge-token">토큰 재발급</button></div></div>` +
+    `<p class="hint">Chrome/Edge에서 <code>airi-companion/extension</code> 폴더를 압축해제 로드한 뒤 위 토큰을 1회 붙여넣으세요. 자막 영상에서는 Whisper RAM 0MB로 동작합니다.</p>` +
+    `</div></div>` +
+    `<label class="field">무자막 라이브 ASR 폴백 (확장 모드에서 10초 이상 자막 없을 때만 동작)` +
+    `<select id="set-asr-fallback">` +
+    `<option value="cloud"${(s.asrFallbackMode || 'cloud') === 'cloud' ? ' selected' : ''}>클라우드 전사 gpt-4o-mini-transcribe (권장 · 로컬 RAM 0MB)</option>` +
+    `<option value="local_lazy"${s.asrFallbackMode === 'local_lazy' ? ' selected' : ''}>로컬 Whisper 지연 로드 (필요 시 로드 · 유휴 자동 해제)</option>` +
+    `<option value="off"${s.asrFallbackMode === 'off' ? ' selected' : ''}>사용 안 함 (자막·화면만 사용)</option>` +
+    `</select></label>` +
     `<label class="checkline"><input type="checkbox" id="set-beat-observer"${s.beatObserverEnabled !== false ? ' checked' : ''}>통합 시청 타임라인·반응 켜기 (16초 1회 통합 호출 · 프롬프트 캐시 최적화)</label>` +
     `<label class="checkline"><input type="checkbox" id="set-proactive"${s.proactiveEnabled ? ' checked' : ''}>허용된 작업 창 오류 1회 도움 제안 켜기 (기본 침묵 정책)</label>` +
     `<label class="checkline"><input type="checkbox" id="set-video-chatter"${s.videoChatterEnabled ? ' checked' : ''}>영상 같이 보기 수다 모드 켜기 (선택 · 기본 OFF)</label>` +
@@ -1803,6 +1983,28 @@ document.addEventListener('click', async e => {
     toast('대화 기록을 초기화했습니다.')
     return
   }
+  if (action === 'copy-bridge-token') {
+    const tok = state.bridgeToken || await invoke('get_bridge_token').catch(() => '')
+    if (tok) {
+      state.bridgeToken = tok
+      try {
+        await navigator.clipboard.writeText(tok)
+        toast('브라우저 확장 브리지 토큰을 클립보드에 복사했습니다.')
+      } catch {
+        toast('클립보드 복사에 실패했습니다.')
+      }
+    }
+    return
+  }
+  if (action === 'rotate-bridge-token') {
+    const fresh = await invoke('rotate_bridge_token').catch(() => '')
+    if (fresh) {
+      state.bridgeToken = fresh
+      try { await navigator.clipboard.writeText(fresh) } catch {}
+      toast('브리지 토큰을 새로 발급하고 클립보드에 복사했습니다. 확장에 새 토큰을 붙여넣어 주세요.')
+    }
+    return
+  }
   if (action === 'restart-server') {
     await invoke('stop_local_server').catch(() => {})
     state.connected = false
@@ -1827,6 +2029,7 @@ document.addEventListener('click', async e => {
       proactiveEnabled: $('#set-proactive').checked,
       videoChatterEnabled: Boolean($('#set-video-chatter')?.checked),
       auditReplayEnabled: Boolean($('#set-audit-replay')?.checked),
+      asrFallbackMode: ($('#set-asr-fallback')?.value || state.settings.asrFallbackMode || 'cloud').trim(),
       voiceEnabled: $('#set-voice').checked,
       userProfile: ($('#set-profile').value || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 5),
     }
@@ -2047,6 +2250,19 @@ async function init() {
       state.lastFinishedMeta = payload
     }
   })
+  await listen('ws-ingest-status', ({ payload }) => {
+    void handleWsIngestStatus(payload)
+  })
+  await listen('ws-ingest-media', ({ payload }) => {
+    handleWsIngestMedia(payload)
+  })
+  await listen('ws-ingest-caption', ({ payload }) => {
+    handleWsIngestCaption(payload)
+  })
+  const initialBridge = await invoke('ws_ingest_status').catch(() => null)
+  if (initialBridge) {
+    void handleWsIngestStatus(initialBridge)
+  }
 
   updateStatusUi()
   void refreshDiagnostics()

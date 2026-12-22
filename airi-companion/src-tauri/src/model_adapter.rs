@@ -180,10 +180,10 @@ pub fn build_system_prompt_with_persona(
              - 위 [페르소나]의 성격과 말투를 자연스럽게 유지하되, 사실 근거·도구 인자·보안 경계는 반드시 우선해라.\n\
              - [영상 시청 타임라인] 전체와 현재 화면을 연결해 동일 인물(옷차림·호칭)·앞 장면 복선·인과관계를 파악해 1~3문장으로 정확히 답해라.\n\
              - 이미 주어진 화면과 타임라인만으로 답할 수 있으면 도구를 부르지 말고 바로 답해라.\n\
-             - 과거 특정 시점 화면 확인(`inspect_past_frames`), 작은 글자 확대(`zoom_current_frame`), 대사 원문 검색(`search_transcript`), 허용된 작업 창 점검/조작(`inspect_work_window`/`propose_desktop_action`)이 실제로 필요할 때만 도구를 호출해라.\n\
+             - 과거 특정 시점 화면 확인(`inspect_past_frames`), 작은 글자 확대(`zoom_current_frame`), 대사 원문 검색(`search_transcript`), 실시간 뉴스·인물·배경 검색(`web_search`), 허용된 작업 창 점검/조작(`inspect_work_window`/`propose_desktop_action`)이 실제로 필요할 때만 도구를 호출해라.\n\
              - 과거 장면과 현재 장면이 시각 표시와 함께 주어지면 대괄호 라벨을 답변에 그대로 복사하지 말고 자연스럽게 대조해 답해라.\n\
              - 요청한 과거 시점이나 대상의 근거가 없거나 [근거 확인 불가]가 표시되면 최근 장면으로 둘러대지 말고 솔직히 밝혀라.\n\
-             - 직접 인터넷 검색이나 미승인 PC 조작은 못 하며, 사용자가 인물·작품·상황을 정정하면 즉시 받아들여라."
+             - 웹 검색 결과는 참고 사실로만 활용하고 미승인 PC 조작은 절대 못 하며, 사용자가 인물·작품·상황을 정정하면 즉시 받아들여라."
                 .to_string()
         }
         PromptMode::VisualBeat => {
@@ -317,13 +317,30 @@ pub fn build_agent_tools_schema(include_video_tools: bool, include_desktop_tools
             "type": "function",
             "function": {
                 "name": "search_transcript",
-                "description": "이전 영상 구간에서 나온 정확한 음성 대사 원문을 키워드로 검색할 때 호출한다.",
+                "description": "이전 영상 구간에서 나온 정확한 음성 대사·자막 원문을 키워드로 검색할 때 호출한다.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "query": {
                             "type": "string",
                             "description": "검색할 핵심 키워드 또는 주제"
+                        }
+                    },
+                    "required": ["query"]
+                }
+            }
+        }));
+        tools.push(json!({
+            "type": "function",
+            "function": {
+                "name": "web_search",
+                "description": "영상 속 실시간 뉴스·스포츠 선수·기업·용어·배경 지식을 외부 웹에서 짧게 확인할 때 호출한다. 화면이나 타임라인에 이미 있는 내용은 검색하지 않는다.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "string",
+                            "description": "검색할 핵심 키워드 (한국어 또는 영어, 간결하게)"
                         }
                     },
                     "required": ["query"]
@@ -557,7 +574,8 @@ mod tests {
         assert!(!frontier_caps.supports_audio);
         assert!(frontier_caps.supports_tools);
         let tools = build_agent_tools_schema(true, true);
-        assert_eq!(tools.len(), 5);
+        assert_eq!(tools.len(), 6);
+        assert!(tools.iter().any(|t| t["function"]["name"] == "web_search"));
         let body_frontier = build_chat_request_body_with_tools(
             &frontier_caps,
             &[],
@@ -570,7 +588,7 @@ mod tests {
         assert!(body_frontier.get("repeat_penalty").is_none());
         assert!(body_frontier.get("reasoning_budget_tokens").is_none());
         assert!(body_frontier.get("chat_template_kwargs").is_none());
-        assert_eq!(body_frontier["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(body_frontier["tools"].as_array().unwrap().len(), 6);
         assert_eq!(body_frontier["tool_choice"], "auto");
 
         // OpenAI GPT-6 Luna MUST use `max_completion_tokens` + `reasoning_effort: "none"` (never `max_tokens`)!
@@ -593,7 +611,7 @@ mod tests {
         assert!(body_luna.get("max_tokens").is_none());
         assert_eq!(body_luna["max_completion_tokens"], 420);
         assert_eq!(body_luna["reasoning_effort"], "none");
-        assert_eq!(body_luna["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(body_luna["tools"].as_array().unwrap().len(), 6);
         for bg_mode in [PromptMode::VisualBeat, PromptMode::VideoChatter, PromptMode::DesktopHelpProposal] {
             let bg_body = build_chat_request_body(&luna_caps, &[], bg_mode, false);
             assert!(bg_body.get("stop").is_none(), "gpt-6-luna rejects `stop` with HTTP 400!");
