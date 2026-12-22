@@ -26,10 +26,12 @@ import {
   isSafeMemoryText,
   queryMentionsAudio,
 } from './context-memory.mjs'
+import { EventLedger } from './event-ledger.mjs'
 import { IntentTracker } from './intent-tracker.mjs'
 import { InterventionPolicy } from './intervention-policy.mjs'
 
 export {
+  EventLedger,
   IntentTracker,
   InterventionPolicy,
   UnifiedContextMemory,
@@ -265,6 +267,9 @@ export class EpisodeEngine {
     this.postCutSettleMs = Number(options.postCutSettleMs ?? 3_500)
     this.lastBeatObservedMs = 0
     this.lastBeatFrameMs = 0
+    this.lastInterpretedFrameMs = 0
+    // Unified EventRecord v1 ledger + 3-layer short-term memory (`REQ-MEM-01`, `REQ-MEM-02`, `REQ-OBS-02`)
+    this.ledger = new EventLedger({ sessionId: options.sessionId || `ses-${Date.now()}` })
 
     // Real-time 0ms A/V watermarks
     this.latestFrameMs = 0
@@ -341,6 +346,8 @@ export class EpisodeEngine {
     this.beatLog = []
     this.lastBeatObservedMs = 0
     this.lastBeatFrameMs = floorFrameMs
+    this.lastInterpretedFrameMs = floorFrameMs
+    this.ledger.reset(`ses-${Date.now()}`)
     this.playbackGen = 1
     this.captureStale = false
     this.lastSeekWallMs = 0
@@ -486,6 +493,16 @@ export class EpisodeEngine {
           wallMs: snapshot.observedAtMs || nowMs,
           fingerprint: err.fingerprint,
         })
+        this.ledger.appendEvent({
+          source: 'desktop_uia',
+          observedAtMs: snapshot.observedAtMs || nowMs,
+          interpretedAtMs: nowMs,
+          appOrUrl: snapshot.url || snapshot.activeTarget.title || snapshot.activeTarget.exe || '',
+          eventType: 'error_shown',
+          summary: `${snapshot.activeTarget.title}: ${err.summary}`,
+          evidence: err.fingerprint ? [`uia-err:${err.fingerprint}`] : [],
+          status: 'observed',
+        })
       }
     }
   }
@@ -508,6 +525,8 @@ export class EpisodeEngine {
       this.unseenTranscriptCount = 0
       this.lastBeatObservedMs = 0
       this.lastBeatFrameMs = Math.max(this.lastBeatFrameMs, nowMs)
+      this.lastInterpretedFrameMs = Math.max(this.lastInterpretedFrameMs, nowMs)
+      this.ledger.resolvePendingSpansUpTo(nowMs, { resolvedStatus: 'gap' })
       this.unrepliedProactiveTotal = 0
       this.consecutiveProactiveSilents = 0
       if (this.lastProactiveAtMs > 0) {
@@ -656,10 +675,50 @@ export class EpisodeEngine {
   }
 
   /**
-   * Appends 1 concise factual beat (`장소 | 인물(옷차림) | 핵심 행동·대사`) into the Append-Only BeatLog.
+   * Records a completed or failed tool invocation in Layer 2 Task Memory (`REQ-MEM-02`).
+   */
+  recordToolOutcome(step = {}) {
+    return this.ledger.recordTaskStep(step)
+  }
+
+  /**
+   * Tracks deferred observation spans in the EventLedger whenever frames advance while
+   * observation is paused/delayed (e.g., single-slot local chat turn) (`REQ-OBS-02`).
+   */
+  noteDeferredObservation(reason = 'deferred', nowMs = Date.now()) {
+    if (!this.current || this.latestFrameMs <= 0) return null
+    const startMs = this.lastInterpretedFrameMs > 0
+      ? this.lastInterpretedFrameMs
+      : Math.max(this.current.startedAtMs || nowMs, this.latestFrameMs - this.beatIntervalMs)
+    if (this.latestFrameMs <= startMs + 1_500) return null
+    return this.ledger.openOrExtendPendingSpan({
+      startMs,
+      endMs: this.latestFrameMs,
+      mediaPosEndMs: this.current?.positionMs ?? null,
+      playbackGen: this.playbackGen,
+      reason,
+    })
+  }
+
+  /**
+   * Appends 1 concise factual beat (`장소 | 인물(옷차림) | 핵심 행동·대사`) into the Append-Only BeatLog
+   * AND writes a linked `EventRecord` v1 entry (with 4-stage pipeline timestamps & gap tracking).
    * Code owns the timeline — beats are NEVER rewritten or recursively summarized (prevents 4B/9B collapse!).
    */
-  ingestBeat(beat, { mediaPosMs = null, newestFrameMs = 0, frameIds = [], nowMs = Date.now() } = {}) {
+  ingestBeat(
+    beat,
+    {
+      mediaPosMs = null,
+      newestFrameMs = 0,
+      frameIds = [],
+      spanStartMs = 0,
+      spanEndMs = 0,
+      gapDetected = false,
+      sentAtMs = 0,
+      interpretedAtMs = 0,
+      nowMs = Date.now(),
+    } = {},
+  ) {
     if (!this.current) return false
     const clean = String(beat || '')
       .replace(/\[Notice\].*/gu, '')
@@ -667,12 +726,24 @@ export class EpisodeEngine {
       .replace(/\s+/gu, ' ')
       .trim()
       .slice(0, 160)
+    const frameMark = newestFrameMs > 0 ? newestFrameMs : this.latestFrameMs
+    if (gapDetected && this.lastInterpretedFrameMs > 0 && frameMark > this.lastInterpretedFrameMs) {
+      this.ledger.recordGap({
+        startMs: this.lastInterpretedFrameMs,
+        endMs: spanStartMs > this.lastInterpretedFrameMs ? spanStartMs : frameMark,
+        mediaPosMs: Number.isFinite(mediaPosMs) ? mediaPosMs : (this.current?.positionMs ?? null),
+        playbackGen: this.playbackGen,
+        reason: 'ring_buffer_evicted',
+      })
+    }
     if (clean.length < 6 || !isSafeMemoryText(clean)) return false
     if (/^(별다른 새 대사|뚜렷한 대사|대사 없음|정적 화면)/u.test(clean)) return false
     const recent = this.beatLog.slice(-3)
     if (recent.some(item => bigramDice(item.text, clean) >= 0.72)) {
       this.lastBeatObservedMs = nowMs
-      if (newestFrameMs > this.lastBeatFrameMs) this.lastBeatFrameMs = newestFrameMs
+      if (frameMark > this.lastBeatFrameMs) this.lastBeatFrameMs = frameMark
+      if (frameMark > this.lastInterpretedFrameMs) this.lastInterpretedFrameMs = frameMark
+      this.ledger.resolvePendingSpansUpTo(frameMark, { playbackGen: this.playbackGen })
       return false
     }
     const posMs = Number.isFinite(mediaPosMs) && mediaPosMs >= 0
@@ -688,17 +759,42 @@ export class EpisodeEngine {
       frameIds: linkedFrameIds,
       text: clean,
     })
-    // Batch-evict 16 oldest beats only past 48 so the append-only timeline prefix stays byte-identical
+    // Record unified EventRecord v1 with 4-stage pipeline timestamps
+    const doneMs = interpretedAtMs > 0 ? interpretedAtMs : nowMs
+    this.ledger.appendEvent({
+      source: 'media',
+      observedAtMs: spanEndMs > 0 ? spanEndMs : (frameMark > 0 ? frameMark : nowMs),
+      interpretedAtMs: doneMs,
+      appOrUrl: this.current?.url || this.current?.title || '',
+      mediaPositionMs: posMs,
+      playbackGen: this.playbackGen,
+      eventType: 'media_beat',
+      summary: clean,
+      evidence: linkedFrameIds.map(id => `frame-${id}`),
+      status: gapDetected ? 'uncertain' : 'observed',
+      uncertaintyNote: gapDetected ? '일부 이전 구간 프레임이 링버퍼에서 만료됨' : null,
+      captureMeta: {
+        capturedAtMs: frameMark || null,
+        savedFrameIds: linkedFrameIds,
+        spanStartMs: spanStartMs || null,
+        spanEndMs: spanEndMs || null,
+        sentAtMs: sentAtMs || null,
+        interpretedAtMs: doneMs,
+      },
+    })
     // Append-only batch eviction aligned to 6-beat immutable cache chunks (evict 12 beats once >48)
     // so frozen timeline blocks remain byte-identical for OpenAI Prompt Caching across 12+ consecutive turns!
     if (this.beatLog.length > 48) {
       this.beatLog.splice(0, 12)
     }
     this.lastBeatObservedMs = nowMs
-    const frameMark = newestFrameMs > 0 ? newestFrameMs : this.latestFrameMs
     if (frameMark > this.lastBeatFrameMs) {
       this.lastBeatFrameMs = frameMark
     }
+    if (frameMark > this.lastInterpretedFrameMs) {
+      this.lastInterpretedFrameMs = frameMark
+    }
+    this.ledger.resolvePendingSpansUpTo(frameMark, { playbackGen: this.playbackGen })
     return true
   }
 
@@ -750,15 +846,25 @@ export class EpisodeEngine {
   }
 
   /**
-   * Decides whether the lowest-priority Append-Only BeatLog observer should capture a new ~10s beat.
+   * Decides whether the Append-Only BeatLog observer should interpret newly captured frames (`REQ-OBS-03`).
+   * - When `allowConcurrentObserve` is true (HTTPS remote API / multi-slot), `inAnswerTurn` and
+   *   `post_user_chat_grace` do NOT block observation — they only suppress proactive speech output!
+   * - On single-slot local GPU (`allowConcurrentObserve: false`), observation still yields to chat turns
+   *   to avoid `-np 1` contention while recording a `pending` span in `this.ledger`.
    */
-  shouldObserveBeat(nowMs = Date.now()) {
+  shouldObserveBeat(nowMs = Date.now(), { allowConcurrentObserve = false } = {}) {
     if (!this.current) return { allow: false, reason: 'no_episode' }
-    if (this.inAnswerTurn) return { allow: false, reason: 'in_answer_turn' }
     if (this.captureStale) return { allow: false, reason: 'capture_stale' }
     if (!this._isActivelyPlaying(nowMs)) return { allow: false, reason: 'playback_paused' }
-    if (this.lastUserTurnAtMs > 0 && nowMs - this.lastUserTurnAtMs < 5_000) {
-      return { allow: false, reason: 'post_user_chat_grace' }
+    if (!allowConcurrentObserve) {
+      if (this.inAnswerTurn) {
+        this.noteDeferredObservation('in_answer_turn', nowMs)
+        return { allow: false, reason: 'in_answer_turn' }
+      }
+      if (this.lastUserTurnAtMs > 0 && nowMs - this.lastUserTurnAtMs < 5_000) {
+        this.noteDeferredObservation('post_user_chat_grace', nowMs)
+        return { allow: false, reason: 'post_user_chat_grace' }
+      }
     }
     if (this.lastBeatObservedMs > 0 && nowMs - this.lastBeatObservedMs < this.beatIntervalMs) {
       return { allow: false, reason: 'beat_interval' }
@@ -775,7 +881,7 @@ export class EpisodeEngine {
     if (this.latestFrameMs <= this.lastBeatFrameMs + 1_500) {
       return { allow: false, reason: 'no_new_frames' }
     }
-    return { allow: true, reason: 'periodic_beat' }
+    return { allow: true, reason: this.ledger.activePendingSpan(this.playbackGen) ? 'catchup_pending_span' : 'periodic_beat' }
   }
 
   _visibleBeats() {
@@ -876,7 +982,12 @@ export class EpisodeEngine {
 
     const inPostCutSettle =
       this.lastMajorCutWallMs > 0 && nowMs - this.lastMajorCutWallMs < this.postCutSettleMs
-    const effectiveAllowSpeak = Boolean(allowSpeak) && !inPostCutSettle
+    const inPostUserGrace =
+      this.lastUserTurnAtMs > 0 && nowMs - this.lastUserTurnAtMs < 5_000
+    // Post-user grace & post-cut settle suppress ONLY proactive speech output (`REQ-OBS-03`).
+    const effectiveAllowSpeak = Boolean(allowSpeak) && !inPostCutSettle && !inPostUserGrace
+    const sinceFrameMs = this.lastInterpretedFrameMs > 0 ? this.lastInterpretedFrameMs : null
+    const pendingSpan = this.ledger.activePendingSpan(this.playbackGen)
 
     const speechCutFloor = effectiveAllowSpeak ? this.lastMajorCutWallMs : 0
     const speechFloor = Math.max(nowMs - Math.max(16_000, this.beatIntervalMs), this.lastSeekWallMs, speechCutFloor)
@@ -904,6 +1015,8 @@ export class EpisodeEngine {
       prevBeatHint,
       allowSpeak: effectiveAllowSpeak,
       sinceAudioMs: Math.max(this.lastBeatObservedMs, this.lastSeekWallMs),
+      sinceFrameMs,
+      pendingSpan,
       nowMs,
     }
   }

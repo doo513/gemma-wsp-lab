@@ -586,6 +586,16 @@ impl Drop for VisualSensingState {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct BeatSpanSelection {
+    pub collected_ids: Vec<u64>,
+    pub frames: Vec<StoredKeyframe>,
+    pub span_start_ms: u64,
+    pub span_end_ms: u64,
+    pub gap_detected: bool,
+    pub oldest_available_ms: u64,
+}
+
 impl VisualSensingState {
     pub fn stop_worker(&self) {
         if let Some(slot) = self.worker.lock().unwrap().take() {
@@ -1460,14 +1470,17 @@ impl VisualSensingState {
         })
     }
 
-    /// Selects up to `max_frames` (typically 2) evenly spaced frames across the last `window_ms`
-    /// (e.g. 10_000ms) for Append-Only BeatLog continuous observation.
-    pub fn latest_beat_frames(
+    /// Span-aware frame selection (`REQ-OBS-02`):
+    /// uses `since_ms` (when > 0) instead of a fixed 20s clamp so catch-up turns after chat/delays
+    /// sample across the real missed interval, and honestly sets `gap_detected` when older frames
+    /// were already evicted from the 24 MB volatile ring buffer.
+    pub fn select_beat_frames_since(
         &self,
-        window_ms: u64,
+        since_ms: u64,
+        fallback_window_ms: u64,
         max_frames: usize,
         now_ms: u64,
-    ) -> (Vec<u64>, Vec<StoredKeyframe>) {
+    ) -> BeatSpanSelection {
         let s = self.inner.lock().unwrap();
         let collected_ids: Vec<u64> = s
             .frames
@@ -1496,28 +1509,75 @@ impl VisualSensingState {
             .rev()
             .find(|f| f.data_url.is_some() && f.playback_gen == target_gen)
         else {
-            return (collected_ids, Vec::new());
+            return BeatSpanSelection {
+                collected_ids,
+                ..BeatSpanSelection::default()
+            };
         };
         let effective_fresh_ms = latest.at_ms.max(s.last_verified_fresh_ms);
-        if now_ms > 0 && now_ms.saturating_sub(effective_fresh_ms) > LIVE_FRAME_MAX_AGE_MS.saturating_mul(2) {
-            return (collected_ids, Vec::new());
+        if now_ms > 0
+            && now_ms.saturating_sub(effective_fresh_ms) > LIVE_FRAME_MAX_AGE_MS.saturating_mul(2)
+        {
+            return BeatSpanSelection {
+                collected_ids,
+                ..BeatSpanSelection::default()
+            };
         }
         let target_ep = latest.episode_id.as_str();
-        let floor = latest.at_ms.saturating_sub(window_ms.clamp(3_000, 20_000));
-        let pool: Vec<StoredKeyframe> = s
+        let same_gen_ep: Vec<&StoredKeyframe> = s
             .frames
             .iter()
             .filter(|f| {
                 f.data_url.is_some()
                     && f.playback_gen == target_gen
                     && (target_ep.is_empty() || f.episode_id == target_ep)
-                    && f.at_ms >= floor
             })
+            .collect();
+        let oldest_available_ms = same_gen_ep.first().map(|f| f.at_ms).unwrap_or(latest.at_ms);
+        let desired_floor = if since_ms > 0 && since_ms < latest.at_ms {
+            // Bound extreme stale markers to 5 minutes so we don't scan arbitrary old history.
+            since_ms.max(latest.at_ms.saturating_sub(300_000))
+        } else {
+            latest.at_ms.saturating_sub(fallback_window_ms.clamp(3_000, 20_000))
+        };
+        let gap_detected = since_ms > 0
+            && since_ms < latest.at_ms
+            && oldest_available_ms > since_ms.saturating_add(2_000);
+        let pool: Vec<StoredKeyframe> = same_gen_ep
+            .into_iter()
+            .filter(|f| f.at_ms >= desired_floor)
             .cloned()
             .collect();
-        let k = max_frames.clamp(1, 3);
-        let picked = select_ordered_triple(&pool, k);
-        (collected_ids, dedup_static_frames(picked))
+        // When catching up a compressed span (>20s), allow up to 3 evenly spaced frames.
+        let eff_max = if latest.at_ms.saturating_sub(desired_floor) > 20_000 {
+            max_frames.max(3)
+        } else {
+            max_frames
+        };
+        let k = eff_max.clamp(1, 3);
+        let frames = dedup_static_frames(select_ordered_triple(&pool, k));
+        let span_start_ms = frames.first().map(|f| f.at_ms).unwrap_or(desired_floor);
+        let span_end_ms = frames.last().map(|f| f.at_ms).unwrap_or(latest.at_ms);
+        BeatSpanSelection {
+            collected_ids,
+            frames,
+            span_start_ms,
+            span_end_ms,
+            gap_detected,
+            oldest_available_ms,
+        }
+    }
+
+    /// Selects up to `max_frames` (typically 2) evenly spaced frames across the last `window_ms`
+    /// (e.g. 10_000ms) for Append-Only BeatLog continuous observation.
+    pub fn latest_beat_frames(
+        &self,
+        window_ms: u64,
+        max_frames: usize,
+        now_ms: u64,
+    ) -> (Vec<u64>, Vec<StoredKeyframe>) {
+        let sel = self.select_beat_frames_since(0, window_ms, max_frames, now_ms);
+        (sel.collected_ids, sel.frames)
     }
 
     #[cfg(test)]
@@ -3165,5 +3225,37 @@ impl VisualSensingState {
             hist_dist: 0.12,
             motion: ScreenMotion::default(),
         });
+    }
+}
+
+#[cfg(test)]
+mod phase1_span_tests {
+    use super::*;
+
+    #[test]
+    fn select_beat_frames_since_catches_up_past_20s_and_flags_evicted_gaps() {
+        let visual = VisualSensingState::default();
+        // Frames spanning 00:00..00:40 (exceeds old hardcoded 20s clamp!)
+        for (idx, t_ms) in [10_000u64, 22_000, 35_000, 48_000].iter().enumerate() {
+            let hash_tag = format!("data:image/jpeg;base64,/9j/{}", idx);
+            visual.insert_test_frame((idx + 1) as u64, *t_ms, Some(*t_ms), hash_tag);
+            // Adjust hash slightly so static dedup doesn't collapse distinct synthetic frames
+            let mut s = visual.inner.lock().unwrap();
+            if let Some(last) = s.frames.back_mut() {
+                last.hist_dist = 0.45;
+                last.hash = ((idx + 1) as u64) * 0x1111_2222_3333_4445;
+            }
+        }
+        // Catch-up from t=10s -> covers full 38s span with up to 3 frames, no gap
+        let sel = visual.select_beat_frames_since(10_000, 18_000, 2, 49_000);
+        assert!(!sel.gap_detected);
+        assert!(sel.frames.len() >= 2 && sel.frames.len() <= 3);
+        assert_eq!(sel.span_start_ms, 10_000);
+        assert_eq!(sel.span_end_ms, 48_000);
+
+        // If `since_ms` predates the oldest frame still in the ring buffer (10_000), flag gap honestly!
+        let gap_sel = visual.select_beat_frames_since(2_000, 18_000, 2, 49_000);
+        assert!(gap_sel.gap_detected);
+        assert_eq!(gap_sel.oldest_available_ms, 10_000);
     }
 }

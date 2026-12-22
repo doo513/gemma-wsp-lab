@@ -154,6 +154,11 @@ impl DesktopObserverState {
     }
 
     pub fn store_snapshot(&self, snap: DesktopSnapshot) {
+        // Privacy guard (REQ-OBS-06 / DEC-03): never persist sensitive login/password/payment snapshots.
+        if is_sensitive_privacy_context(&snap.url, &snap.document_title) {
+            self.0.lock().unwrap().last_snapshot = None;
+            return;
+        }
         self.0.lock().unwrap().last_snapshot = Some(snap);
     }
 
@@ -166,6 +171,67 @@ impl DesktopObserverState {
         self.store_snapshot(snap.clone());
         snap
     }
+}
+
+/// Conservative privacy exclusion guard (`REQ-OBS-06` / `DEC-03`):
+/// blocks password/login/payment/banking/private-browsing pages and windows from capture & persistence,
+/// while avoiding false positives on news/sports video titles that merely mention finance/payments.
+pub fn is_sensitive_privacy_context(url: &str, title: &str) -> bool {
+    let url_low = url.trim().to_ascii_lowercase();
+    let title_low = title.trim().to_ascii_lowercase();
+    let sensitive_url_patterns = [
+        "accounts.google.com",
+        "login.microsoftonline.com",
+        "nid.naver.com/nidlogin",
+        "kauth.kakao.com",
+        "/checkout",
+        "/payment",
+        "/billing/pay",
+        "/signin",
+        "/sign-in",
+        "/login",
+        "/reset-password",
+        "stripe.com/pay",
+        "pay.naver.com",
+        "toss.im/",
+        "bank.",
+    ];
+    if !url_low.is_empty()
+        && !is_passive_media_url(&url_low)
+        && sensitive_url_patterns.iter().any(|p| url_low.contains(p))
+    {
+        return true;
+    }
+    let sensitive_title_patterns = [
+        "inprivate",
+        "incognito",
+        "시크릿 모드",
+        "비밀번호",
+        "결제하기",
+        "주문/결제",
+        "카드번호",
+        "인터넷뱅킹",
+        "계좌이체",
+        "공인인증",
+        "간편결제",
+        "otp 인증",
+        "2fa",
+        "password manager",
+        "1password",
+        "bitwarden",
+    ];
+    if sensitive_title_patterns.iter().any(|p| title_low.contains(p)) {
+        // Only exempt explicit passive YouTube video titles from broad words like "결제" if URL is watchable
+        if is_passive_media_url(&url_low)
+            && !title_low.contains("incognito")
+            && !title_low.contains("inprivate")
+            && !title_low.contains("시크릿 모드")
+        {
+            return false;
+        }
+        return true;
+    }
+    false
 }
 
 /// Returns true when the URL is a passive video/streaming watch page so Desktop Observer
@@ -664,6 +730,20 @@ pub async fn desktop_poll_snapshot(
     let snap = tokio::task::spawn_blocking(move || poll_desktop_blocking(&targets, video_hwnd, hwnd))
         .await
         .map_err(|e| e.to_string())?;
+    if is_sensitive_privacy_context(&snap.url, &snap.document_title) {
+        let sanitized = DesktopSnapshot {
+            observed_at_ms: snap.observed_at_ms,
+            foreground_hwnd: snap.foreground_hwnd,
+            active_target: None,
+            url: String::new(),
+            document_title: String::new(),
+            is_media_playback_url: false,
+            errors: Vec::new(),
+            interactive_controls: Vec::new(),
+        };
+        desktop.store_snapshot(sanitized.clone());
+        return Ok(sanitized);
+    }
     desktop.store_snapshot(snap.clone());
     Ok(snap)
 }
@@ -729,5 +809,43 @@ mod tests {
         assert_eq!(accepted[0].hwnd, 2222);
         assert!(!obs.is_permitted_hwnd(1111));
         assert!(obs.is_permitted_hwnd(2222));
+    }
+
+    #[test]
+    fn privacy_guard_blocks_login_payment_private_windows_without_news_false_positives() {
+        assert!(is_sensitive_privacy_context(
+            "https://accounts.google.com/signin/v2/identifier",
+            "Google 로그인"
+        ));
+        assert!(is_sensitive_privacy_context(
+            "https://shop.example.com/checkout/step2",
+            "주문/결제"
+        ));
+        assert!(is_sensitive_privacy_context(
+            "https://example.com/app",
+            "비밀번호 관리 - Bitwarden"
+        ));
+        assert!(is_sensitive_privacy_context(
+            "https://www.youtube.com/watch?v=abc123",
+            "YouTube - InPrivate"
+        ));
+        // News/sports commentary mentioning finance/payment inside a normal YouTube video MUST pass!
+        assert!(!is_sensitive_privacy_context(
+            "https://www.youtube.com/watch?v=news001",
+            "뉴스 해설: 간편결제 수수료 논란 정리"
+        ));
+        assert!(!is_sensitive_privacy_context(
+            "http://127.0.0.1:4190/p1_browser_error_fixture.html",
+            "브라우저 디버깅 콘솔"
+        ));
+
+        let obs = DesktopObserverState::default();
+        obs.store_snapshot(DesktopSnapshot {
+            observed_at_ms: 1000,
+            url: "https://shop.example.com/payment".into(),
+            document_title: "결제하기".into(),
+            ..DesktopSnapshot::default()
+        });
+        assert!(obs.last_snapshot().is_none());
     }
 }

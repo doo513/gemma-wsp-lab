@@ -576,7 +576,8 @@ pub async fn handle_ws_connection(
                         duration_ms,
                         playback_rate: _,
                     } => {
-                        let watchable = is_watchable_url(&site, &url);
+                        let privacy_blocked = crate::desktop_observer::is_sensitive_privacy_context(&url, &title);
+                        let watchable = is_watchable_url(&site, &url) && !privacy_blocked;
                         let video_id = extract_video_id(&url);
                         if watchable && !video_id.is_empty() && video_id != last_video_id {
                             last_video_id = video_id.clone();

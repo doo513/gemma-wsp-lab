@@ -143,6 +143,17 @@ pub struct ObserveAndReactResult {
     pub prompt_cached_tokens: Option<u64>,
     pub prompt_ms: Option<f64>,
     pub eval_ms: Option<f64>,
+    // Phase 1 span & 4-stage pipeline telemetry (`REQ-OBS-02`)
+    #[serde(default)]
+    pub span_start_ms: u64,
+    #[serde(default)]
+    pub span_end_ms: u64,
+    #[serde(default)]
+    pub gap_detected: bool,
+    #[serde(default)]
+    pub sent_at_ms: u64,
+    #[serde(default)]
+    pub interpreted_at_ms: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -338,6 +349,7 @@ struct ActiveJob {
 #[derive(Default)]
 struct BrainSlotInner {
     active: Option<ActiveJob>,
+    observe_active: Option<ActiveJob>,
     serial: u64,
     media_cache: VecDeque<CachedTurnMedia>,
 }
@@ -348,12 +360,21 @@ pub struct BrainSlot(Mutex<BrainSlotInner>);
 pub struct BrainLease<'a> {
     slot: &'a BrainSlot,
     serial: u64,
+    is_observe_sidecar: bool,
 }
 
 impl Drop for BrainLease<'_> {
     fn drop(&mut self) {
         let mut inner = self.slot.0.lock().unwrap();
-        if inner.active.as_ref().is_some_and(|j| j.serial == self.serial) {
+        if self.is_observe_sidecar {
+            if inner
+                .observe_active
+                .as_ref()
+                .is_some_and(|j| j.serial == self.serial)
+            {
+                inner.observe_active.take();
+            }
+        } else if inner.active.as_ref().is_some_and(|j| j.serial == self.serial) {
             inner.active.take();
         }
     }
@@ -361,7 +382,41 @@ impl Drop for BrainLease<'_> {
 
 impl BrainSlot {
     fn acquire(&self, id: &str, task: BrainTask) -> Option<(BrainLease<'_>, AbortRegistration)> {
+        self.acquire_with_concurrency(id, task, false)
+    }
+
+    /// Acquires either the main priority-preempting slot (local `-np 1` single-slot or Foreground/Proactive output)
+    /// or a concurrent `observe_active` sidecar slot when `allow_concurrent_observe` is enabled (HTTPS APIs),
+    /// ensuring background observation continues seamlessly while the user types or the AI replies (`REQ-OBS-03`).
+    fn acquire_with_concurrency(
+        &self,
+        id: &str,
+        task: BrainTask,
+        allow_concurrent_observe: bool,
+    ) -> Option<(BrainLease<'_>, AbortRegistration)> {
         let mut inner = self.0.lock().unwrap();
+        if allow_concurrent_observe && task == BrainTask::Observe {
+            if inner.observe_active.is_some() {
+                return None;
+            }
+            inner.serial += 1;
+            let serial = inner.serial;
+            let (abort, reg) = AbortHandle::new_pair();
+            inner.observe_active = Some(ActiveJob {
+                id: id.to_string(),
+                task,
+                serial,
+                abort,
+            });
+            return Some((
+                BrainLease {
+                    slot: self,
+                    serial,
+                    is_observe_sidecar: true,
+                },
+                reg,
+            ));
+        }
         if let Some(active) = inner.active.as_ref() {
             if task == BrainTask::Foreground || task > active.task {
                 if let Some(old) = inner.active.take() {
@@ -380,7 +435,14 @@ impl BrainSlot {
             serial,
             abort,
         });
-        Some((BrainLease { slot: self, serial }, reg))
+        Some((
+            BrainLease {
+                slot: self,
+                serial,
+                is_observe_sidecar: false,
+            },
+            reg,
+        ))
     }
 
     fn store_media(
@@ -2062,23 +2124,40 @@ pub async fn v2_observe_and_react(
     allow_speak: bool,
     audio_token: Option<String>,
     since_audio_ms: Option<u64>,
+    since_frame_ms: Option<u64>,
+    allow_concurrent_observe: Option<bool>,
     media_turn_id: Option<String>,
 ) -> Result<Option<ObserveAndReactResult>, String> {
+    let settings = state.settings.read().unwrap().clone();
+    let caps = resolve_capabilities(&settings);
     let task_tier = if allow_speak {
         BrainTask::Proactive
     } else {
         BrainTask::Observe
     };
-    let Some((_lease, reg)) = brain.acquire(&request_id, task_tier) else {
+    let can_concurrent_observe = allow_concurrent_observe.unwrap_or(caps.is_remote_api)
+        && caps.is_remote_api
+        && task_tier == BrainTask::Observe;
+    let Some((_lease, reg)) =
+        brain.acquire_with_concurrency(&request_id, task_tier, can_concurrent_observe)
+    else {
         return Ok(None);
     };
-    let settings = state.settings.read().unwrap().clone();
-    let caps = resolve_capabilities(&settings);
     if !caps.supports_vision {
         return Ok(None);
     }
     let now_ms = crate::app_audio::current_unix_ms();
-    let (collected_frame_ids, frames) = visual.latest_beat_frames(18_000, 2, now_ms);
+    let span_sel = visual.select_beat_frames_since(
+        since_frame_ms.unwrap_or(0),
+        18_000,
+        2,
+        now_ms,
+    );
+    let collected_frame_ids = span_sel.collected_ids;
+    let frames = span_sel.frames;
+    let span_start_ms = span_sel.span_start_ms;
+    let span_end_ms = span_sel.span_end_ms;
+    let gap_detected = span_sel.gap_detected;
     if frames.is_empty() {
         return Ok(None);
     }
@@ -2184,6 +2263,7 @@ pub async fn v2_observe_and_react(
     let trace_path = state.turn_trace_path();
     let logs_dir = state.logs_dir();
     let save_replay = settings.audit_replay_enabled;
+    let sent_at_ms = crate::app_audio::current_unix_ms();
     let started = Instant::now();
     let mid_candidate = media_turn_id.unwrap_or_else(|| request_id.clone());
 
@@ -2318,6 +2398,7 @@ pub async fn v2_observe_and_react(
         if beat.chars().count() < 6 && parsed_say.action != "speak" {
             return Ok(None);
         }
+        let interpreted_at_ms = crate::app_audio::current_unix_ms();
         Ok(Some(ObserveAndReactResult {
             beat,
             action: parsed_say.action,
@@ -2335,6 +2416,11 @@ pub async fn v2_observe_and_react(
             prompt_cached_tokens: timings.cached_tokens,
             prompt_ms: timings.prompt_ms,
             eval_ms: timings.eval_ms,
+            span_start_ms,
+            span_end_ms,
+            gap_detected,
+            sent_at_ms,
+            interpreted_at_ms,
         }))
     };
 
@@ -3425,5 +3511,33 @@ mod tests {
         assert_eq!(pairs[2].role, "user");
         assert!(pairs[2].content.as_str().unwrap().starts_with("[고정 시청 타임라인 블록 #2]"));
         assert_eq!(pairs[3].role, "assistant");
+    }
+
+    #[tokio::test]
+    async fn concurrent_observe_sidecar_runs_alongside_foreground_without_preemption() {
+        let slot = BrainSlot::default();
+        // Remote API mode: Observe sidecar does NOT get aborted by Foreground chat!
+        let (_obs_lease, obs_reg) = slot
+            .acquire_with_concurrency("obs-sidecar", BrainTask::Observe, true)
+            .unwrap();
+        let (_fg_lease, _fg_reg) = slot
+            .acquire_with_concurrency("fg-chat", BrainTask::Foreground, false)
+            .unwrap();
+        // Duplicate sidecar observe is suppressed cleanly
+        assert!(slot
+            .acquire_with_concurrency("obs-sidecar-2", BrainTask::Observe, true)
+            .is_none());
+        // Sidecar lease stayed alive through Foreground acquisition!
+        assert!(Abortable::new(std::future::ready(()), obs_reg).await.is_ok());
+        drop(_fg_lease);
+
+        // Single-slot local mode: Proactive/Observe on main slot still yields to Foreground
+        let (_pro_lease, pro_reg) = slot
+            .acquire_with_concurrency("pro-1", BrainTask::Proactive, false)
+            .unwrap();
+        let (_fg2_lease, _fg2_reg) = slot
+            .acquire_with_concurrency("fg-chat-2", BrainTask::Foreground, false)
+            .unwrap();
+        assert!(Abortable::new(std::future::ready(()), pro_reg).await.is_err());
     }
 }

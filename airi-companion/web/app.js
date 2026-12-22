@@ -716,12 +716,16 @@ async function runSensingTick({ forceOs = false } = {}) {
     updateStatusUi()
 
     const userTyping = Boolean(($('#draft')?.value || '').trim())
-    const isIdle = state.connected && !state.busy && !state.proactiveBusy && !state.beatBusy && !state.speaking && !userTyping
+    const allowConcurrentObserve = isRemoteEndpoint()
+    const canEmitSpeech = state.connected && !state.busy && !state.proactiveBusy && !state.speaking && !userTyping
+    const canObserve = state.connected && !state.beatBusy && (allowConcurrentObserve || (!state.busy && !state.proactiveBusy))
 
-    if (isIdle && state.settings.proactiveEnabled) {
-      void runAgentInterventionCheck(nowMs, userTyping)
-    } else if (isIdle && state.settings.beatObserverEnabled && episode.shouldObserveBeat(nowMs).allow) {
-      void runBeatObserver(nowMs)
+    if (canEmitSpeech && state.settings.proactiveEnabled) {
+      void runAgentInterventionCheck(nowMs, userTyping, { allowConcurrentObserve })
+    } else if (canObserve && state.settings.beatObserverEnabled && episode.shouldObserveBeat(nowMs, { allowConcurrentObserve }).allow) {
+      void runBeatObserver(nowMs, { allowEmitSpeech: canEmitSpeech, allowConcurrentObserve })
+    } else if (!canObserve && state.settings.beatObserverEnabled) {
+      episode.noteDeferredObservation(state.busy ? 'in_answer_turn' : 'slot_busy', nowMs)
     }
   } finally {
     share.tickBusy = false
@@ -761,12 +765,16 @@ async function runExtensionBridgeTick() {
     updateStatusUi()
 
     const userTyping = Boolean(($('#draft')?.value || '').trim())
-    const isIdle = state.connected && !state.busy && !state.proactiveBusy && !state.beatBusy && !state.speaking && !userTyping
-    if (isIdle && !ext.isAd && ext.watchable) {
-      if (state.settings.proactiveEnabled) {
-        void runAgentInterventionCheck(nowMs, userTyping)
-      } else if (state.settings.beatObserverEnabled && episode.shouldObserveBeat(nowMs).allow) {
-        void runBeatObserver(nowMs)
+    const allowConcurrentObserve = isRemoteEndpoint()
+    const canEmitSpeech = state.connected && !state.busy && !state.proactiveBusy && !state.speaking && !userTyping
+    const canObserve = state.connected && !state.beatBusy && (allowConcurrentObserve || (!state.busy && !state.proactiveBusy))
+    if (!ext.isAd && ext.watchable) {
+      if (canEmitSpeech && state.settings.proactiveEnabled) {
+        void runAgentInterventionCheck(nowMs, userTyping, { allowConcurrentObserve })
+      } else if (canObserve && state.settings.beatObserverEnabled && episode.shouldObserveBeat(nowMs, { allowConcurrentObserve }).allow) {
+        void runBeatObserver(nowMs, { allowEmitSpeech: canEmitSpeech, allowConcurrentObserve })
+      } else if (!canObserve && state.settings.beatObserverEnabled) {
+        episode.noteDeferredObservation(state.busy ? 'in_answer_turn' : 'slot_busy', nowMs)
       }
     }
   } finally {
@@ -860,12 +868,19 @@ function handleWsIngestCaption(payload) {
   }
 }
 
-async function runBeatObserver(nowMs = Date.now()) {
-  if (!hasActiveVideoSource() || !state.connected || state.busy || state.proactiveBusy || state.beatBusy) return
+async function runBeatObserver(nowMs = Date.now(), { allowEmitSpeech = true, allowConcurrentObserve = isRemoteEndpoint() } = {}) {
+  if (!hasActiveVideoSource() || !state.connected || state.beatBusy) return
+  if (!allowConcurrentObserve && (state.busy || state.proactiveBusy)) {
+    episode.noteDeferredObservation(state.busy ? 'in_answer_turn' : 'slot_busy', nowMs)
+    return
+  }
   if (state.extBridge?.connected && (state.extBridge.isAd || !state.extBridge.watchable)) return
   const wantSpeak = Boolean(
+    allowEmitSpeech &&
     state.settings.videoChatterEnabled &&
+    !state.busy &&
     !state.speaking &&
+    !($('#draft')?.value || '').trim() &&
     episode.evaluateProactiveTrigger(nowMs).allow
   )
   const req = episode.prepareBeatObservation(nowMs, { allowSpeak: wantSpeak })
@@ -883,6 +898,8 @@ async function runBeatObserver(nowMs = Date.now()) {
       allowSpeak: req.allowSpeak,
       audioToken: state.share?.audioActive ? state.share.token : null,
       sinceAudioMs: req.sinceAudioMs,
+      sinceFrameMs: req.sinceFrameMs,
+      allowConcurrentObserve,
       mediaTurnId: reqId,
     })
     if (!res) {
@@ -891,18 +908,27 @@ async function runBeatObserver(nowMs = Date.now()) {
       }
       return
     }
+    if (res.gapDetected) {
+      pushFeed('cut', '이전 미해석 구간 일부 프레임이 만료되어 누락(gap)으로 기록됨')
+    }
     if (res.beat) {
       const added = episode.ingestBeat(res.beat, {
         mediaPosMs: res.mediaPosMs,
         newestFrameMs: res.newestFrameMs,
         frameIds: res.frameIds || [],
+        spanStartMs: res.spanStartMs || 0,
+        spanEndMs: res.spanEndMs || 0,
+        gapDetected: Boolean(res.gapDetected),
+        sentAtMs: res.sentAtMs || 0,
+        interpretedAtMs: res.interpretedAtMs || 0,
         nowMs: Date.now(),
       })
       if (added) {
         const cacheTag = Number.isFinite(res.promptCachedTokens) && res.promptCachedTokens > 0
           ? ` [KV ${res.promptCachedTokens}]`
           : ''
-        pushFeed('beat', `${req.windowLabel} ${res.beat}${cacheTag}`)
+        const gapTag = res.gapDetected ? ' [gap]' : ''
+        pushFeed('beat', `${req.windowLabel} ${res.beat}${cacheTag}${gapTag}`)
       }
     }
 
@@ -1001,7 +1027,7 @@ async function runVerifyImagePipeline() {
   }
 }
 
-async function runAgentInterventionCheck(nowMs = Date.now(), userTyping = false) {
+async function runAgentInterventionCheck(nowMs = Date.now(), userTyping = false, { allowConcurrentObserve = isRemoteEndpoint() } = {}) {
   if (!state.connected || state.busy || state.proactiveBusy || state.speaking || userTyping) return
   if (!state.settings.proactiveEnabled) return
   // When beatObserverEnabled is ON, video chatter is merged into the unified 16s `v2_observe_and_react`
@@ -1017,8 +1043,8 @@ async function runAgentInterventionCheck(nowMs = Date.now(), userTyping = false)
     await runDesktopProposal(decision.errorSignal)
   } else if (decision.decision === 'video_chatter' && hasActiveVideoSource()) {
     await runProactiveCheck()
-  } else if (hasActiveVideoSource() && state.settings.beatObserverEnabled && !state.beatBusy && episode.shouldObserveBeat(nowMs).allow) {
-    await runBeatObserver(nowMs)
+  } else if (hasActiveVideoSource() && state.settings.beatObserverEnabled && !state.beatBusy && episode.shouldObserveBeat(nowMs, { allowConcurrentObserve }).allow) {
+    await runBeatObserver(nowMs, { allowEmitSpeech: true, allowConcurrentObserve })
   }
 }
 
