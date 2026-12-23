@@ -1,7 +1,7 @@
 {
   "name": "airi-companion",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.1",
   "scripts": {
     "dev": "pwsh -NoProfile -File scripts/build-windows.ps1 -Dev",
     "build": "pwsh -NoProfile -File scripts/build-windows.ps1",

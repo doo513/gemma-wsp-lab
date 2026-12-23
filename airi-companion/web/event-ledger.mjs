@@ -122,9 +122,27 @@ export class EventLedger {
     this.stateCard = new Map() // `${namespace}.${key}` -> entry
     this.sessionStatus = 'active' // 'active' | 'restored'
     this.mediaTitle = ''
+    this.mediaKey = ''
     this.pendingSpans = []
     this.dialogue = []
     this.tasks = []
+  }
+
+  /**
+   * Resets ONLY transient media-episode state on video switch while preserving session identity,
+   * restored/archived events, TaskMemory, and `desktop.*`/`user.*` StateCard entries (`BUG-1`).
+   */
+  resetMediaEpisode({ mediaTitle = '', mediaKey = '' } = {}) {
+    // Never promote an unrelated restored episode to current when a different video opens.
+    const same = Boolean(mediaKey && mediaKey === this.mediaKey)
+    if (!same) {
+      for (const [key, entry] of this.stateCard) {
+        if (entry.namespace === 'media') this.stateCard.delete(key)
+      }
+    }
+    this.mediaKey = mediaKey
+    this.mediaTitle = mediaTitle
+    this.pendingSpans = []
   }
 
   _indexEvent(rec) {
@@ -187,6 +205,7 @@ export class EventLedger {
   }
 
   appendEvent({
+    persistedId = null,
     source = 'media',
     observedAtMs = Date.now(),
     interpretedAtMs = null,
@@ -206,7 +225,7 @@ export class EventLedger {
     const safeSource = VALID_SOURCES.has(source) ? source : 'media'
     const safeStatus = VALID_STATUSES.has(status) ? status : 'observed'
     const rec = {
-      eventId: this._nextEventId(),
+      eventId: persistedId || this._nextEventId(),
       sessionId: this.sessionId,
       source: safeSource,
       observedAtMs: Number.isFinite(observedAtMs) ? observedAtMs : Date.now(),
@@ -233,7 +252,7 @@ export class EventLedger {
       const dropped = this.archive.shift()
       this._deindexEvent(dropped)
     }
-    if (this._onEventPersist) {
+    if (!persistedId && this._onEventPersist) {
       try {
         this._onEventPersist({
           eventId: rec.eventId,
@@ -350,11 +369,10 @@ export class EventLedger {
       if (
         e.namespace === 'media' &&
         playbackGen !== null &&
-        curPosMs > 0 &&
-        e.playbackGen !== null &&
-        e.playbackGen < playbackGen &&
+        curPosMs >= 0 &&
+        (this.sessionStatus === 'restored' || (e.playbackGen !== null && e.playbackGen < playbackGen)) &&
         Number.isFinite(e.mediaPosMs) &&
-        e.mediaPosMs > curPosMs + 5_000
+        e.mediaPosMs > curPosMs
       ) {
         return false
       }
@@ -390,6 +408,7 @@ export class EventLedger {
       updatedAtMs: Date.now(),
       status: this.sessionStatus,
       mediaTitle: this.mediaTitle || '',
+      mediaKey: this.mediaKey || '',
       mediaPosMs: Number.isFinite(mediaPosMs) ? mediaPosMs : null,
       entries: [...this.stateCard.values()].slice(0, MAX_STATE_CARD_ENTRIES),
       tasks: this.tasks.slice(-24).map(t => ({
@@ -397,6 +416,9 @@ export class EventLedger {
         atMs: t.atMs,
         goal: t.goal,
         tool: t.tool,
+        args: t.args ?? null,
+        reason: t.reason || '',
+        evidence: t.evidence || [],
         result: t.result,
         error: t.error,
         nextStep: t.nextStep,
@@ -419,6 +441,7 @@ export class EventLedger {
     const card = payload.stateCard
     if (card && typeof card === 'object') {
       this.mediaTitle = String(card.mediaTitle || '')
+      this.mediaKey = String(card.mediaKey || '')
       for (const e of Array.isArray(card.entries) ? card.entries : []) {
         if (!e || !e.key || !e.value) continue
         const ns = VALID_STATE_NAMESPACES.has(e.namespace) ? e.namespace : 'media'
@@ -431,7 +454,7 @@ export class EventLedger {
     const evs = Array.isArray(payload.recentEvents) ? payload.recentEvents : []
     for (const r of evs) {
       if (!r || !r.eventId || !r.summary) continue
-      const num = parseInt(String(r.eventId).replace(/[^0-9]/g, ''), 10)
+      const num = Number(/^evt-(\d+)$/.exec(r.eventId)?.[1])
       if (Number.isFinite(num) && num > this._seq) this._seq = num
       this.events.push(r)
       this.archive.push(r)
@@ -736,7 +759,7 @@ export class EventLedger {
     wallMs = Date.now(),
   } = {}) {
     const rec = {
-      stepId: `task-${String(this.tasks.length + 1).padStart(4, '0')}`,
+      stepId: `task-${String(this._seq + 1).padStart(4, '0')}`,
       atMs: Number.isFinite(wallMs) ? wallMs : Date.now(),
       goal: cleanText(goal, 140),
       tool: cleanText(tool, 64),
@@ -763,6 +786,7 @@ export class EventLedger {
       evidence: rec.evidence,
       status: rec.error ? 'uncertain' : 'observed',
     })
+    this._notifyStateCardPersist()
     return rec
   }
 

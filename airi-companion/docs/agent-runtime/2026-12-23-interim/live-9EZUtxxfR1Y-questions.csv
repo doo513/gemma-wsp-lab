@@ -1,0 +1,8 @@
+﻿at,elapsedMs,minute,failed,firstMs,frames,tools,readSeq,protocolRetry
+1798019463837,62997,1,False,7016,0,[],20,False
+1798019761541,362843,6,False,4738,0,[],116,False
+1798020124890,722076,12,False,8067,0,[],225,False
+1798020492555,1082293,18,False,12738,0,[],336,False
+1798020792291,1380574,23,False,5139,1,['zoom_current_frame'],429,False
+1798021078644,1620325,27,True,,,[],,
+1798021300169,1861487,31,False,8513,0,[],538,False

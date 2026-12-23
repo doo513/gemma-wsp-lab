@@ -1,6 +1,7 @@
 'use strict'
 
-import { EpisodeEngine, formatClock, formatLabel } from './episode-engine.mjs'
+import { CompanionSession, WindowClock, insertFeedItem, formatClock, formatLabel } from './companion-session.mjs'
+import { WatchStudy } from './watch-study.mjs'
 import { responderProfile } from './desktop-shell.mjs'
 
 const $ = sel => document.querySelector(sel)
@@ -24,7 +25,7 @@ const state = {
     beatObserverEnabled: true,
     videoChatterEnabled: false,
     auditReplayEnabled: true,
-    asrFallbackMode: 'cloud',
+    asrFallbackMode: 'local_lazy',
     alwaysOnTop: false,
   },
   presets: [],
@@ -61,7 +62,20 @@ const state = {
   userNearBottom: true,
 }
 
-const episode = new EpisodeEngine()
+const episode = new CompanionSession()
+let study = null
+function reportStudy(data) {
+  if (data.stage==='complete') toast('31분 관찰 및 중간 질문이 끝났습니다.')
+  void invoke('watch_study',{data}).catch(e=>toast(String(e)))
+}
+// Serialize event, correction, checkpoint and delete operations across the IPC boundary.
+let memoryWrites = Promise.resolve()
+function queueMemory(command, payload) {
+  memoryWrites = memoryWrites.then(async () => {
+    await invoke(command, payload)
+    if (command === 'memory_save_state_card') updateMemoryBanner(await invoke('memory_status'))
+  }).catch(err => toast('기억 저장 실패 ' + String(err).slice(0,120)))
+}
 let toastTimer = null
 let warmPromise = null
 let diagTimer = null
@@ -158,10 +172,7 @@ function updateMemoryBanner(memStatus, restoredPayload = null) {
   banner.hidden = true
 }
 
-function syncNativeAudioCapability() {
-  const hasLocalWav = !isRemoteEndpoint() && /gemma-?4|lfm-?3|omni/i.test(String(state.settings.model || ''))
-  episode.setNativeAudioEnabled(hasLocalWav)
-}
+
 
 function displayModel(raw = state.settings.model) {
   const m = String(raw || '')
@@ -206,12 +217,11 @@ function speakText(text) {
   window.speechSynthesis.speak(u)
 }
 
-function pushFeed(kind, text) {
+function pushFeed(kind, text, positionMs=episode.current?.positionMs) {
   const clean = String(text || '').trim()
   if (!clean) return
-  const clock = formatClock(episode.current?.positionMs || 0)
-  state.feedItems.push({ kind, clock, text: clean.slice(0, 140) })
-  if (state.feedItems.length > 48) state.feedItems.shift()
+  const clock = formatClock(positionMs ?? 0)
+  insertFeedItem(state.feedItems, { kind, clock, epoch:episode.epoch, positionMs:positionMs ?? 0, text:clean.slice(0,140) })
   renderFeed()
 }
 
@@ -310,8 +320,8 @@ function renderAllMessages() {
   if (!state.messages.length) {
     box.innerHTML =
       '<div class="welcome-empty">' +
-      '<h2>AIRI Companion v2 준비됨</h2>' +
-      '<p>함께 볼 창을 선택하면 <strong>1024px 3컷 + 연속 타임라인(BeatLog) + 네이티브 도구 호출</strong>로 화면과 맥락을 함께 이해합니다. 프론티어 API(Gemini 2.5 / GPT-4.1)와 로컬 모델 모두 설정에서 바로 전환할 수 있습니다.</p>' +
+      '<h2>AIRI Companion 준비됨</h2>' +
+      '<p>유튜브 확장을 연결하면 <strong>라이브는 실시간 화면</strong>을, 일반 영상은 <strong>제목·챕터·자막</strong>을 먼저 확인합니다. 필요한 순간에만 원본 화면을 한 장 요청합니다.</p>' +
       '<button type="button" class="btn primary" data-action="open-share">함께 볼 창 선택하기</button>' +
       '</div>'
     return
@@ -388,12 +398,27 @@ function updateStatusUi() {
   if (shareBtn) shareBtn.classList.toggle('active', active)
   if (shareLabel) {
     shareLabel.textContent = extActive
-      ? (state.extBridge?.isAd ? '확장 · 광고 차단' : '확장 직결 (100%)')
-      : (state.share ? '영상 관찰 중' : '영상 공유')
+      ? (state.extBridge?.isAd ? '확장 · 광고 차단' : state.extBridge.isLive ? '라이브 관찰 중' : '플랫폼 정보 수신')
+      : (state.share ? (state.share.live ? '창 라이브 관찰' : '창 · 요청 시 화면') : '영상 공유')
   }
   if (workBtn) workBtn.classList.toggle('active', workActive)
   if (workLabel) workLabel.textContent = workActive ? '작업 관찰 중' : '작업 창'
-  if (livePill) livePill.hidden = !active
+  if (livePill) {
+    livePill.hidden = !active
+    livePill.querySelector('strong').textContent = extActive ? (state.extBridge.isLive ? 'LIVE' : 'VOD') : state.share?.live ? '창 LIVE' : '창'
+  }
+  const placeholder = $('#preview-placeholder')
+  if (placeholder) {
+    const vod = extActive && !state.extBridge.isLive
+    if (vod) {
+      $('#live-preview-img').hidden = true
+      placeholder.hidden = false
+    }
+    placeholder.querySelector('strong').textContent = vod ? '플랫폼 정보로 관찰 중' :
+      state.share?.live || state.extBridge?.isLive ? '라이브 화면 수신 대기' : active ? '화면 요청 대기' : '함께 볼 창을 선택해 주세요'
+    placeholder.querySelector('.hint').textContent = vod ? '일반 영상은 필요할 때만 화면을 한 장 받습니다.' : '라이브만 실시간 화면을 사용합니다.'
+    placeholder.querySelector('button').hidden = active
+  }
   if (quickChips) quickChips.hidden = !active && !workActive
   if (workCard) {
     workCard.hidden = !workActive
@@ -412,6 +437,10 @@ function updateStatusUi() {
   }
   if (liveControls) {
     liveControls.hidden = !state.share
+    const toggle = $('#window-live')
+    toggle.textContent = state.share?.live ? '라이브 ON' : '라이브 OFF'
+    toggle.setAttribute('aria-pressed',String(Boolean(state.share?.live)))
+    toggle.classList.toggle('active',Boolean(state.share?.live))
     const audioBtn = liveControls.querySelector('[data-action="toggle-share-audio"]')
     if (audioBtn) {
       audioBtn.textContent = !state.share?.audioActive
@@ -492,8 +521,8 @@ function updateStatusUi() {
   } else {
     if (fmtBadge) {
       fmtBadge.textContent = extActive
-        ? (state.extBridge?.isAd ? '광고 차단' : '확장 100% 크롭')
-        : (state.manualCropActive ? '고정 영역' : formatLabel())
+        ? (state.extBridge?.isAd ? '광고 차단' : (ep?.isLive ? '라이브 · 실시간 화면' : '일반 영상 · 플랫폼 우선'))
+        : (state.share?.live ? '실시간 화면' : state.manualCropActive ? '고정 영역' : formatLabel())
     }
     if (audioKindPill) {
       if (extActive) {
@@ -510,22 +539,23 @@ function updateStatusUi() {
     const clock = ep?.durationMs > 0
       ? `${formatClock(ep.positionMs)} / ${formatClock(ep.durationMs)}`
       : formatClock(ep?.positionMs || 0)
-    if (statPlay) statPlay.textContent = `${playGlyph} ${clock}`
+    if (statPlay) statPlay.textContent = `${playGlyph} ${ep?.isLive || state.share?.useElapsed ? '관찰 경과 ' : ''}${clock}`
     if (progressFill) {
       const pct = ep?.durationMs > 0 ? Math.min(100, Math.max(0, (ep.positionMs / ep.durationMs) * 100)) : 0
       progressFill.style.width = `${pct.toFixed(1)}%`
     }
     if (statLatency) statLatency.textContent = state.lastLatencyLabel || '준비됨'
-    const vt = state.lastVisualTick
+    const vt = extActive && !state.extBridge.isLive ? null : state.lastVisualTick
     if (statKf) {
       const mb = vt?.retainedImageBytes ? ` (${(vt.retainedImageBytes / (1024 * 1024)).toFixed(1)}MB)` : ''
       const beats = episode.beatLog.length ? ` · ${episode.beatLog.length}비트` : ''
-      statKf.textContent = `${vt?.keyframeCount ?? 0}장${mb}${beats} · ${episode.speechArchive.length}줄`
+      statKf.textContent = `${extActive ? state.extBridge.framesReceived || 0 : vt?.keyframeCount ?? 0}장${mb}${beats} · ${episode.speechArchive.length}줄`
     }
     const mot = vt?.motion
     const dimTag = vt?.cropWidth && vt?.cropHeight ? ` · ${vt.cropWidth}×${vt.cropHeight}` : ''
     if (statMotion) {
-      if (mot?.kind === 'cut') statMotion.textContent = `컷 전환${dimTag}`
+      if (extActive && !state.extBridge.isLive) statMotion.textContent = '요청 시 한 장'
+      else if (mot?.kind === 'cut') statMotion.textContent = `컷 전환${dimTag}`
       else if (mot?.kind === 'motion') statMotion.textContent = `움직임${dimTag}`
       else if (mot?.kind === 'still') statMotion.textContent = `정지${dimTag}`
       else if (vt?.sceneCut) statMotion.textContent = `컷 전환${dimTag}`
@@ -610,7 +640,8 @@ async function ensureLocalModel() {
 // ---------------------------------------------------------------------------
 async function runSensingTick({ forceOs = false } = {}) {
   const share = state.share
-  if (!share || share.tickBusy) return
+  if (!share || share.tickBusy || share.changingMode) return
+  const mode = share.mode
   share.tickBusy = true
   share.tickCount += 1
   const pollOsAndAudio = forceOs || share.tickCount % 3 === 1
@@ -638,8 +669,12 @@ async function runSensingTick({ forceOs = false } = {}) {
           }).catch(() => null)
         : Promise.resolve(null),
     ])
-    if (state.share !== share) return
-
+    if (state.share !== share || mode !== share.mode) return
+    if (share.live && visualTick?.windowLiveActive === false) {
+      await setWindowLive(share,false)
+      toast('창이 바뀌어 연속 화면 입력을 멈췄습니다.')
+      return
+    }
     if (visualTick) {
       if (visualTick.title && visualTick.title !== share.title) {
         share.title = visualTick.title
@@ -663,39 +698,53 @@ async function runSensingTick({ forceOs = false } = {}) {
     const nowMs = Date.now()
     let mediaSwitched = false
     if (mediaSnap) {
-      const syncRes = episode.syncMedia(mediaSnap, nowMs)
+      const stableId = mediaSnap.videoId || ''
+      const changed = (share.mediaId && stableId && share.mediaId !== stableId) ||
+        (share.mediaTitle && mediaSnap.title && share.mediaTitle !== mediaSnap.title && (!stableId || !share.mediaId))
+      if (changed) {
+        share.clock.reset()
+        if (share.live) await setWindowLive(share,false)
+      }
+      if (stableId || changed) share.mediaId = stableId
+      if (mediaSnap.title) share.mediaTitle=mediaSnap.title
+      const clock=share.clock.sample(mediaSnap,share.live)
+      share.useElapsed=clock.useElapsed
+      const syncRes = episode.syncMedia({...mediaSnap,isLive:share.live,
+        videoId:share.mediaId, positionMs:clock.positionMs, durationMs:clock.durationMs}, nowMs)
       if (syncRes.switched) {
         mediaSwitched = true
         // Barge-in #2: Media switch immediately stops TTS, aborts ANY in-flight generation, and clears KV media cache!
         stopSpeech()
-        void invoke('v2_cancel_brain', { requestId: null }).catch(() => {})
-        void invoke('v2_clear_media_cache').catch(() => {})
+
+    await invoke('agent_cancel',{requestId:null, reset:true}).catch(()=>{})
         if (mediaSnap.title) share.title = mediaSnap.title
         pushFeed('cut', `새 미디어 전환 → ${episode.current?.title || share.title}`)
       }
       // P2 temporal awareness: sync playback position & detect rewind/seek/resume into Rust keyframe + audio rings!
       if (episode.current) {
         const isPlaying = episode.current.playbackStatus !== 'paused' && episode.current.playbackStatus !== 'stopped'
-        void invoke('v2_sync_playback_clock', {
+        const syncedEpisode = episode.current
+        await invoke('v2_sync_playback_clock', {
           episodeId: episode.current.episodeId,
           positionMs: Number(episode.current.positionMs || 0),
           durationMs: Number(episode.current.durationMs || 0),
           isPlaying,
+          elapsedClock:share.useElapsed,
         })
           .then(res => {
+            if (episode.current !== syncedEpisode) return
             if (res?.jump === 'rewind' || res?.jump === 'seek_forward') {
               episode.notePlaybackJump(res.playbackGen, res.jump, Date.now())
               if (state.share?.audioActive) {
                 void invoke('app_audio_mark_seek', { token: state.share.token }).catch(() => {})
               }
-              void invoke('v2_abort_background').catch(() => {})
+              void invoke('agent_cancel',{requestId:null,reset:false}).catch(() => {})
               pushFeed('cut', `재생 시점 ${res.jump === 'rewind' ? '되감기' : '이동'} → ${formatClock(episode.current?.positionMs || 0)}`)
             } else {
-              if (res?.playbackGen) {
+              if (res?.playbackGen && !share.useElapsed) {
                 episode.playbackGen = res.playbackGen
               }
               if (res?.resumed) {
-                episode.notePlaybackResumed(Date.now())
                 if (state.share?.audioActive) {
                   void invoke('app_audio_mark_seek', { token: state.share.token }).catch(() => {})
                 }
@@ -706,8 +755,10 @@ async function runSensingTick({ forceOs = false } = {}) {
           .catch(() => {})
       }
     }
+    if (state.share !== share) return
+    if (share.useElapsed && episode.current) episode.current.positionMs = share.clock.tick(share.clock.playing)
     if (audioStatus) {
-      episode.ingestAudioStatus(audioStatus, nowMs)
+      episode.audioKind = audioStatus.kind || 'silent'
       if (share.audioActive && !share.audioUserMuted && !share.audioFallbackTried) {
         if (!audioStatus.active) {
           const errMsg = audioStatus.error ? ` (${String(audioStatus.error).slice(0, 48)})` : ''
@@ -753,18 +804,7 @@ async function runSensingTick({ forceOs = false } = {}) {
 
     updateStatusUi()
 
-    const userTyping = Boolean(($('#draft')?.value || '').trim())
-    const allowConcurrentObserve = canUseConcurrentObserve()
-    const canEmitSpeech = state.connected && !state.busy && !state.proactiveBusy && !state.speaking && !userTyping
-    const canObserve = state.connected && !state.beatBusy && (allowConcurrentObserve || (!state.busy && !state.proactiveBusy))
-
-    if (canEmitSpeech && state.settings.proactiveEnabled) {
-      void runAgentInterventionCheck(nowMs, userTyping, { allowConcurrentObserve })
-    } else if (canObserve && state.settings.beatObserverEnabled && episode.shouldObserveBeat(nowMs, { allowConcurrentObserve }).allow) {
-      void runBeatObserver(nowMs, { allowEmitSpeech: canEmitSpeech, allowConcurrentObserve })
-    } else if (!canObserve && state.settings.beatObserverEnabled) {
-      episode.noteDeferredObservation(state.busy ? 'in_answer_turn' : 'slot_busy', nowMs)
-    }
+    void scheduleObservation()
   } finally {
     share.tickBusy = false
   }
@@ -775,6 +815,11 @@ async function runExtensionBridgeTick() {
   if (!ext || !ext.connected || ext.tickBusy) return
   ext.tickBusy = true
   try {
+    if (!ext.isLive) {
+      if (!ext.isAd && ext.watchable) void scheduleObservation()
+      updateStatusUi()
+      return
+    }
     const visualTick = await invoke('v2_poll_visual_summary', {
       sincePreviewSeq: ext.lastPreviewSeq || 0,
       includePreview: state.monitorVisible,
@@ -802,19 +847,7 @@ async function runExtensionBridgeTick() {
     }
     updateStatusUi()
 
-    const userTyping = Boolean(($('#draft')?.value || '').trim())
-    const allowConcurrentObserve = canUseConcurrentObserve()
-    const canEmitSpeech = state.connected && !state.busy && !state.proactiveBusy && !state.speaking && !userTyping
-    const canObserve = state.connected && !state.beatBusy && (allowConcurrentObserve || (!state.busy && !state.proactiveBusy))
-    if (!ext.isAd && ext.watchable) {
-      if (canEmitSpeech && state.settings.proactiveEnabled) {
-        void runAgentInterventionCheck(nowMs, userTyping, { allowConcurrentObserve })
-      } else if (canObserve && state.settings.beatObserverEnabled && episode.shouldObserveBeat(nowMs, { allowConcurrentObserve }).allow) {
-        void runBeatObserver(nowMs, { allowEmitSpeech: canEmitSpeech, allowConcurrentObserve })
-      } else if (!canObserve && state.settings.beatObserverEnabled) {
-        episode.noteDeferredObservation(state.busy ? 'in_answer_turn' : 'slot_busy', nowMs)
-      }
-    }
+    if (!ext.isAd && ext.watchable) void scheduleObservation()
   } finally {
     ext.tickBusy = false
   }
@@ -837,29 +870,36 @@ async function handleWsIngestStatus(payload) {
         timer: setInterval(() => { void runExtensionBridgeTick() }, 900),
       }
       pushFeed('cut', `브라우저 확장 연결됨 (${payload.client || 'MV3'} · 100% <video> 크롭)`)
-      toast('브라우저 확장 연결됨 — OS 캡처·상시 Whisper를 끄고 직결 모드로 전환합니다.')
+      toast('플랫폼 직결 · 라이브는 실시간 화면, 일반 영상은 요청한 화면만 사용합니다.')
       if (!state.connected) void ensureLocalModel()
     } else {
       Object.assign(state.extBridge, payload)
     }
   } else if (state.extBridge) {
+    study?.detach()
     clearInterval(state.extBridge.timer)
     state.extBridge = null
+    episode.endShare()
+    stopSpeech()
+
+    await invoke('agent_cancel',{requestId:null, reset:true}).catch(()=>{})
     pushFeed('cut', '브라우저 확장 연결 종료 (OS 캡처 폴백 사용 가능)')
   }
   updateStatusUi()
 }
 
-function handleWsIngestMedia(payload) {
+async function handleWsIngestMedia(payload) {
   if (!payload) return
   if (state.extBridge) {
     state.extBridge.site = payload.site
     state.extBridge.url = payload.url
     state.extBridge.title = payload.title
+    state.extBridge.isLive = Boolean(payload.isLive)
     state.extBridge.isAd = Boolean(payload.isAd)
     state.extBridge.watchable = Boolean(payload.watchable)
   }
   if (payload.isAd || !payload.watchable) {
+    study?.detach()
     updateStatusUi()
     return
   }
@@ -876,17 +916,21 @@ function handleWsIngestMedia(payload) {
   }, nowMs)
   if (syncRes.switched) {
     stopSpeech()
-    void invoke('v2_cancel_brain', { requestId: null }).catch(() => {})
-    void invoke('v2_clear_media_cache').catch(() => {})
+
+    await invoke('agent_cancel',{requestId:null, reset:true}).catch(()=>{})
     pushFeed('cut', `확장 미디어 전환 → ${episode.current?.title || payload.title}`)
   }
   if (payload.jump === 'rewind' || payload.jump === 'seek_forward') {
     episode.notePlaybackJump(payload.playbackGen || 1, payload.jump, nowMs)
-    void invoke('v2_abort_background').catch(() => {})
+    void invoke('agent_cancel',{requestId:null,reset:false}).catch(() => {})
     pushFeed('cut', `확장 시점 ${payload.jump === 'rewind' ? '되감기' : '이동'} → ${formatClock(payload.positionMs || 0)}`)
   } else if (payload.resumed) {
-    episode.notePlaybackResumed(nowMs)
     pushFeed('cut', `재생 재개 → ${formatClock(payload.positionMs || 0)}`)
+  }
+  if (study) {
+    const active = !isRemoteEndpoint() && state.settings.beatObserverEnabled && state.connected
+    if (!active) study.detach()
+    else void study.update(payload, state, q=>submitChat(q), reportStudy)
   }
   updateStatusUi()
 }
@@ -925,124 +969,55 @@ function handleWsIngestVodIndex(payload) {
   }
 }
 
-async function runBeatObserver(nowMs = Date.now(), { allowEmitSpeech = true, allowConcurrentObserve = canUseConcurrentObserve() } = {}) {
-  if (!hasActiveVideoSource() || !state.connected || state.beatBusy) return
-  if (!allowConcurrentObserve && (state.busy || state.proactiveBusy)) {
-    episode.noteDeferredObservation(state.busy ? 'in_answer_turn' : 'slot_busy', nowMs)
-    return
-  }
-  if (state.extBridge?.connected && (state.extBridge.isAd || !state.extBridge.watchable)) return
-  const wantSpeak = Boolean(
-    allowEmitSpeech &&
-    state.settings.videoChatterEnabled &&
-    !state.busy &&
-    !state.speaking &&
-    !($('#draft')?.value || '').trim() &&
-    episode.evaluateProactiveTrigger(nowMs).allow
-  )
-  const req = episode.prepareBeatObservation(nowMs, { allowSpeak: wantSpeak })
-  if (!req) return
+async function scheduleObservation() {
+  if (!state.connected || state.beatBusy || !state.settings.beatObserverEnabled ||
+      (!canUseConcurrentObserve() && (state.busy || state.proactiveBusy))) return
+  const sample = episode.takeObservation()
+  if (!sample) return
   state.beatBusy = true
-  const reqId = crypto.randomUUID()
-  const startedAt = performance.now()
   try {
-    const res = await invoke('v2_observe_and_react', {
-      requestId: reqId,
-      windowLabel: req.windowLabel,
-      frozenBeatChunks: req.frozenBeatChunks?.length ? req.frozenBeatChunks : null,
-      stableTimelinePrefix: req.stableTimelinePrefix,
-      recentSpeechText: req.recentSpeechText,
-      allowSpeak: req.allowSpeak,
-      audioToken: state.share?.audioActive ? state.share.token : null,
-      sinceAudioMs: req.sinceAudioMs,
-      sinceFrameMs: req.sinceFrameMs,
-      allowConcurrentObserve,
-      mediaTurnId: reqId,
+    const result = await invoke('agent_observe', {
+      requestId: crypto.randomUUID(), scope: sample.scope, platform: sample.platform,
+      allowSuggestion: Boolean(state.settings.videoChatterEnabled && !state.busy),
     })
-    if (!res) {
-      if (req.allowSpeak) {
-        episode.markProactiveSilent({ nowMs: Date.now() })
-      }
-      return
+    if (!episode.commitObservation(sample,result)) return
+    const label = { live:'라이브', platform:'플랫폼', requested:'요청 화면', window:'요청한 창 화면',
+      window_info:'창 정보·전사', window_live:'창 라이브' }[result.input] || result.input
+    pushFeed('beat', label + ' · ' + result.summary,result.mediaPosMs??sample.positionMs)
+    if (result.memory) updateMemoryBanner(result.memory)
+    if (result.suggestion && sample.epoch===episode.epoch && state.settings.videoChatterEnabled &&
+        !state.busy && !state.proactiveBusy && !state.speaking && !$('#draft').value.trim() &&
+        Date.now()-episode.lastSpeech>20000 && Date.now()-episode.lastUserTurnAtMs>5000 &&
+        result.suggestion!==episode.lastRemark && !state.extBridge?.isAd) {
+      void considerRemark(sample,result)
     }
-    if (res.gapDetected) {
-      pushFeed('cut', '이전 미해석 구간 일부 프레임이 만료되어 누락(gap)으로 기록됨')
-    }
-    if (res.beat) {
-      const added = episode.ingestBeat(res.beat, {
-        mediaPosMs: res.mediaPosMs,
-        newestFrameMs: res.newestFrameMs,
-        frameIds: res.frameIds || [],
-        stateDelta: Array.isArray(res.stateDelta) ? res.stateDelta : [],
-        spanStartMs: res.spanStartMs || 0,
-        spanEndMs: res.spanEndMs || 0,
-        gapDetected: Boolean(res.gapDetected),
-        sentAtMs: res.sentAtMs || 0,
-        interpretedAtMs: res.interpretedAtMs || 0,
-        nowMs: Date.now(),
-      })
-      if (added) {
-        const cacheTag = Number.isFinite(res.promptCachedTokens) && res.promptCachedTokens > 0
-          ? ` [KV ${res.promptCachedTokens}]`
-          : ''
-        const gapTag = res.gapDetected ? ' [gap]' : ''
-        pushFeed('beat', `${req.windowLabel} ${res.beat}${cacheTag}${gapTag}`)
-      }
-    }
-
-    if (req.allowSpeak) {
-      const canEmitSpeak =
-        res.action === 'speak' &&
-        res.message &&
-        !state.busy &&
-        !($('#draft')?.value || '').trim() &&
-        !episode.isDuplicateDraft(res.message)
-
-      if (canEmitSpeak) {
-        episode.commitTurn('', res.message, {
-          isProactive: true,
-          newestFrameMs: res.newestFrameMs || 0,
-          newestAudioMs: res.newestAudioMs || 0,
-          mediaId: res.mediaId || null,
-          nowMs: Date.now(),
-        })
-        state.messages.push({ role: 'assistant', content: res.message, proactive: true })
-        const ms = Math.round(performance.now() - startedAt)
-        const kvNote = Number.isFinite(res.promptCachedTokens) && res.promptCachedTokens > 0
-          ? ` · 캐시 ${res.promptCachedTokens}`
-          : ''
-        state.lastLatencyLabel = `${(ms / 1000).toFixed(1)}s${kvNote}`
-        const tags = []
-        if (res.attachedCount > 0) {
-          const srcTag = state.extBridge?.connected ? '확장' : (state.manualCropActive ? '고정영역' : '화면')
-          tags.push(`${srcTag} ${res.attachedCount}컷`)
-        }
-        if (res.attachedAudio) tags.push(`원음 ${(res.audioDurationMs / 1000).toFixed(1)}초`)
-        if (Number.isFinite(res.promptCachedTokens) && res.promptCachedTokens > 0) {
-          tags.push(`캐시 ${res.promptCachedTokens}`)
-        }
-        addMessageNode('assistant', res.message, {
-          proactive: true,
-          meta: `${ms}ms${tags.length ? ' · ' + tags.join(' + ') : ''}`,
-        })
-        speakText(res.message)
-        void persistHistory()
-      } else {
-        episode.markProactiveSilent({
-          newestFrameMs: res.newestFrameMs || 0,
-          newestAudioMs: res.newestAudioMs || 0,
-          nowMs: Date.now(),
-        })
-      }
-    }
-    updateStatusUi()
   } catch (err) {
-    const msg = String(err || '')
-    if (msg && !msg.includes('__ABORTED__')) {
-      pushFeed('beat', `통합 관찰 보류: ${msg.slice(0, 64)}`)
-    }
+    if(!String(err).includes('__ABORTED__'))pushFeed('cut','관찰 지연 · '+String(err).slice(0,130))
+    if(episode.epoch===sample.epoch && episode.lastSample===sample) episode.lastSample={...sample,signature:'',frame:0}
   } finally {
-    state.beatBusy = false
+    state.beatBusy=false
+    updateStatusUi()
+  }
+}
+
+async function considerRemark(sample,result) {
+  state.proactiveBusy=true
+  try {
+    const message=await invoke('agent_react',{requestId:crypto.randomUUID(),summary:result.summary,suggestion:result.suggestion})
+    if (!message || sample.epoch!==episode.epoch || state.busy || state.speaking ||
+        $('#draft').value.trim() || !state.settings.videoChatterEnabled || state.extBridge?.isAd ||
+        sample.at<episode.lastUserTurnAtMs || episode.beatLog.at(-1)?.seq!==result.seq) return
+    episode.lastSpeech=Date.now()
+    episode.lastRemark=result.suggestion
+    state.messages.push({role:'assistant',content:message,proactive:true})
+    episode.commitTurn('',message)
+    addMessageNode('assistant',message,{proactive:true,meta:'함께 보기'})
+    speakText(message)
+    void persistHistory()
+  } catch (err) {
+    if (!String(err).includes('__ABORTED__')) pushFeed('cut','제안 처리 실패 · '+String(err).slice(0,100))
+  } finally {
+    state.proactiveBusy=false
   }
 }
 
@@ -1085,31 +1060,17 @@ async function runVerifyImagePipeline() {
   }
 }
 
-async function runAgentInterventionCheck(nowMs = Date.now(), userTyping = false, { allowConcurrentObserve = canUseConcurrentObserve() } = {}) {
-  if (!state.connected || state.busy || state.proactiveBusy || state.speaking || userTyping) return
-  if (!state.settings.proactiveEnabled) return
-  // When beatObserverEnabled is ON, video chatter is merged into the unified 16s `v2_observe_and_react`
-  // single call (cutting API calls & tokens by 65-75% and enabling Prompt Cache hits!).
-  const useStandaloneVideoChatter =
-    Boolean(state.settings.videoChatterEnabled) && !state.settings.beatObserverEnabled
-  const decision = episode.evaluateAgentIntervention({
-    nowMs,
-    userTyping,
-    videoChatterEnabled: useStandaloneVideoChatter,
-  })
-  if (decision.decision === 'propose_help' && decision.errorSignal) {
-    await runDesktopProposal(decision.errorSignal)
-  } else if (decision.decision === 'video_chatter' && hasActiveVideoSource()) {
-    await runProactiveCheck()
-  } else if (hasActiveVideoSource() && state.settings.beatObserverEnabled && !state.beatBusy && episode.shouldObserveBeat(nowMs, { allowConcurrentObserve }).allow) {
-    await runBeatObserver(nowMs, { allowEmitSpeech: true, allowConcurrentObserve })
-  }
+async function runAgentInterventionCheck(nowMs, userTyping) {
+  if (!state.connected || state.busy || state.proactiveBusy || state.speaking || userTyping || !state.settings.proactiveEnabled) return
+  const decision = episode.policy.evaluate({nowMs,userTyping,inAnswerTurn:state.busy,
+    lastUserTurnAtMs:episode.lastUserTurnAtMs,videoChatterEnabled:false})
+  if(decision.decision==='propose_help' && decision.errorSignal) await runDesktopProposal(decision.errorSignal)
 }
 
 async function runDesktopProposal(errorSignal) {
   if (!state.desktopWork?.target || state.busy || state.proactiveBusy || !state.connected) return
-  const req = episode.prepareDesktopProposalTurn(errorSignal, Date.now())
-  if (!req) return
+  const req = {targetHwnd:state.desktopWork.target.hwnd,errorFingerprint:errorSignal.fingerprint,
+    messages:[{role:'user',content:'허용된 작업 창에서 반복된 오류를 설명하고 도움을 제안해라. 직접 실행하지 마라. 관찰 자료: '+errorSignal.summary}]}
   state.proactiveBusy = true
   const reqId = crypto.randomUUID()
   const startedAt = performance.now()
@@ -1125,10 +1086,7 @@ async function runDesktopProposal(errorSignal) {
 
     // Mark notified AFTER proposal actually succeeds so aborted/failed calls don't drop the error forever!
     episode.policy.markErrorNotified(errorSignal.fingerprint, Date.now())
-    episode.memory.recordAssistantRemark(reply.message, {
-      wallMs: Date.now(),
-      kind: 'desktop_proposal',
-    })
+    episode.commitTurn('',reply.message)
     state.messages.push({ role: 'assistant', content: reply.message, proactive: true })
     const ms = Math.round(performance.now() - startedAt)
     const { body } = addMessageNode('assistant', reply.message, {
@@ -1217,78 +1175,6 @@ async function stopDesktopWorkObserver() {
   updateStatusUi()
 }
 
-async function runProactiveCheck() {
-  if (!state.share || state.busy || state.proactiveBusy || !state.connected) return
-  const req = episode.prepareProactiveTurn(Date.now())
-  if (!req) return
-  state.proactiveBusy = true
-  const reqId = crypto.randomUUID()
-  const startedAt = performance.now()
-  try {
-    const reply = await invoke('v2_proactive_check', {
-      requestId: reqId,
-      messages: req.messages,
-      dynamicSystemSuffix: req.dynamicSystemSuffix || null,
-      attachFrame: req.attachFrame,
-      sinceFrameMs: req.sinceFrameMs,
-      audioToken: state.share?.audioActive ? state.share.token : null,
-      attachAudio: req.attachAudio,
-      sinceAudioMs: req.sinceAudioMs,
-      mediaTurnId: reqId,
-    })
-    if (!reply || reply.action !== 'speak' || !reply.message) {
-      episode.markProactiveSilent({
-        newestFrameMs: reply?.newestFrameMs || 0,
-        newestAudioMs: reply?.newestAudioMs || 0,
-        nowMs: Date.now(),
-      })
-      return
-    }
-    if (state.busy || ($('#draft')?.value || '').trim()) return
-    if (episode.isDuplicateDraft(reply.message)) {
-      episode.markProactiveSilent({
-        newestFrameMs: reply.newestFrameMs || 0,
-        newestAudioMs: reply.newestAudioMs || 0,
-        nowMs: Date.now(),
-      })
-      return
-    }
-
-    episode.commitTurn('', reply.message, {
-      isProactive: true,
-      newestFrameMs: reply.newestFrameMs || 0,
-      newestAudioMs: reply.newestAudioMs || 0,
-      mediaId: reply.mediaId || null,
-      nowMs: Date.now(),
-    })
-    state.messages.push({ role: 'assistant', content: reply.message, proactive: true })
-    const ms = Math.round(performance.now() - startedAt)
-    const kvNote = Number.isFinite(reply.promptCachedTokens) && reply.promptCachedTokens > 0
-      ? ` · KV ${reply.promptCachedTokens}`
-      : ''
-    state.lastLatencyLabel = `${(ms / 1000).toFixed(1)}s${kvNote}`
-    const tags = []
-    if (reply.attachedCount > 0) tags.push(`${state.manualCropActive ? '고정영역' : '화면'} ${reply.attachedCount}컷`)
-    if (reply.attachedAudio) tags.push(`원음 ${(reply.audioDurationMs / 1000).toFixed(1)}초`)
-    if (Number.isFinite(reply.promptCachedTokens) && reply.promptCachedTokens > 0) {
-      tags.push(`KV ${reply.promptCachedTokens}`)
-    }
-    addMessageNode('assistant', reply.message, {
-      proactive: true,
-      meta: `${ms}ms${tags.length ? ' · ' + tags.join(' + ') : ''}`,
-    })
-    updateStatusUi()
-    speakText(reply.message)
-    void persistHistory()
-  } catch (err) {
-    const msg = String(err || '')
-    if (msg && !msg.includes('__ABORTED__')) {
-      pushFeed('cut', `먼저 말하기 지연: ${msg.slice(0, 72)}`)
-    }
-  } finally {
-    state.proactiveBusy = false
-  }
-}
 
 async function switchShareAudioToSystem(share, reason) {
   if (!share || state.share !== share || share.audioUserMuted || share.audioFallbackTried) return
@@ -1320,6 +1206,32 @@ async function switchShareAudioToSystem(share, reason) {
     updateStatusUi()
     toast('PC 소리 자동 전환 실패: ' + String(err).slice(0, 72))
   }
+}
+
+async function setWindowLive(share,enabled) {
+  if (!share || state.share!==share || state.extBridge?.connected || share.changingMode) return
+  share.changingMode=true
+  share.mode++
+  try {
+    await invoke('agent_cancel',{requestId:null,reset:true})
+    if (state.share!==share) return
+    await invoke('set_window_live',{window:share.window,pid:share.pid,enabled})
+  } finally { share.changingMode=false }
+  if (state.share!==share) return
+  share.live=enabled
+  share.useElapsed=enabled || !share.clock.hasTimeline
+  share.lastPreviewSeq=0
+  state.lastVisualTick=null
+  if (episode.current) {
+    episode.current.isLive=enabled
+    episode.current.durationMs=share.useElapsed ? 0 : share.clock.duration
+    episode.current.positionMs=share.useElapsed ? share.clock.tick(share.clock.playing) : share.clock.position
+    episode.notePlaybackJump(episode.playbackGen+1)
+  }
+  $('#live-preview-img').hidden=true
+  $('#preview-placeholder').hidden=false
+  pushFeed('cut',enabled?'창 라이브 · 실시간 화면 입력 시작':'창 · 연속 화면 입력 중단')
+  updateStatusUi()
 }
 
 async function startWindowShare(source) {
@@ -1362,14 +1274,15 @@ async function startWindowShare(source) {
     }
   }
   await invoke('desktop_set_video_window', { window: source.window }).catch(() => {})
-  await invoke('v2_start_visual_stream', {
+  await invoke('bind_window_source', {
     window: source.window,
     pid: source.pid,
-  }).catch(err => toast('5 FPS 시각 스레드 시작 실패: ' + String(err).slice(0, 80)))
+  }).catch(err => toast('공유 창 연결 실패: ' + String(err).slice(0, 80)))
 
   episode.syncMedia({ title: source.title, playbackStatus: 'playing' }, Date.now())
   state.share = {
     token,
+    live:false, mode:0, changingMode:false, useElapsed:true, clock:new WindowClock(), mediaId:'', mediaTitle:'',
     window: source.window,
     pid: source.pid,
     title: source.title,
@@ -1387,7 +1300,12 @@ async function startWindowShare(source) {
   state.manualCropActive = false
   state.selectingCrop = false
   state.cropDrag = null
-  pushFeed('cut', `전체 창 100%(1024px 3컷 · 1 FPS) + 네이티브 원음 공유 시작 · ${source.title}`)
+  state.share.clock.tick(true)
+  if (source.live) {
+    try { await setWindowLive(state.share,true) }
+    catch (e) { toast('라이브 시작 실패 · ' + String(e)); updateStatusUi(); return }
+  }
+  else pushFeed('cut', `창 정보 · 원본은 요청할 때만 확인 · ${source.title}`)
   updateStatusUi()
   setTimeout(() => { void runSensingTick({ forceOs: true }) }, 260)
   if (!state.connected) void ensureLocalModel()
@@ -1405,8 +1323,8 @@ async function stopWindowShare({ keepVisualReset = true } = {}) {
   state.cropDrag = null
   episode.endShare()
   stopSpeech()
-  await invoke('v2_cancel_brain', { requestId: null }).catch(() => {})
-  await invoke('v2_clear_media_cache').catch(() => {})
+
+    await invoke('agent_cancel',{requestId:null, reset:true}).catch(()=>{})
   await invoke('v2_stop_visual_stream').catch(() => {})
   await invoke('desktop_set_video_window', { window: null }).catch(() => {})
   await invoke('stop_app_audio', { token: share.token }).catch(() => {})
@@ -1429,9 +1347,9 @@ async function submitChat(overrideText = null) {
   stopSpeech()
   // Barge-in #1: If AI is still streaming a previous reply (or proactive check), abort it IMMEDIATELY and take the new question!
   if (state.busy && state.requestId) {
-    await invoke('v2_cancel_brain', { requestId: state.requestId }).catch(() => {})
-  } else {
-    void invoke('v2_abort_background').catch(() => {})
+    await invoke('agent_cancel', { requestId: state.requestId, reset:false }).catch(() => {})
+  } else if (!canUseConcurrentObserve()) {
+    await invoke('agent_cancel',{requestId:null,reset:false}).catch(() => {})
   }
 
   if (overrideText === null && input) {
@@ -1447,53 +1365,25 @@ async function submitChat(overrideText = null) {
   state.busy = true
   state.requestId = reqId
   state.lastFinishedMeta = null
-  episode.beginAnswerTurn()
   updateStatusUi()
 
   state.messages.push({ role: 'user', content: text })
   addMessageNode('user', text)
   const { bubble, body } = addMessageNode('assistant', '', { streaming: true })
 
-  const turn = (hasActiveVideoSource() || state.desktopWork)
-    ? episode.prepareUserTurn(text, Date.now(), { requestId: reqId })
-    : {
-        messages: state.messages.slice(state.toneFloorIndex).slice(-10).map(m => ({ role: m.role, content: m.content })),
-        dynamicSystemSuffix: '',
-        frozenBeatChunks: [],
-        cleanUserUtterance: text,
-        intentKind: 'live_chat',
-        targetSource: 'none',
-        targetDesktopHwnd: 0,
-        suggestedAction: null,
-        attachFrame: false,
-        attachPair: false,
-        hdDetail: false,
-        attachAudio: false,
-        sinceFrameMs: 0,
-        sinceAudioMs: 0,
-        usedArchive: false,
-      }
+  const turn = episode.prepareRuntimeTurn(text, state.messages.slice(state.toneFloorIndex, -1))
 
   const startedAt = performance.now()
   try {
-    const res = await invoke('v2_chat_stream', {
-      requestId: reqId,
-      messages: turn.messages,
-      dynamicSystemSuffix: turn.dynamicSystemSuffix || null,
-      frozenBeatChunks: turn.frozenBeatChunks?.length ? turn.frozenBeatChunks : null,
-      intentKind: turn.intentKind || null,
-      targetDesktopHwnd: turn.targetDesktopHwnd || null,
-      attachFrame: turn.attachFrame,
-      sinceFrameMs: turn.sinceFrameMs,
-      attachPair: turn.attachPair,
-      hdDetail: turn.hdDetail,
-      extraImageUrl: extraImage,
-      audioToken: state.share?.audioActive ? state.share.token : null,
-      attachAudio: turn.attachAudio,
-      sinceAudioMs: turn.sinceAudioMs,
-      mediaTurnId: reqId,
+    await memoryWrites
+    const res = await invoke('agent_reply', {
+      requestId:reqId, scope:turn.scope, history:turn.history, platform:turn.platform,
+      work:turn.work, text:turn.cleanUserUtterance, attachment:extraImage,
+      audioToken:state.share?.audioActive ? state.share.token : null,
     })
+    state.lastFinishedMeta = res
     if (state.requestId !== reqId) return
+    if (turn.scope.episode !== episode.runtimeScope().episode || turn.scope.generation !== episode.playbackGen) throw Error('__ABORTED__')
     delete bubble.dataset.waiting
     const replyText = typeof res === 'string' ? res : res?.reply
     const fin = (res && typeof res === 'object') ? res : state.lastFinishedMeta
@@ -1507,13 +1397,8 @@ async function submitChat(overrideText = null) {
     const visParts = []
     if (extraImage) {
       visParts.push('첨부 이미지')
-    } else if (turn.targetSource === 'desktop') {
-      visParts.push(fin?.attachedCount > 0 ? '작업창 점검(1280px)' : '작업창 UIA')
     } else if (fin?.attachedCount > 0) {
-      const label = turn.intentKind === 'compare_past_current'
-        ? '과거+현재 비교'
-        : (turn.hdDetail ? 'HD' : (state.manualCropActive ? '고정영역' : '화면'))
-      visParts.push(`${label} ${fin.attachedCount}컷`)
+      visParts.push(`도구 화면 ${fin.attachedCount}컷`)
     } else if (String(fin?.evidenceStatus || '').startsWith('not_found')) {
       visParts.push('과거 화면 근거 없음')
     }
@@ -1521,9 +1406,13 @@ async function submitChat(overrideText = null) {
       visParts.push(`원음 ${(fin.audioDurationMs / 1000).toFixed(1)}초`)
     }
     if (Array.isArray(fin?.toolsUsed) && fin.toolsUsed.length) {
-      visParts.push(`도구 ${fin.toolsUsed.join(',')}`)
+      const failed = fin.toolSteps?.some(step => step.error)
+      visParts.push(`도구${failed ? ' 오류' : ''} ${fin.toolsUsed.join(', ')}`)
+    } else {
+      visParts.push('도구 미사용')
     }
-    // Persist executed tool steps into EventLedger Layer 2 Task Memory (`REQ-MEM-02` / `REQ-ACT-02`)
+    // Keep the image reference and explicitly mark the model's interpretation.
+    episode.rememberInspection(fin?.toolSteps, finalText)
     if (Array.isArray(fin?.toolSteps) && fin.toolSteps.length) {
       for (const st of fin.toolSteps) {
         episode.recordToolOutcome({
@@ -1540,17 +1429,14 @@ async function submitChat(overrideText = null) {
     if (Number.isFinite(fin?.promptCachedTokens) && fin.promptCachedTokens > 0) {
       visParts.push(`KV ${fin.promptCachedTokens}`)
     }
-    if (turn.usedArchive) {
-      visParts.push('과거기억')
-    }
+    if (fin?.inputMode) visParts.push(fin.inputMode)
     const visLabel = visParts.length ? ` · ${visParts.join(' + ')}` : ' · 텍스트 대화'
     const meta = document.createElement('span')
     meta.className = 'msg-meta'
     meta.textContent = `${displayModel()} · ${ms}ms${visLabel}`
     body.append(meta)
 
-    // P1-4/P1-5: Render an explicit Approval Card from either native `propose_desktop_action` tool
-    // OR explicit user fix intent — NEVER auto-execute without user confirmation!
+    // Only a validated proposal can create an approval card. Text itself has no authority.
     const actionCandidate = fin?.proposedAction
       ? {
           kind: fin.proposedAction.kind,
@@ -1559,7 +1445,7 @@ async function submitChat(overrideText = null) {
           label: fin.proposedAction.label,
           args: { controlId: fin.proposedAction.controlId || null },
         }
-      : turn.suggestedAction
+      : null
     if (actionCandidate) {
       renderActionApprovalCard(body, actionCandidate)
     }
@@ -1576,6 +1462,7 @@ async function submitChat(overrideText = null) {
     state.messages.push({ role: 'assistant', content: finalText })
     speakText(finalText)
     void persistHistory()
+    return fin
   } catch (err) {
     delete bubble.dataset.waiting
     const msg = String(err)
@@ -1600,7 +1487,6 @@ async function submitChat(overrideText = null) {
     bubble.style.color = 'var(--danger)'
   } finally {
     if (state.requestId === reqId) {
-      episode.endAnswerTurn()
       state.busy = false
       state.requestId = null
       state.pendingBubble = null
@@ -1712,7 +1598,7 @@ async function openShareModal() {
   $('#overlay').innerHTML =
     '<div class="backdrop"><section class="modal-card" role="dialog" aria-label="화면 공유">' +
     '<header class="modal-head"><strong>함께 볼 창 선택</strong><button class="close-btn" data-action="close">×</button></header>' +
-    `<div class="modal-body"><p class="hint">기본은 전체 창 100%(1024px 3컷 · 1 FPS)과 앱 원음(Gemma 4 E4B 직결) + 직전 맥락/과거기억 Whisper 아카이브를 연결하며, 필요 시 '영역 지정'으로 영상 플레이어만 1회 고정할 수 있습니다.</p>${rows}</div>` +
+    `<div class="modal-body"><p class="hint">일반 창은 요청할 때만 화면을 확인합니다. 생방송을 연속으로 보려면 아래 옵션을 켜세요. Chrome 확장 연결 시에는 플레이어의 라이브 표시를 따릅니다.</p><label class="checkline"><input type="checkbox" id="share-as-live">이 창의 생방송 화면을 연속 관찰</label>${rows}</div>` +
     '<div class="modal-actions"><button class="btn" data-action="refresh-share">새로고침</button><button class="btn primary" data-action="confirm-share">공유 시작</button></div>' +
     '</section></div>'
 }
@@ -1835,10 +1721,10 @@ async function openSettingsModal() {
     `<option value="local_lazy"${s.asrFallbackMode === 'local_lazy' ? ' selected' : ''}>로컬 Whisper 지연 로드 (필요 시 로드 · 유휴 자동 해제)</option>` +
     `<option value="off"${s.asrFallbackMode === 'off' ? ' selected' : ''}>사용 안 함 (자막·화면만 사용)</option>` +
     `</select></label>` +
-    `<label class="checkline"><input type="checkbox" id="set-beat-observer"${s.beatObserverEnabled !== false ? ' checked' : ''}>통합 시청 타임라인·반응 켜기 (16초 1회 통합 호출 · 프롬프트 캐시 최적화)</label>` +
+    `<label class="checkline"><input type="checkbox" id="set-beat-observer"${s.beatObserverEnabled !== false ? ' checked' : ''}>관찰 켜기 (라이브 화면 · 일반 영상의 플랫폼 정보)</label>` +
     `<label class="checkline"><input type="checkbox" id="set-proactive"${s.proactiveEnabled ? ' checked' : ''}>허용된 작업 창 오류 1회 도움 제안 켜기 (기본 침묵 정책)</label>` +
     `<label class="checkline"><input type="checkbox" id="set-video-chatter"${s.videoChatterEnabled ? ' checked' : ''}>영상 같이 보기 수다 모드 켜기 (선택 · 기본 OFF)</label>` +
-    `<label class="checkline"><input type="checkbox" id="set-audit-replay"${s.auditReplayEnabled ? ' checked' : ''}>리플레이 감사 번들 저장 (logs/replay/ · 전달된 JPEG·요청 확인용)</label>` +
+    `<label class="checkline"><input type="checkbox" id="set-audit-replay"${s.auditReplayEnabled ? ' checked' : ''}>이미지 진단 시 리플레이 번들 저장 (일반 대화는 성능 수치만 기록)</label>` +
     `<label class="checkline"><input type="checkbox" id="set-voice"${s.voiceEnabled ? ' checked' : ''}>로컬 한국어 TTS 음성 출력 켜기</label>` +
     `<label class="field">고정 사용자 메모 (최대 5줄)<textarea id="set-profile" rows="3">${escapeHtml((s.userProfile || []).join('\n'))}</textarea></label>` +
     '</div>' +
@@ -1907,8 +1793,12 @@ document.addEventListener('click', async e => {
   }
   if (btn.id === 'memory-delete-btn') {
     try {
-      await invoke('memory_delete_session', { sessionId: episode.ledger.sessionId })
-      episode.ledger.reset()
+
+    await invoke('agent_cancel',{requestId:null, reset:true}).catch(()=>{})
+      const removedSession = episode.ledger.sessionId
+      episode.resetAll()
+      await memoryWrites
+      await invoke('memory_delete_session', { sessionId: removedSession })
       updateMemoryBanner({ eventCount: 0, stateEntryCount: 0, degradedRamOnly: false }, null)
       toast('현재 기억 세션을 삭제했습니다.')
     } catch (err) {
@@ -1942,7 +1832,7 @@ document.addEventListener('click', async e => {
   if (btn.dataset.action === 'abort-chat') {
     stopSpeech()
     if (state.busy && state.requestId) {
-      void invoke('v2_cancel_brain', { requestId: state.requestId }).catch(() => {})
+      void invoke('agent_cancel', { requestId: state.requestId, reset:false }).catch(() => {})
     }
     return
   }
@@ -2019,12 +1909,17 @@ document.addEventListener('click', async e => {
     const picked = document.querySelector('input[name="share-win"]:checked')
     if (!picked) { toast('공유할 창을 선택해 주세요.'); return }
     const source = {
+      live: Boolean($('#share-as-live')?.checked),
       window: Number(picked.dataset.window),
       pid: Number(picked.dataset.pid),
       title: picked.dataset.title || '',
     }
     closeOverlay()
     await startWindowShare(source)
+    return
+  }
+  if (action === 'toggle-window-live' && state.share) {
+    try { await setWindowLive(state.share,!state.share.live) } catch (e) { toast(String(e)) }
     return
   }
   if (action === 'verify-image-pipeline') {
@@ -2047,7 +1942,7 @@ document.addEventListener('click', async e => {
     if (state.manualCropActive) {
       await invoke('v2_set_manual_crop', { x0: null, y0: null, x1: null, y1: null }).catch(() => {})
       state.manualCropActive = false
-      pushFeed('cut', '수동 영역 해제 → 전체 창 100%(1024px 3컷) 복귀')
+      pushFeed('cut', '수동 영역 해제 → 전체 창 확인')
       toast('전체 창 100%로 복귀했습니다.')
       void runSensingTick({ forceOs: false })
       updateStatusUi()
@@ -2094,7 +1989,7 @@ document.addEventListener('click', async e => {
     state.messages = []
     state.toneFloorIndex = 0
     episode.resetAll()
-    void invoke('v2_clear_media_cache').catch(() => {})
+    await invoke('agent_cancel',{requestId:null, reset:true}).catch(()=>{})
     renderAllMessages()
     await persistHistory()
     closeOverlay()
@@ -2163,12 +2058,12 @@ document.addEventListener('click', async e => {
         next.personaId !== state.settings.personaId ||
         next.companionTone !== state.settings.companionTone
       state.settings = await invoke('save_settings', { settings: next })
-      syncNativeAudioCapability()
+
       if (personaChanged) {
         // Clear old persona/tone momentum from dialogue history so switches take effect cleanly on the very next turn!
         episode.resetDialogueHistory()
         state.toneFloorIndex = state.messages.length
-        void invoke('v2_clear_media_cache').catch(() => {})
+    await invoke('agent_cancel',{requestId:null, reset:true}).catch(()=>{})
       }
       closeOverlay()
       updateStatusUi()
@@ -2202,8 +2097,8 @@ document.addEventListener('input', e => {
     autoResizeDraft()
     if (e.target.value.trim()) {
       stopSpeech()
-      if (state.proactiveBusy) {
-        void invoke('v2_abort_background').catch(() => {})
+      if (state.proactiveBusy && !canUseConcurrentObserve()) {
+        void invoke('agent_cancel',{requestId:null,reset:false}).catch(() => {})
       }
     }
   }
@@ -2241,7 +2136,7 @@ document.addEventListener('keydown', e => {
     }
     stopSpeech()
     if (state.busy && state.requestId) {
-      void invoke('v2_cancel_brain', { requestId: state.requestId }).catch(() => {})
+      void invoke('agent_cancel', { requestId: state.requestId, reset:false }).catch(() => {})
     }
     closeOverlay()
   }
@@ -2351,13 +2246,13 @@ async function init() {
   await profilePhoto.load().catch(() => {})
   episode.ledger.setPersistenceHooks({
     onEvent: record => {
-      void invoke('memory_append_event', { record }).catch(() => {})
+      queueMemory('memory_append_event', { record })
     },
     onSupersede: (targetEventId, supersededBy) => {
-      void invoke('memory_mark_superseded', { targetEventId, supersededBy }).catch(() => {})
+      queueMemory('memory_mark_superseded', { targetEventId, supersededBy })
     },
     onStateCard: card => {
-      void invoke('memory_save_state_card', { card }).catch(() => {})
+      queueMemory('memory_save_state_card', { card })
     },
   })
   const restoredMem = await invoke('memory_restore_latest').catch(() => null)
@@ -2371,11 +2266,19 @@ async function init() {
   }
 
   state.settings = await invoke('get_settings')
-  syncNativeAudioCapability()
+  if (await invoke('watch_study',{data:null})) {
+    study = new WatchStudy()
+    reportStudy({stage:'ready'})
+    toast('장기 관찰 모드 · Chrome 확장에서 유튜브 탭을 연결하면 시작합니다.')
+  }
+
   state.messages = await invoke('load_chat_history').catch(() => [])
   renderAllMessages()
   renderFeed()
 
+  await listen('agent-tool', ({ payload }) => {
+    if (payload.requestId === state.requestId) pushFeed('cut', '도구 실행 · ' + payload.tool)
+  })
   await listen('chat-delta', ({ payload }) => {
     if (payload.requestId !== state.requestId || !state.pendingBubble) return
     if (state.pendingBubble.dataset.waiting) {
@@ -2410,6 +2313,10 @@ async function init() {
   void refreshDiagnostics()
   diagTimer = setInterval(() => { void refreshDiagnostics() }, 30000)
   void ensureLocalModel()
+  if (import.meta.env.VITE_AIRI_BENCHMARK === '1') {
+    const { exercise } = await import('./runtime-benchmark.mjs')
+    await exercise({ invoke, state, episode, flush: () => memoryWrites })
+  }
 }
 
 window.addEventListener('beforeunload', () => {

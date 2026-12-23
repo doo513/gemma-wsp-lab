@@ -1,0 +1,462 @@
+{
+  "tested": "2026-12-23",
+  "release": "0.2.0",
+  "device": "RTX 4060 Laptop GPU 8 GB",
+  "model": "Gemma 4 E4B Q4_K_M + BF16 mmproj",
+  "notes": "Windows Tauri WebView benchmark profile / YouTube browser adapter; no cookies, raw input frames, audio, or page transcripts here. Time offsets relative to first player sample. See windows-youtube.ko.md.",
+  "trials": {
+    "live": {
+      "source": "https://www.youtube.com/watch?v=aZyD6EPl6KU",
+      "live": true,
+      "playbackMs": 22144,
+      "runMs": 23912,
+      "platformPackets": 8,
+      "withCaption": 0,
+      "framesReceived": 8,
+      "framesBeforeDemand": null,
+      "requestCount": 0,
+      "framesDuringResponse": 6,
+      "observationsOverlappingResponse": 3,
+      "frames": [
+        {
+          "offset": 42,
+          "playheadMs": null,
+          "width": 872,
+          "height": 490,
+          "busy": false,
+          "byRequest": false
+        },
+        {
+          "offset": 3080,
+          "playheadMs": null,
+          "width": 872,
+          "height": 490,
+          "busy": false,
+          "byRequest": false
+        },
+        {
+          "offset": 6568,
+          "playheadMs": null,
+          "width": 872,
+          "height": 490,
+          "busy": true,
+          "byRequest": false
+        },
+        {
+          "offset": 9459,
+          "playheadMs": null,
+          "width": 872,
+          "height": 490,
+          "busy": true,
+          "byRequest": false
+        },
+        {
+          "offset": 12812,
+          "playheadMs": null,
+          "width": 872,
+          "height": 490,
+          "busy": true,
+          "byRequest": false
+        },
+        {
+          "offset": 15808,
+          "playheadMs": null,
+          "width": 872,
+          "height": 490,
+          "busy": true,
+          "byRequest": false
+        },
+        {
+          "offset": 18673,
+          "playheadMs": null,
+          "width": 872,
+          "height": 490,
+          "busy": true,
+          "byRequest": false
+        },
+        {
+          "offset": 22012,
+          "playheadMs": null,
+          "width": 872,
+          "height": 490,
+          "busy": true,
+          "byRequest": false
+        }
+      ],
+      "observations": [
+        {
+          "offsetMs": 319,
+          "cached": 0,
+          "calls": 1,
+          "elapsedMs": 3227,
+          "event": 3,
+          "frameIds": [
+            1
+          ],
+          "input": "live",
+          "lane": 1,
+          "mediaPosMs": 39,
+          "ocrChars": 130,
+          "tokens": 497
+        },
+        {
+          "offsetMs": 3913,
+          "cached": 141,
+          "calls": 1,
+          "elapsedMs": 3807,
+          "event": 5,
+          "frameIds": [
+            2
+          ],
+          "input": "live",
+          "lane": 1,
+          "mediaPosMs": 3072,
+          "ocrChars": 99,
+          "tokens": 473
+        },
+        {
+          "offsetMs": 10215,
+          "cached": 141,
+          "calls": 1,
+          "elapsedMs": 3331,
+          "event": 7,
+          "frameIds": [
+            4
+          ],
+          "input": "live",
+          "lane": 1,
+          "mediaPosMs": 9455,
+          "ocrChars": 110,
+          "tokens": 479
+        },
+        {
+          "offsetMs": 16513,
+          "cached": 141,
+          "calls": 1,
+          "elapsedMs": 4153,
+          "event": 9,
+          "frameIds": [
+            6
+          ],
+          "input": "live",
+          "lane": 1,
+          "mediaPosMs": 15802,
+          "ocrChars": 104,
+          "tokens": 468
+        }
+      ],
+      "answers": [
+        {
+          "case": "scene",
+          "prompt": "방금 관찰한 뉴스 화면의 주요 내용과 보이는 글자를 설명해 줘.",
+          "offsetMs": 3625,
+          "elapsedMs": 3411,
+          "firstTextMs": 1543,
+          "images": 0,
+          "readSeq": 3,
+          "promptTokens": 1017,
+          "cached": 0,
+          "tools": [],
+          "errors": [],
+          "frameIds": [],
+          "failed": false
+        },
+        {
+          "case": "detail",
+          "prompt": "원본 화면을 확대해서 현재 방송 자막을 직접 읽어 줘.",
+          "offsetMs": 7762,
+          "elapsedMs": 6167,
+          "firstTextMs": 1574,
+          "images": 1,
+          "readSeq": 5,
+          "promptTokens": 2629,
+          "cached": 1960,
+          "tools": [
+            "zoom_current_frame"
+          ],
+          "errors": [],
+          "frameIds": [
+            3
+          ],
+          "failed": false
+        },
+        {
+          "case": "change",
+          "prompt": "첫 관찰과 최신 관찰의 내용을 시간순으로 비교해 줘.",
+          "offsetMs": 13933,
+          "elapsedMs": 4430,
+          "firstTextMs": 615,
+          "images": 0,
+          "readSeq": 7,
+          "promptTokens": 1371,
+          "cached": 818,
+          "tools": [],
+          "errors": [],
+          "frameIds": [],
+          "failed": false
+        },
+        {
+          "case": "past",
+          "prompt": "영상의 0초 시점의 저장된 프레임을 직접 열어서 보이는 정보를 확인해 줘.",
+          "offsetMs": 18366,
+          "elapsedMs": 5539,
+          "firstTextMs": 2255,
+          "images": 1,
+          "readSeq": 8,
+          "promptTokens": 3374,
+          "cached": 2540,
+          "tools": [
+            "inspect_past_frames"
+          ],
+          "errors": [],
+          "frameIds": [],
+          "failed": false
+        },
+        {
+          "case": "remember",
+          "prompt": "직전에 같이 보던 영상에서 무엇을 봤는지 저장된 관찰 기록을 조회해서 시각과 함께 알려줘.",
+          "offsetMs": 36192,
+          "elapsedMs": 9287,
+          "firstTextMs": 2574,
+          "images": 0,
+          "readSeq": 1,
+          "promptTokens": 2946,
+          "cached": 1296,
+          "tools": [
+            "query_memory"
+          ],
+          "errors": [],
+          "frameIds": [],
+          "failed": false
+        }
+      ],
+      "restart": {
+        "status": "restored",
+        "events": 7,
+        "tasks": 2,
+        "ramOnly": false
+      }
+    },
+    "vod": {
+      "source": "https://www.youtube.com/watch?v=zIrc8TlOmJM",
+      "live": false,
+      "playbackMs": 18812,
+      "runMs": 19418,
+      "platformPackets": 16,
+      "withCaption": 0,
+      "framesReceived": 1,
+      "framesBeforeDemand": 0,
+      "requestCount": 1,
+      "framesDuringResponse": 1,
+      "observationsOverlappingResponse": 0,
+      "frames": [
+        {
+          "offset": 11649,
+          "playheadMs": 349358,
+          "width": 872,
+          "height": 490,
+          "busy": true,
+          "byRequest": true
+        }
+      ],
+      "observations": [
+        {
+          "offsetMs": 1685,
+          "cached": 0,
+          "calls": 1,
+          "elapsedMs": 4068,
+          "event": 3,
+          "frameIds": [],
+          "input": "platform",
+          "lane": 1,
+          "mediaPosMs": 339444,
+          "ocrChars": 0,
+          "tokens": 286
+        }
+      ],
+      "answers": [
+        {
+          "case": "platform",
+          "prompt": "이미지는 열지 말고, 지금 보고 있는 영상의 제목과 채널, 재생 시각을 알려 줘.",
+          "offsetMs": 5814,
+          "elapsedMs": 3613,
+          "firstTextMs": 1094,
+          "images": 0,
+          "readSeq": 3,
+          "promptTokens": 1153,
+          "cached": 0,
+          "tools": [],
+          "errors": [],
+          "frameIds": [],
+          "failed": false
+        },
+        {
+          "case": "detail",
+          "prompt": "현재 영상의 원본 화면을 한 장 열어 직접 확인해서 지금 무엇이 보이는지 설명해 줘.",
+          "offsetMs": 9434,
+          "elapsedMs": 4951,
+          "firstTextMs": 3046,
+          "images": 1,
+          "readSeq": 3,
+          "promptTokens": 2857,
+          "cached": 2081,
+          "tools": [
+            "zoom_current_frame"
+          ],
+          "errors": [],
+          "frameIds": [
+            1
+          ],
+          "failed": false
+        },
+        {
+          "case": "change",
+          "prompt": "지금까지의 관찰 내용과 방금 확인한 화면을 구분해서 요약해 줘. 새 화면은 요청하지 마.",
+          "offsetMs": 14388,
+          "elapsedMs": 5024,
+          "firstTextMs": 666,
+          "images": 0,
+          "readSeq": 3,
+          "promptTokens": 1431,
+          "cached": 801,
+          "tools": [],
+          "errors": [],
+          "frameIds": [],
+          "failed": false
+        },
+        {
+          "case": "remember",
+          "prompt": "직전에 같이 보던 영상에서 무엇을 봤는지 저장된 관찰 기록을 조회해서 시각과 함께 알려줘.",
+          "offsetMs": 31604,
+          "elapsedMs": 6392,
+          "firstTextMs": 2398,
+          "images": 0,
+          "readSeq": 1,
+          "promptTokens": 2578,
+          "cached": 1146,
+          "tools": [
+            "query_memory"
+          ],
+          "errors": [],
+          "frameIds": [],
+          "failed": false
+        }
+      ],
+      "restart": {
+        "status": "restored",
+        "events": 3,
+        "tasks": 1,
+        "ramOnly": false
+      }
+    },
+    "earlierVodCaptionCheck": {
+      "source": "https://www.youtube.com/watch?v=zIrc8TlOmJM",
+      "live": false,
+      "playbackMs": 16182,
+      "runMs": 16238,
+      "platformPackets": 14,
+      "withCaption": 3,
+      "framesReceived": 1,
+      "framesBeforeDemand": 0,
+      "requestCount": 1,
+      "framesDuringResponse": 1,
+      "observationsOverlappingResponse": 0,
+      "frames": [
+        {
+          "offset": 10276,
+          "playheadMs": 42263,
+          "width": 872,
+          "height": 490,
+          "busy": true,
+          "byRequest": true
+        }
+      ],
+      "observations": [
+        {
+          "offsetMs": 1694,
+          "cached": 0,
+          "calls": 1,
+          "elapsedMs": 2568,
+          "event": 3,
+          "frameIds": [],
+          "input": "platform",
+          "lane": 1,
+          "mediaPosMs": 33810,
+          "tokens": 303
+        }
+      ],
+      "answers": [
+        {
+          "case": "platform",
+          "prompt": "이미지는 열지 말고, 지금 보고 있는 영상의 제목과 채널, 재생 시각을 알려 줘.",
+          "offsetMs": 4377,
+          "elapsedMs": 3494,
+          "firstTextMs": 1035,
+          "images": 0,
+          "readSeq": 3,
+          "promptTokens": 1068,
+          "cached": 0,
+          "tools": [],
+          "errors": [],
+          "frameIds": [],
+          "failed": false
+        },
+        {
+          "case": "detail",
+          "prompt": "현재 영상의 원본 화면을 한 장 열어 직접 확인해서 지금 무엇이 보이는지 설명해 줘.",
+          "offsetMs": 7885,
+          "elapsedMs": 5170,
+          "firstTextMs": 3131,
+          "images": 1,
+          "readSeq": 3,
+          "promptTokens": 2657,
+          "cached": 1994,
+          "tools": [
+            "zoom_current_frame"
+          ],
+          "errors": [],
+          "frameIds": [],
+          "failed": false
+        },
+        {
+          "case": "change",
+          "prompt": "지금까지의 관찰 내용과 방금 확인한 화면을 구분해서 요약해 줘. 새 화면은 요청하지 마.",
+          "offsetMs": 13058,
+          "elapsedMs": 3173,
+          "firstTextMs": 612,
+          "images": 0,
+          "readSeq": 3,
+          "promptTokens": 1347,
+          "cached": 801,
+          "tools": [],
+          "errors": [],
+          "frameIds": [],
+          "failed": false
+        },
+        {
+          "case": "remember",
+          "prompt": "직전에 같이 보던 영상에서 무엇을 봤는지 저장된 관찰 기록을 조회해서 시각과 함께 알려줘.",
+          "offsetMs": 28237,
+          "elapsedMs": 3103,
+          "firstTextMs": 2120,
+          "images": 0,
+          "readSeq": 1,
+          "promptTokens": 2128,
+          "cached": 1010,
+          "tools": [
+            "query_memory"
+          ],
+          "errors": [],
+          "frameIds": [],
+          "failed": false
+        }
+      ],
+      "restart": {
+        "status": "restored",
+        "events": 2,
+        "tasks": 1,
+        "ramOnly": false
+      }
+    }
+  }
+}

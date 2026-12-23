@@ -44,6 +44,24 @@ use tokio_tungstenite::{
 pub const WS_INGEST_ADDR: &str = "127.0.0.1:9935";
 pub const WS_INGEST_URL: &str = "ws://127.0.0.1:9935/ingest";
 
+// Live observation time is independent of the player's moving DVR origin.
+// Only active intervals accrue. The raw player cursor is kept for study telemetry.
+#[derive(Default)]
+struct LiveClock {
+    elapsed: u64,
+    since: Option<u64>,
+}
+
+impl LiveClock {
+    fn update(&mut self, now: u64, running: bool) -> u64 {
+        if let Some(previous) = self.since {
+            self.elapsed = self.elapsed.saturating_add(now.saturating_sub(previous));
+        }
+        self.since = running.then_some(now);
+        self.elapsed.max(1)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum IngestPacket {
@@ -69,6 +87,8 @@ pub enum IngestPacket {
         is_ad: bool,
         #[serde(default)]
         paused: bool,
+        #[serde(default)]
+        seeked: Option<bool>,
         #[serde(default, alias = "positionMs")]
         position_ms: u64,
         #[serde(default, alias = "durationMs")]
@@ -105,6 +125,10 @@ pub enum IngestPacket {
         wall_ms: u64,
     },
     VideoFrame {
+        #[serde(default, alias="requestId")]
+        request_id: String,
+        #[serde(default, alias="videoId")]
+        video_id: String,
         #[serde(alias = "jpegBase64")]
         jpeg_base64: String,
         #[serde(default)]
@@ -237,6 +261,8 @@ pub struct WsCaptionEvent {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WsMediaEvent {
+    pub player_ms: u64,
+    pub seeked: bool,
     pub site: String,
     pub url: String,
     pub video_id: String,
@@ -259,7 +285,14 @@ pub struct WsIngestState {
     inner: Arc<WsIngestInner>,
 }
 
+struct FrameRequest {
+    video_id: String,
+    deadline: std::time::Instant,
+    reply: tokio::sync::oneshot::Sender<crate::visual_sensing::StoredKeyframe>,
+}
+
 struct WsIngestInner {
+    requests: Mutex<std::collections::HashMap<String, FrameRequest>>,
     token: RwLock<String>,
     token_path: Mutex<Option<PathBuf>>,
     status: Mutex<WsIngestStatus>,
@@ -274,6 +307,7 @@ impl Default for WsIngestState {
                 token_path: Mutex::new(None),
                 status: Mutex::new(WsIngestStatus::default()),
                 control_tx: Mutex::new(None),
+                requests: Mutex::new(Default::default()),
             }),
         }
     }
@@ -423,6 +457,30 @@ impl WsIngestState {
         st.listen_url = listen_url;
     }
 
+    /// A VOD image must correspond to an outstanding, single-use request for this video.
+    pub async fn request_frame(&self, media_key:&str) -> Option<crate::visual_sensing::StoredKeyframe> {
+        static SEQ:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(1);
+        let st=self.status();
+        let video_id=extract_video_id(&st.url);
+        if !st.connected || !st.watchable || st.is_ad || st.is_live || video_id.is_empty()
+            || format!("video:{video_id}")!=media_key {return None}
+        let request_id=format!("shot-{}",SEQ.fetch_add(1,std::sync::atomic::Ordering::Relaxed));
+        let tx=self.inner.control_tx.lock().unwrap().clone()?;
+        let (reply,rx)=tokio::sync::oneshot::channel();
+        let timeout=Duration::from_secs(6);
+        let request=FrameRequest{video_id:video_id.clone(),deadline:std::time::Instant::now()+timeout,reply};
+        {
+            let mut queue=self.inner.requests.lock().unwrap();
+            queue.retain(|_,r| !r.reply.is_closed() && r.deadline>std::time::Instant::now());
+            if queue.len()>=2{return None}
+            queue.insert(request_id.clone(),request);
+        }
+        let sent=tx.send(json!({"type":"request_frame","videoId":video_id,"requestId":request_id}).to_string()).is_ok();
+        let out=if sent {tokio::time::timeout(timeout,rx).await.ok().and_then(Result::ok)}else{None};
+        self.inner.requests.lock().unwrap().remove(&request_id);
+        out
+    }
+
     fn send_control_audio(&self, enabled: bool) {
         if let Some(tx) = self.inner.control_tx.lock().unwrap().as_ref() {
             let _ = tx.send(
@@ -540,7 +598,7 @@ pub async fn handle_ws_connection(
     }
 
     // Exclusive Input: immediately shut down OS GDI 5 FPS worker and OS WASAPI/Whisper!
-    visual.stop_worker();
+    visual.reset();
     audio.stop_any_active();
     asr.reset();
 
@@ -575,6 +633,8 @@ pub async fn handle_ws_connection(
     }
 
     let mut last_video_id = String::new();
+    let connected_at = std::time::Instant::now();
+    let mut clock = LiveClock::default();
 
     loop {
         tokio::select! {
@@ -621,6 +681,7 @@ pub async fn handle_ws_connection(
                         is_live,
                         is_ad,
                         paused,
+                        seeked,
                         position_ms,
                         duration_ms,
                         playback_rate: _,
@@ -628,7 +689,9 @@ pub async fn handle_ws_connection(
                         let privacy_blocked = crate::desktop_observer::is_sensitive_privacy_context(&url, &title);
                         let watchable = is_watchable_url(&site, &url) && !privacy_blocked;
                         let video_id = extract_video_id(&url);
-                        if watchable && !video_id.is_empty() && video_id != last_video_id {
+                        if watchable && !is_ad && !video_id.is_empty() && video_id != last_video_id {
+                            clock = LiveClock::default();
+                            ws_state.inner.requests.lock().unwrap().clear();
                             last_video_id = video_id.clone();
                             asr.reset();
                             audio.clear_external_transcripts();
@@ -638,19 +701,25 @@ pub async fn handle_ws_connection(
                             .map(|s| AsrFallbackMode::from_setting(&s.settings.read().unwrap().asr_fallback_mode))
                             .unwrap_or(AsrFallbackMode::Cloud);
                         let is_playing = watchable && !paused && !is_ad;
+                        if seeked==Some(true) || is_ad || !watchable {ws_state.inner.requests.lock().unwrap().clear();}
                         let (want_audio, asr_changed) =
-                            asr.evaluate_media_state(is_playing, is_ad, asr_mode, now_ms);
+                            asr.evaluate_media_state(is_playing && is_live, is_ad, asr_mode, now_ms);
                         if asr_changed {
                             ws_state.send_control_audio(want_audio);
                         }
 
+                        let player_ms = position_ms;
+                        let elapsed = clock.update(connected_at.elapsed().as_millis() as u64, is_playing && is_live);
+                        let position_ms = if is_live { elapsed } else { player_ms };
+                        let duration_ms = if is_live { 0 } else { duration_ms };
                         let (playback_gen, jump, resumed) = if watchable && !is_ad {
-                            visual.sync_playback_clock(
+                            visual.sync_player_state(
                                 &video_id,
                                 position_ms,
                                 duration_ms,
                                 is_playing,
                                 now_ms,
+                                if is_live { Some(false) } else { seeked },
                             )
                         } else {
                             (1, None, false)
@@ -683,6 +752,8 @@ pub async fn handle_ws_connection(
                             let _ = app.emit(
                                 "ws-ingest-media",
                                 WsMediaEvent {
+                                    player_ms,
+                                    seeked:seeked.unwrap_or(false),
                                     site,
                                     url,
                                     video_id,
@@ -714,7 +785,7 @@ pub async fn handle_ws_connection(
                         media_pos_ms,
                         wall_ms,
                     } => {
-                        let (blocked, cur_pos) = {
+                        let (blocked, cur_pos, live) = {
                             let mut st = ws_state.inner.status.lock().unwrap();
                             let block = st.is_ad || !st.watchable;
                             if block {
@@ -723,7 +794,7 @@ pub async fn handle_ws_connection(
                                 st.captions_received += 1;
                                 st.last_event_ms = now_ms;
                             }
-                            (block, st.position_ms)
+                            (block, st.position_ms, st.is_live)
                         };
                         if blocked {
                             continue;
@@ -733,7 +804,7 @@ pub async fn handle_ws_connection(
                             continue;
                         }
                         let eff_wall = if wall_ms > 0 { wall_ms } else { now_ms };
-                        let eff_pos = media_pos_ms.or(if cur_pos > 0 { Some(cur_pos) } else { None });
+                        let eff_pos = if live { Some(cur_pos) } else { media_pos_ms.or(Some(cur_pos)) };
                         let is_caption = kind.eq_ignore_ascii_case("caption");
                         if is_caption {
                             let turned_off = asr.note_caption(now_ms);
@@ -821,7 +892,7 @@ pub async fn handle_ws_connection(
                                     text: t,
                                 })
                             })
-                            .take(240)
+                            .take(8000)
                             .collect();
                         if !clean_segments.is_empty() {
                             let turned_off = asr.note_caption(now_ms);
@@ -854,6 +925,7 @@ pub async fn handle_ws_connection(
                         }
                     }
                     IngestPacket::VideoFrame {
+                        request_id, video_id,
                         jpeg_base64,
                         width,
                         height,
@@ -861,18 +933,28 @@ pub async fn handle_ws_connection(
                         wall_ms,
                         scene_cut,
                     } => {
-                        let (blocked, title, fallback_pos) = {
+                        let (blocked, title, fallback_pos, live) = {
                             let mut st = ws_state.inner.status.lock().unwrap();
                             let block = st.is_ad || !st.watchable;
                             if block {
                                 st.ads_filtered += 1;
                             }
-                            (block, st.title.clone(), st.position_ms)
+                            (block, st.title.clone(), st.position_ms,st.is_live)
                         };
                         if blocked {
                             continue;
                         }
-                        let eff_pos = media_pos_ms.or(if fallback_pos > 0 { Some(fallback_pos) } else { None });
+                        if !video_id.is_empty() && video_id!=last_video_id {continue}
+                        let demand=if !live {
+                            let Some(request)=ws_state.inner.requests.lock().unwrap().remove(&request_id) else {continue};
+                            if request.reply.is_closed() || request.video_id!=last_video_id || video_id!=last_video_id ||
+                                request.deadline<=std::time::Instant::now() {continue}
+                            Some(request)
+                        }else{
+                            if !request_id.is_empty(){continue}
+                            None
+                        };
+                        let eff_pos = if live { None } else { media_pos_ms.or((fallback_pos>0).then_some(fallback_pos)) };
                         if visual
                             .ingest_external_frame(
                                 &jpeg_base64,
@@ -880,7 +962,7 @@ pub async fn handle_ws_connection(
                                 height,
                                 eff_pos,
                                 if wall_ms > 0 { wall_ms } else { now_ms },
-                                scene_cut,
+                                scene_cut || demand.is_some(),
                                 if title.is_empty() { None } else { Some(title.as_str()) },
                             )
                             .is_ok()
@@ -888,6 +970,10 @@ pub async fn handle_ws_connection(
                             let mut st = ws_state.inner.status.lock().unwrap();
                             st.frames_received += 1;
                             st.last_event_ms = now_ms;
+                            drop(st);
+                            if let Some(r)=demand {
+                                if let Some(frame)=visual.current_at_question(u64::MAX) { let _=r.reply.send(frame); }
+                            }
                         }
                     }
                     IngestPacket::AudioPcm {
@@ -942,6 +1028,7 @@ pub async fn handle_ws_connection(
     }
 
     // Clean disconnect
+    ws_state.inner.requests.lock().unwrap().clear();
     *ws_state.inner.control_tx.lock().unwrap() = None;
     asr.reset();
     {
@@ -973,6 +1060,16 @@ pub fn rotate_bridge_token(ws: State<'_, WsIngestState>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn elapsed_live_clock_excludes_ads_and_pause() {
+        let mut clock=super::LiveClock::default();
+        assert_eq!(clock.update(12_000,true),1);
+        assert_eq!(clock.update(72_000,true),60_000);
+        assert_eq!(clock.update(130_000,false),118_000);
+        assert_eq!(clock.update(145_000,false),118_000);
+        assert_eq!(clock.update(180_000,true),118_000);
+        assert_eq!(clock.update(183_000,true),121_000);
+    }
     use super::*;
     use tokio_tungstenite::{
         connect_async,
@@ -998,6 +1095,45 @@ mod tests {
 
         assert_eq!(extract_video_id("https://www.youtube.com/watch?v=IsHv2WVAPVw&t=12s"), "IsHv2WVAPVw");
         assert_eq!(extract_video_id("https://www.youtube.com/shorts/oNvzYXsY5Rw"), "oNvzYXsY5Rw");
+    }
+
+    #[tokio::test]
+    async fn vod_requires_a_matching_one_use_request_even_when_captions_are_absent() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr=listener.local_addr().unwrap();
+        let bridge=WsIngestState::default();
+        let server_bridge=bridge.clone();
+        let server=tokio::spawn(async move {
+            let (stream,_)=listener.accept().await.unwrap();
+            let _=handle_ws_connection(stream,server_bridge,&VisualSensingState::default(),&AppAudio::default(),
+                &AsrRouterState::default(),None,None).await;
+        });
+        let (mut client,_)=connect_async(format!("ws://{addr}/ingest")).await.unwrap();
+        client.send(Message::Text(json!({"type":"hello","token":bridge.token()}).to_string())).await.unwrap();
+        assert!(client.next().await.unwrap().unwrap().to_string().contains("hello_ack"));
+        client.send(Message::Text(json!({"type":"media_state","site":"youtube",
+            "url":"https://www.youtube.com/watch?v=sample","title":"LIVE replay","isLive":false,
+            "durationMs":90000,"positionMs":42000}).to_string())).await.unwrap();
+        let shot=|id:&str|Message::Text(json!({"type":"video_frame","videoId":"sample",
+            "jpegBase64":VALID_TINY_JPEG_B64,"requestId":id,"width":512,"height":288}).to_string());
+        client.send(shot("")).await.unwrap();
+        client.send(shot("unknown")).await.unwrap();
+        client.send(Message::Text(json!({"type":"ping"}).to_string())).await.unwrap();
+        assert!(client.next().await.unwrap().unwrap().to_string().contains("pong"));
+        assert_eq!(bridge.status().frames_received,0);
+        let b=bridge.clone();
+        let job=tokio::spawn(async move{b.request_frame("video:sample").await});
+        let msg=tokio::time::timeout(Duration::from_secs(2),client.next()).await.unwrap().unwrap().unwrap();
+        let request:serde_json::Value=serde_json::from_str(&msg.to_string()).unwrap();
+        let id=request["requestId"].as_str().unwrap();
+        client.send(shot(id)).await.unwrap();
+        assert!(job.await.unwrap().is_some());
+        client.send(shot(id)).await.unwrap();
+        client.send(Message::Text(json!({"type":"ping"}).to_string())).await.unwrap();
+        assert!(client.next().await.unwrap().unwrap().to_string().contains("pong"));
+        assert_eq!(bridge.status().frames_received,1);
+        client.close(None).await.unwrap();
+        server.await.unwrap();
     }
 
     #[tokio::test]
@@ -1076,7 +1212,7 @@ mod tests {
                     "url": "https://www.youtube.com/watch?v=IsHv2WVAPVw",
                     "title": "앤트로픽 인사이트",
                     "channel": "AI 비밀무기",
-                    "isLive": false,
+                    "isLive": true,
                     "isAd": false,
                     "paused": false,
                     "positionMs": 42_000,
@@ -1182,13 +1318,13 @@ mod tests {
         ok_ws.close(None).await.unwrap();
         server.await.unwrap();
 
-        // Verify watch frame was stored & searchable via `select_frame_near_timestamp(42)`
-        let found = visual.select_frame_near_timestamp(42, 1);
+        // Live time starts at connection. An unrelated player time (42 s) is not our session clock.
+        let found = visual.select_frame_near_timestamp(0, 1);
         assert_eq!(found.status, crate::visual_sensing::EvidenceStatus::Found);
         assert_eq!(found.selected.len(), 1);
-        // Ad frame at 5s MUST NOT exist!
-        let ad_search = visual.select_frame_near_timestamp(5, 1);
-        assert_eq!(ad_search.status, crate::visual_sensing::EvidenceStatus::NotFound);
+        assert_eq!(found.selected[0].frame.at_ms,100_000);
+        assert!(found.selected[0].frame.media_position_ms.unwrap()<1_000);
+        assert_eq!(visual.select_frame_near_timestamp(42,1).status,crate::visual_sensing::EvidenceStatus::NotFound);
 
         // Clean caption searchable via `search_transcript_lines` with 0 MB local Whisper,
         // while BOTH ad caption AND viewer live chat spam are strictly excluded!

@@ -25,17 +25,17 @@ function renderPopupState(st) {
       badge.textContent = '광고 차단'
     } else {
       badge.className = 'badge live'
-      badge.textContent = st.wsStatus.audioCaptureEnabled ? 'LIVE · ASR' : 'LIVE · 직결'
+      badge.textContent = m?.isLive ? (st.wsStatus.audioCaptureEnabled ? 'LIVE · ASR' : 'LIVE · 직결') : 'VOD · 플랫폼'
     }
     const title = m?.title || '대기 중'
     const modeNote = st.wsStatus.audioCaptureEnabled
       ? '무자막 라이브 → ASR 폴백 활성'
-      : '100% <video> 크롭 · 자막/광고 자동 필터'
+      : m?.isLive ? '실시간 영상 · 광고 자동 필터' : '제목·챕터·자막 수신 · 화면은 요청할 때만 한 장'
     info.textContent = `${title}\n${modeNote}`
   } else {
     badge.className = 'badge off'
     badge.textContent = '대기'
-    info.textContent = '유튜브 영상 탭을 연 뒤 연결하면 100% 영상 크롭·자막·광고 차단이 자동으로 AIRI에 전송됩니다.'
+    info.textContent = '라이브는 실시간 화면을, 일반 영상은 제목·재생 정보·자막을 보냅니다.'
   }
 }
 

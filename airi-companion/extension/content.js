@@ -5,12 +5,12 @@
  *
  * Streams:
  * 1. `media_state` on play/pause/seek/ratechange/navigation + 3s heartbeat
- * 2. `video_frame` (100% <video> crop at max 1024px JPEG, <=1 FPS on visual change, 0 FPS on pause/ad)
+ * 2. `video_frame` (live only up to 1 FPS; one requested still on VOD, never on ads)
  *    with automatic `tabCapture` crop-rect metadata fallback if canvas is tainted by CORS/DRM.
  * 3. `caption_or_chat` from YouTube DOM captions (`.ytp-caption-segment`) and live chat iframe.
  */
 
-(() => {
+;(() => {
   if (window.__AIRI_BRIDGE_CONTENT_LOADED__) return
   window.__AIRI_BRIDGE_CONTENT_LOADED__ = true
 
@@ -66,18 +66,16 @@
     if (player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'))) {
       return true
     }
-    return Boolean(
-      document.querySelector('.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytp-ad-simple-ad-badge')
-    )
+    return [...document.querySelectorAll('.ytp-ad-player-overlay, .ytp-ad-player-overlay-layout, .ytp-ad-simple-ad-badge')]
+      .some(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden')
   }
 
   function detectYouTubeLive(video) {
-    if (location.pathname.startsWith('/live/')) return true
+    // /live/ links may become replays. NaN duration also occurs during ordinary VOD startup.
+    if (!video || video.readyState < 1) return false
     const badge = document.querySelector('.ytp-live-badge')
-    if (badge && getComputedStyle(badge).display !== 'none' && !badge.disabled) {
-      return true
-    }
-    return Boolean(video && !Number.isFinite(video.duration))
+    return Boolean(badge && badge.getClientRects().length && getComputedStyle(badge).visibility !== 'hidden') ||
+      video.duration === Infinity
   }
 
   function readTitle() {
@@ -128,9 +126,9 @@
     }
   }
 
-  function pushMediaState() {
+  function pushMediaState(event) {
     if (!active) return
-    safeSend({ target: 'background', packet: buildMediaStatePacket() })
+    safeSend({ target: 'background', packet: { ...buildMediaStatePacket(), seeked: event?.type === 'seeked' } })
   }
 
   function attachVideoListeners(nextVideo) {
@@ -171,7 +169,7 @@
     return { meanDiff, sceneCut: meanDiff >= 18 }
   }
 
-  function captureVideoFrameTick() {
+  function captureVideoFrameTick(request = null) {
     if (!active) return
     if (location.href !== lastHref) {
       lastHref = location.href
@@ -185,7 +183,11 @@
     }
     const v = findPrimaryVideo()
     attachVideoListeners(v)
-    if (!v || !isWatchableUrl() || detectYouTubeAd() || v.paused || v.ended || v.readyState < 2) {
+    const videoId = extractVideoId(location.href)
+    const requestId = request?.requestId || ''
+    if (requestId && (!videoId || request.videoId !== videoId)) return
+    if (!requestId && !detectYouTubeLive(v)) return
+    if (!v || !isWatchableUrl() || detectYouTubeAd() || (!requestId && v.paused) || v.ended || v.readyState < 2) {
       return
     }
     const vw = v.videoWidth
@@ -201,6 +203,7 @@
         safeSend({
           target: 'background',
           tabCropFallback: {
+            videoId, requestId,
             rect: {
               x: r.left / Math.max(1, window.innerWidth),
               y: r.top / Math.max(1, window.innerHeight),
@@ -218,7 +221,7 @@
     try {
       const { meanDiff, sceneCut } = computeLumaDiff(v)
       // Skip unchanged static frames except every 4s heartbeat
-      if (!sceneCut && meanDiff < 2.2 && nowMs - lastFrameSentMs < 4000) {
+      if (!requestId && !sceneCut && meanDiff < 2.2 && nowMs - lastFrameSentMs < 4000) {
         return
       }
       const scale = Math.min(1, MAX_EDGE / Math.max(vw, vh))
@@ -236,7 +239,7 @@
       safeSend({
         target: 'background',
         packet: {
-          type: 'video_frame',
+          type: 'video_frame', videoId, requestId,
           jpegBase64,
           width: tw,
           height: th,
@@ -248,6 +251,7 @@
     } catch {
       // CORS/DRM tainted video -> delegate cleanly to offscreen tabCapture rect crop
       canvasTainted = true
+      if (requestId) captureVideoFrameTick(request)
     }
   }
 
@@ -413,7 +417,7 @@
   async function sendVodIndexOnce() {
     if (!active || !isWatchableUrl() || detectYouTubeAd()) return
     const v = videoEl || findPrimaryVideo()
-    if (detectYouTubeLive(v)) return
+    if (!v || v.readyState < 1 || detectYouTubeLive(v)) return
     const vid = extractVideoId(location.href)
     if (!vid || vid === lastVodIndexedId) return
     lastVodIndexedId = vid
@@ -445,12 +449,13 @@
             if (text.length < 2) continue
             segments.push({ startMs: Number(ev.tStartMs || 0), text: text.slice(0, 180) })
             totalChars += text.length
-            if (segments.length >= 240 || totalChars >= 12000) break
+            if (segments.length >= 8000 || totalChars >= 360000) break
           }
         }
       } catch {}
     }
 
+    if (!active || vid !== extractVideoId(location.href) || detectYouTubeAd()) return
     safeSend({
       target: 'background',
       packet: {
@@ -485,6 +490,7 @@
     clearInterval(frameTimer)
     frameTimer = setInterval(() => {
       captureVideoFrameTick()
+      void sendVodIndexOnce()
       pollCaptionsAndChat()
     }, FRAME_INTERVAL_MS)
 
@@ -519,6 +525,11 @@
   })
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg?.command === 'request_frame' && active && msg.requestId) {
+      captureVideoFrameTick(msg)
+      sendResponse({ ok: true })
+      return true
+    }
     if (msg?.command === 'start_capture') {
       startCapture()
       sendResponse({ ok: true, state: buildMediaStatePacket() })

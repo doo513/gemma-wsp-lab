@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>AIRI Companion v2</title>
+  <title>AIRI Companion</title>
   <link rel="stylesheet" href="/airi-chat.css">
 </head>
 <body>
@@ -45,13 +45,14 @@
             <span class="pill-sep">·</span>
             <span id="audio-kind-pill">무음</span>
             <span class="pill-sep">·</span>
-            <span id="episode-format-badge">1024px 3컷</span>
+            <span id="episode-format-badge">대기 중</span>
           </div>
           <div id="crop-overlay" class="crop-overlay" hidden>
             <span class="crop-guide">고정할 영상 영역을 드래그하세요 (Esc 취소)</span>
             <div id="crop-rect" class="crop-rect" hidden></div>
           </div>
           <div id="share-live-controls" class="preview-dock" hidden>
+            <button type="button" id="window-live" class="dock-btn" data-action="toggle-window-live" aria-pressed="false" title="선택한 창의 라이브 화면을 연속 관찰합니다">라이브 OFF</button>
             <button type="button" id="verify-image-btn" class="dock-btn" data-action="verify-image-pipeline" title="실제 캡처 이미지 전달 및 모델 인식 자가 점검">이미지 점검</button>
             <button type="button" id="crop-toggle-btn" class="dock-btn" data-action="toggle-manual-crop" title="영상 영역만 수동으로 1회 고정">영역 지정</button>
             <button type="button" class="dock-btn" data-action="toggle-share-audio">앱 소리 ON</button>
@@ -60,7 +61,7 @@
           <div id="preview-placeholder" class="preview-placeholder">
             <span class="placeholder-badge">실시간 화면 · 타임라인 공유</span>
             <p><strong>함께 볼 창을 선택해 주세요</strong></p>
-            <p class="hint">전체 창 100%(1024px 3컷) + 음성/타임라인으로 함께 시청</p>
+            <p class="hint">라이브는 실시간 화면, 일반 영상은 플랫폼 정보부터 확인합니다.</p>
             <button type="button" class="btn primary" data-action="open-share">창 선택하기</button>
           </div>
         </div>
@@ -139,6 +140,7 @@
           <button type="button" id="scroll-bottom-btn" class="scroll-bottom-btn" hidden>↓ 최신 대화</button>
         </div>
 
+        <div id="toast" class="toast" role="status" hidden></div>
         <section class="composer-area">
           <div class="quick-chips" id="quick-chips" hidden>
             <button type="button" class="quick-chip" data-quick-prompt="아까 나온 사람이 지금 나온 사람이야?">아까랑 지금 같은 사람?</button>
@@ -169,7 +171,6 @@
   </div>
 
   <div id="overlay"></div>
-  <div id="toast" class="toast" role="status" hidden></div>
   <input type="file" id="file" accept="image/jpeg,image/png,image/webp" hidden>
   <script type="module" src="/app.js"></script>
 </body>

@@ -24,6 +24,17 @@ let tabVideoEl = null
 let audioCtx = null
 let audioProcessor = null
 let audioCaptureEnabled = false
+let latestMedia = null
+let pendingIndex = null
+let captureEpoch = 0
+
+function setVideoEnabled(enabled) {
+  for (const track of tabStream?.getVideoTracks() || []) track.enabled = enabled
+}
+
+function liveCapture() {
+  return Boolean(latestMedia?.isLive && !latestMedia.isAd && !latestMedia.paused)
+}
 let pcmBucket = []
 let pcmBucketStartMs = 0
 
@@ -137,6 +148,7 @@ async function initTabStream(streamId) {
       },
     })
 
+    setVideoEnabled(liveCapture())
     // Keep audio audible to the user's speakers (tabCapture mutes tab output unless routed back!)
     audioCtx = new AudioContext()
     const source = audioCtx.createMediaStreamSource(tabStream)
@@ -183,7 +195,26 @@ async function initTabStream(streamId) {
   }
 }
 
-function captureCroppedFallbackFrame({ rect, mediaPosMs, wallMs }) {
+async function captureCroppedFallbackFrame({ rect, mediaPosMs, wallMs, videoId, requestId }) {
+  if (!tabVideoEl || latestMedia?.isAd || (!requestId && !liveCapture())) return
+  if (requestId && !liveCapture()) {
+    const epoch = ++captureEpoch
+    setVideoEnabled(true)
+    try {
+      const fresh = await new Promise(resolve => {
+        const deadline = setTimeout(() => resolve(false), 1800)
+        tabVideoEl.requestVideoFrameCallback(() => { clearTimeout(deadline); resolve(true) })
+      })
+      if (fresh && epoch === captureEpoch && !latestMedia?.isAd) emitCrop({ rect, mediaPosMs, wallMs, videoId, requestId })
+    } finally {
+      if (epoch === captureEpoch) setVideoEnabled(liveCapture())
+    }
+    return
+  }
+  emitCrop({ rect, mediaPosMs, wallMs, videoId, requestId })
+}
+
+function emitCrop({ rect, mediaPosMs, wallMs, videoId, requestId }) {
   if (!tabVideoEl || !tabVideoEl.videoWidth || !tabVideoEl.videoHeight || !cropCtx) return
   const vw = tabVideoEl.videoWidth
   const vh = tabVideoEl.videoHeight
@@ -201,7 +232,7 @@ function captureCroppedFallbackFrame({ rect, mediaPosMs, wallMs }) {
   const jpegBase64 = dataUrl.split('base64,')[1] || ''
   if (!jpegBase64) return
   sendPacket({
-    type: 'video_frame',
+    type: 'video_frame', videoId, requestId,
     jpegBase64,
     width: tw,
     height: th,
@@ -257,11 +288,18 @@ function openSocket() {
     try { msg = JSON.parse(String(ev.data || '')) } catch { return }
     if (msg.type === 'hello_ack' && msg.ok) {
       wsAuthenticated = true
+      if (latestMedia) sendPacket(latestMedia)
+      if (pendingIndex && sendPacket(pendingIndex)) pendingIndex = null
       reportStatus({ error: '' })
       clearInterval(pingTimer)
       pingTimer = setInterval(() => {
         sendPacket({ type: 'ping', tsMs: Date.now() })
       }, 15000)
+      return
+    }
+    if (msg.type === 'request_frame' && wsAuthenticated && msg.requestId) {
+      chrome.runtime.sendMessage({target:'background', command:'request_frame',
+        requestId:msg.requestId, videoId:msg.videoId}).catch(()=>{})
       return
     }
     if (msg.type === 'control') {
@@ -314,6 +352,10 @@ function closeSocket() {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.target !== 'offscreen') return false
   if (msg.command === 'connect') {
+    latestMedia = null
+    pendingIndex = null
+    captureEpoch++
+    cleanupTabMedia()
     bridgeToken = String(msg.token || '').trim()
     shouldStayConnected = true
     openSocket()
@@ -329,7 +371,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true
   }
   if (msg.command === 'send_packet' && msg.packet) {
-    sendResponse({ ok: sendPacket(msg.packet) })
+    if (msg.packet.type === 'media_state') {
+      if (latestMedia?.url !== msg.packet.url || msg.packet.isAd || msg.packet.seeked) {
+        captureEpoch++
+        pendingIndex = null
+      }
+      latestMedia = msg.packet
+      setVideoEnabled(liveCapture())
+    }
+    const ok = sendPacket(msg.packet)
+    if (!ok && msg.packet.type === 'vod_index') pendingIndex = msg.packet
+    sendResponse({ ok })
     return true
   }
   if (msg.command === 'tab_crop_fallback' && msg.tabCropFallback) {

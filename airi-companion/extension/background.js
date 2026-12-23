@@ -39,7 +39,7 @@ function updateBadge() {
     chrome.action.setBadgeBackgroundColor({ color: '#2563eb' })
     return
   }
-  chrome.action.setBadgeText({ text: 'LIVE' })
+  chrome.action.setBadgeText({ text: lastMediaState?.isLive ? 'LIVE' : 'VOD' })
   chrome.action.setBadgeBackgroundColor({ color: '#10b981' })
 }
 
@@ -91,6 +91,11 @@ chrome.tabs.onRemoved.addListener(tabId => {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.target !== 'background') return false
 
+  if (msg.command === 'request_frame' && sender.url === chrome.runtime.getURL(OFFSCREEN_URL) && activeTabId) {
+    chrome.tabs.sendMessage(activeTabId, {command:'request_frame', videoId:msg.videoId, requestId:msg.requestId}).catch(()=>{})
+    sendResponse({ok:true})
+    return true
+  }
   if (msg.wsStatus) {
     lastWsStatus = { ...lastWsStatus, ...msg.wsStatus }
     updateBadge()

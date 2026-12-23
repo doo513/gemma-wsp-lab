@@ -1,4 +1,4 @@
-param([switch]$TestOnly, [switch]$Dev, [switch]$Acceptance)
+param([switch]$TestOnly, [switch]$Dev, [switch]$Acceptance, [switch]$Benchmark)
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
@@ -35,7 +35,12 @@ try {
         Move-Item -LiteralPath "$model.part" -Destination $model
     }
     if ((Get-FileHash $model).Hash -ne $hash) { throw 'Unexpected Whisper model checksum' }
-    if ($TestOnly) {
+    if ($Benchmark) {
+        $env:VITE_AIRI_BENCHMARK = '1'
+        $configPath = Join-Path $env:CARGO_TARGET_DIR 'runtime-benchmark.conf.json'
+        Set-Content -LiteralPath $configPath -Encoding utf8 -Value '{"identifier":"com.local.airi-companion.runtimebench","app":{"windows":[{"title":"AIRI runtime benchmark","width":1060,"height":700,"visible":false}]}}'
+        & ./node_modules/.bin/tauri.cmd build --target x86_64-pc-windows-msvc --no-bundle --features runtime-benchmark --config $configPath
+    } elseif ($TestOnly) {
         cargo test --manifest-path src-tauri/Cargo.toml --release --target x86_64-pc-windows-msvc
     } elseif ($Acceptance) {
         $acceptConfig = Join-Path $env:CARGO_TARGET_DIR 'acceptance.conf.json'
@@ -47,7 +52,10 @@ try {
         & ./node_modules/.bin/tauri.cmd build --target x86_64-pc-windows-msvc
     }
     if ($LASTEXITCODE) { throw 'Build failed' }
-    if ($Acceptance) {
+    if ($Benchmark) {
+        $release = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release'
+        Copy-Item -LiteralPath (Join-Path $release 'airi-companion.exe') -Destination (Join-Path $release 'airi-runtime-bench.exe') -Force
+    } elseif ($Acceptance) {
         $release = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release'
         Copy-Item -LiteralPath (Join-Path $release 'airi-companion.exe') -Destination (Join-Path $release 'airi-companion-acceptance.exe') -Force
     } elseif (!$TestOnly -and !$Dev) {

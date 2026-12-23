@@ -78,6 +78,7 @@ impl Default for ScreenMotion {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualTickResult {
+    pub window_live_active: bool,
     pub captured_at: u64,
     pub last_encoded_ms: u64,
     pub capture_stale: bool,
@@ -743,6 +744,12 @@ impl VisualSensingState {
         is_playing: bool,
         now_ms: u64,
     ) -> (u64, Option<String>, bool) {
+        self.sync_player_state(episode_id,position_ms,duration_ms,is_playing,now_ms,None)
+    }
+
+    /// Adapters with a seek event distinguish buffering/stalls from intentional seeks.
+    pub fn sync_player_state(&self, episode_id:&str,position_ms:u64,duration_ms:u64,
+        is_playing:bool,now_ms:u64,seeked:Option<bool>)->(u64, Option<String>, bool) {
         let mut s = self.inner.lock().unwrap();
         let mut jump_kind: Option<String> = None;
         if !episode_id.is_empty() && s.episode_id != episode_id {
@@ -754,17 +761,16 @@ impl VisualSensingState {
             s.still_streak = 0;
             return (s.playback_gen, Some("episode_switch".into()), false);
         }
-        if duration_ms > 0 {
-            s.media_duration_ms = duration_ms;
-        }
+        s.media_duration_ms = duration_ms;
         let was_playing = s.media_pos_anchor.map(|(_, _, p)| p).unwrap_or(false);
         let resumed = s.media_pos_anchor.is_some() && !was_playing && is_playing;
         if position_ms > 0 || s.media_pos_anchor.is_some() {
-            if let Some(expected_pos) = s.estimate_media_position_ms(now_ms) {
-                if position_ms.saturating_add(2_500) < expected_pos {
+            if let Some(expected_pos) = s.estimate_media_position_ms(now_ms).filter(|_|seeked!=Some(false)) {
+                let threshold = if seeked==Some(true) { 0 } else { 2_500 };
+                if position_ms.saturating_add(threshold) < expected_pos {
                     s.playback_gen = s.playback_gen.saturating_add(1);
                     jump_kind = Some("rewind".into());
-                } else if position_ms > expected_pos.saturating_add(8_000) {
+                } else if position_ms > expected_pos.saturating_add(if seeked==Some(true){0}else{8_000}) {
                     s.playback_gen = s.playback_gen.saturating_add(1);
                     jump_kind = Some("seek_forward".into());
                 }
@@ -1223,14 +1229,26 @@ impl VisualSensingState {
     /// Direct tool-callable lookup for `inspect_past_frames(timestamp_sec)`:
     /// fetches up to `max_frames` stored frames nearest `timestamp_sec` (by `media_position_ms`,
     /// falling back to elapsed wall offset from episode start). Never fakes with the latest frame.
+    #[cfg(test)]
     pub fn select_frame_near_timestamp(&self, timestamp_sec: u64, max_frames: usize) -> EvidenceSelection {
+        self.frames_at_question(timestamp_sec,max_frames,u64::MAX,None)
+    }
+
+    pub fn current_at_question(&self, cutoff:u64) -> Option<StoredKeyframe> {
+        let s=self.inner.lock().unwrap();
+        s.frames.iter().rev().find(|f| f.data_url.is_some() && f.at_ms<=cutoff
+            && f.playback_gen==s.playback_gen && f.episode_id==s.episode_id).cloned()
+    }
+
+    pub fn frames_at_question(&self, timestamp_sec:u64, max_frames:usize, cutoff:u64, position:Option<u64>)-> EvidenceSelection {
         let k = max_frames.clamp(1, 2);
         let target_ms = timestamp_sec.saturating_mul(1_000);
         let s = self.inner.lock().unwrap();
         let all_valid: Vec<StoredKeyframe> = s
             .frames
             .iter()
-            .filter(|f| f.data_url.is_some())
+            .filter(|f| f.data_url.is_some() && f.at_ms<=cutoff && f.episode_id==s.episode_id
+                && !matches!((position, f.media_position_ms),(Some(now),Some(p)) if p>now || target_ms>now))
             .cloned()
             .collect();
         let collected_ids: Vec<u64> = all_valid
@@ -1448,6 +1466,7 @@ impl VisualSensingState {
             .filter(|f| f.keyframe && f.data_url.is_some())
             .count();
         Ok(VisualTickResult {
+            window_live_active: false,
             captured_at: eff_wall,
             last_encoded_ms: s.last_encoded_ms,
             capture_stale: false,
@@ -1508,7 +1527,7 @@ impl VisualSensingState {
             .frames
             .iter()
             .rev()
-            .find(|f| f.data_url.is_some() && f.playback_gen == target_gen)
+            .find(|f| f.data_url.is_some() && f.playback_gen == target_gen && (s.episode_id.is_empty() || f.episode_id==s.episode_id))
         else {
             return BeatSpanSelection {
                 collected_ids,
@@ -1567,18 +1586,6 @@ impl VisualSensingState {
             gap_detected,
             oldest_available_ms,
         }
-    }
-
-    /// Selects up to `max_frames` (typically 2) evenly spaced frames across the last `window_ms`
-    /// (e.g. 10_000ms) for Append-Only BeatLog continuous observation.
-    pub fn latest_beat_frames(
-        &self,
-        window_ms: u64,
-        max_frames: usize,
-        now_ms: u64,
-    ) -> (Vec<u64>, Vec<StoredKeyframe>) {
-        let sel = self.select_beat_frames_since(0, window_ms, max_frames, now_ms);
-        (sel.collected_ids, sel.frames)
     }
 
     #[cfg(test)]
@@ -2482,17 +2489,86 @@ fn process_captured_frame(
     is_still_idle
 }
 
+#[cfg(windows)]
+fn read_hwnd_window_title(window: usize) -> String {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::GetWindowTextW};
+    let mut buf = [0u16; 256];
+    let len = unsafe { GetWindowTextW(HWND(window as *mut _), &mut buf) };
+    if len <= 0 {
+        String::new()
+    } else {
+        String::from_utf16_lossy(&buf[..len as usize])
+    }
+}
+
+#[cfg(not(windows))]
+fn read_hwnd_window_title(_window: usize) -> String {
+    String::new()
+}
+
 #[tauri::command]
-pub fn v2_start_visual_stream(
+pub fn bind_window_source(window:usize,pid:u32,state:State<'_,VisualSensingState>) {
+    state.stop_worker();
+    let mut inner=state.inner.lock().unwrap();
+    *inner=InnerVisualState::default();
+    inner.window_key=(window,pid);
+}
+
+impl VisualSensingState {
+    pub fn window_live_active(&self) -> bool {
+        self.worker.lock().unwrap().as_ref().is_some_and(|w| w.running.load(Ordering::Acquire))
+    }
+
+    // Ordinary windows are read once on an authorized tool request.
+    pub fn demand_window_frame(&self)->Option<StoredKeyframe>{
+        let (window,pid)=self.inner.lock().unwrap().window_key;
+        if window==0 || pid==0 || crate::desktop_observer::is_sensitive_privacy_context("",&read_hwnd_window_title(window)){
+            return None
+        }
+        let mut surface=crate::app_audio::CaptureSurface::new();
+        let frame=surface.capture_window(window,pid).ok()?;
+        let at=frame.captured_at;
+        process_captured_frame(&self.inner,&self.preview_requested,window,pid,frame,true);
+        self.latest_hd_keyframe_1280().filter(|f| f.at_ms==at)
+    }
+}
+
+#[tauri::command]
+pub fn set_window_live(
     window: usize,
     pid: u32,
+    enabled: bool,
     state: State<'_, VisualSensingState>,
+    ws: State<'_, crate::ws_ingest::WsIngestState>,
 ) -> Result<(), String> {
+    if ws.status().connected {
+        return Err("확장 연결 중에는 창 연속 입력을 시작할 수 없습니다.".into());
+    }
+    configure_window_live(&state, window, pid, enabled)
+}
+
+fn configure_window_live(
+    state: &VisualSensingState,
+    window: usize,
+    pid: u32,
+    enabled: bool,
+) -> Result<(), String> {
+    if window == 0 || pid == 0 || state.inner.lock().unwrap().window_key != (window, pid) {
+        return Err("선택한 공유 창이 바뀌었습니다.".into());
+    }
     state.stop_worker();
     {
         let mut s = state.inner.lock().unwrap();
+        if s.window_key != (window, pid) {
+            return Err("공유가 종료되었습니다.".into());
+        }
         *s = InnerVisualState::default();
         s.window_key = (window, pid);
+    }
+    if !enabled { return Ok(()); }
+    let title = read_hwnd_window_title(window);
+    if title.is_empty() || crate::desktop_observer::is_sensitive_privacy_context("", &title) {
+        return Err("이 창은 연속 관찰할 수 없습니다.".into());
     }
     let running = Arc::new(AtomicBool::new(true));
     let worker_flag = running.clone();
@@ -2505,7 +2581,12 @@ pub fn v2_start_visual_stream(
             while worker_flag.load(Ordering::Acquire) {
                 let tick_start = std::time::Instant::now();
                 let mut idle = false;
+                // Never follow a tab/title change into a different window context.
+                if read_hwnd_window_title(window) != title { break; }
                 if let Ok(frame) = surface.capture_window(window, pid) {
+                    if read_hwnd_window_title(window) != title || !worker_flag.load(Ordering::Acquire) {
+                        break;
+                    }
                     idle = process_captured_frame(&inner, &preview_flag, window, pid, frame, false);
                 }
                 let elapsed = tick_start.elapsed();
@@ -2518,6 +2599,7 @@ pub fn v2_start_visual_stream(
                     std::thread::sleep(target - elapsed);
                 }
             }
+            worker_flag.store(false, Ordering::Release);
         })
         .map_err(|e| format!("5 FPS 시각 스레드 시작 실패: {e}"))?;
 
@@ -2537,6 +2619,7 @@ pub fn v2_poll_visual_summary(
     state: State<'_, VisualSensingState>,
 ) -> VisualTickResult {
     let preview_visible = include_preview.unwrap_or(false);
+    let window_live_active = state.window_live_active();
     state
         .preview_requested
         .store(preview_visible, Ordering::Relaxed);
@@ -2552,6 +2635,7 @@ pub fn v2_poll_visual_summary(
     let capture_stale = fresh_ms > 0 && now_ms.saturating_sub(fresh_ms) > LIVE_FRAME_MAX_AGE_MS;
 
     VisualTickResult {
+        window_live_active,
         captured_at: s.last_captured_at,
         last_encoded_ms: s.last_encoded_ms,
         capture_stale,
@@ -2600,13 +2684,18 @@ pub fn v2_sync_playback_clock(
     position_ms: u64,
     duration_ms: u64,
     is_playing: bool,
+    elapsed_clock: Option<bool>,
     state: State<'_, VisualSensingState>,
 ) -> serde_json::Value {
     let now_ms = crate::app_audio::current_unix_ms();
-    let (playback_gen, jump, resumed) =
-        state.sync_playback_clock(&episode_id, position_ms, duration_ms, is_playing, now_ms);
+    let (playback_gen, jump, resumed) = if elapsed_clock.unwrap_or(false) {
+        state.sync_player_state(&episode_id, position_ms.max(1), 0, is_playing, now_ms, Some(false))
+    } else {
+        state.sync_playback_clock(&episode_id, position_ms, duration_ms, is_playing, now_ms)
+    };
     serde_json::json!({
         "playbackGen": playback_gen,
+        "positionMs": position_ms,
         "jump": jump,
         "resumed": resumed,
     })
@@ -2936,6 +3025,34 @@ mod tests {
         // Unbounded (paused user chat asking about frozen/paused screen) -> still returns paused frames!
         let (_, paused_chat) = state.recent_chronological_frames_since(3, 0);
         assert!(!paused_chat.is_empty());
+    }
+
+    #[test]
+    fn explicit_seek_events_distinguish_buffering_from_rewind() {
+        let v=VisualSensingState::default();
+        v.sync_player_state("a",67000,634000,true,10000,Some(false));
+        assert_eq!(v.sync_player_state("a",68000,634000,true,18000,Some(false)).0,1);
+        assert_eq!(v.sync_player_state("a",66000,634000,true,18100,Some(true)).0,2);
+    }
+
+    #[test]
+    fn live_heartbeat_does_not_look_like_a_seek() {
+        let v=VisualSensingState::default();
+        v.sync_player_state("a",2000,0,true,10000,Some(false));
+        for now in [16000,21000,30000] {
+            let pos=now-8000;
+            assert_eq!(v.sync_player_state("a",pos,0,true,now,Some(false)).0,1);
+            assert_eq!(v.inner.lock().unwrap().estimate_media_position_ms(now+500),Some(pos+500));
+        }
+        assert_eq!(v.sync_playback_clock("a",1000,0,true,31000).0,2);
+    }
+
+    #[test]
+    fn live_worker_requires_a_bound_window() {
+        let v=VisualSensingState::default();
+        assert!(configure_window_live(&v,0,0,true).is_err());
+        assert!(configure_window_live(&v,42,12,true).is_err());
+        assert!(!v.window_live_active());
     }
 
     #[test]

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "AIRI Companion Bridge",
-  "version": "0.1.0",
-  "description": "Streams 100%-cropped video frames, accurate playback clock, DOM captions, and ad filtering directly to local AIRI Companion (ws://127.0.0.1:9935).",
+  "version": "0.2.0",
+  "description": "AIRI Companion · 라이브는 실시간 화면, 일반 영상은 플랫폼 정보와 요청한 한 장만 전달합니다.",
   "permissions": [
     "activeTab",
     "tabs",

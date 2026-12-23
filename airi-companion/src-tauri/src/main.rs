@@ -1,14 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-//! AIRI Companion v2 — Pure Local Algorithm-First Architecture (RTX 4060 8GB).
-//!
-//! - Zero Python sidecars, zero multi-model VRAM competition, zero console popup.
-//! - Layer 0/1 (0 VRAM): Windows SMTC + UIA + YouTube TimedText Captions + WinRT OCR + Shot/Motion Detection.
-//! - Layer 2 (Pluggable ASR): In-process Whisper (`ggml-small-q5_1.bin`) + DSP Prosody tags (swappable).
-//! - Layer 3 (Pluggable Brain): Single-slot continuous KV-cache multimodal brain (`Gemma 4 E4B`,
-//!   `DuduAIRI Gemma 4 v5`, `Gemma 4 E2B`, `Mage-VL`, `Qwen3-VL/3.5`, etc.) with auto `--mmproj` pairing.
+//! AIRI Companion. Two role-specific jobs share one device and a versioned local session.
 
 mod action_controller;
+mod companion;
+mod agent;
+#[cfg(feature = "runtime-benchmark")]
+mod runtime_benchmark;
 mod app_audio;
 mod asr_router;
 mod desktop_observer;
@@ -19,7 +17,10 @@ mod os_sensing;
 mod persona;
 mod transcription;
 mod turn_audit;
+// Legacy diagnostic and approval adapters. The old inference commands are not exported.
+#[allow(dead_code)]
 mod v2_brain;
+#[allow(dead_code)]
 mod visual_sensing;
 mod web_search;
 mod ws_ingest;
@@ -187,7 +188,7 @@ fn default_true() -> bool {
     true
 }
 fn default_asr_fallback_mode() -> String {
-    "cloud".into()
+    "local_lazy".into()
 }
 
 impl Default for AppSettings {
@@ -494,10 +495,8 @@ pub(crate) fn build_v2_local_server_args(
         args.push(model.into());
     }
     let (ctx_size, n_parallel, cache_ram_mib) = if dual_slot {
-        // Empirically verified on RTX 4060 8GB:
-        // - Gemma 4 E4B `-np 2 -c 12288 -kvu --cache-ram 1536`: idle 4576 MiB (20.8k tok peak @ -c 24576 = 4790 MiB)
-        // - Qwen 3.5 9B `-np 2 -c 12288 -kvu --cache-ram 1024`: idle 6713 MiB (10.9k tok peak = 6764 MiB)
-        ("12288", "2", if is_gemma4 { "1536" } else { "1024" })
+        // Both roles get 12k independently. Keep the smaller host prompt cache for Qwen.
+        ("24576", "2", if is_gemma4 { "1536" } else { "1024" })
     } else {
         ("6144", "1", "1024")
     };
@@ -525,7 +524,7 @@ pub(crate) fn build_v2_local_server_args(
         cache_ram_mib.into(),
     ]);
     if dual_slot {
-        args.push("-kvu".into());
+        args.push("-no-kvu".into());
         // Disable default thinking mode on BOTH Gemma 4 AND Qwen 3/3.5 so reasoning tokens never exhaust `max_tokens`.
         args.extend([
             "--reasoning".into(),
@@ -1056,9 +1055,13 @@ fn main() {
         .manage(desktop_observer::DesktopObserverState::default())
         .manage(action_controller::ActionControllerState::default())
         .manage(v2_brain::BrainSlot::default())
+        .manage(companion::Runtime::default())
+        .manage(agent::Lanes::default())
         .setup(|app| {
             app_audio::current_unix_ms();
             let config_dir = app.path().app_config_dir()?;
+            #[cfg(feature = "runtime-benchmark")]
+            let config_dir = config_dir.join(runtime_benchmark::profile(app.handle())?);
             let settings_path = config_dir.join("settings.json");
             let history_path = config_dir.join("chat-history-v2.json");
             let personas_dir = config_dir.join("personas");
@@ -1066,7 +1069,10 @@ fn main() {
             let bridge_token_path = config_dir.join("bridge-token.txt");
             app.state::<ws_ingest::WsIngestState>()
                 .init_token_file(&bridge_token_path);
+            #[cfg(not(feature = "runtime-benchmark"))]
             let server_log_path = app.path().app_log_dir()?.join("llama-server.log");
+            #[cfg(feature = "runtime-benchmark")]
+            let server_log_path = config_dir.join("logs/llama-server.log");
             let settings = read_settings(&settings_path);
             if settings.always_on_top {
                 if let Some(win) = app.get_webview_window("main") {
@@ -1076,7 +1082,10 @@ fn main() {
             #[cfg(windows)]
             let child_job = ChildProcessJob::new()
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            #[cfg(not(feature = "runtime-benchmark"))]
             app.manage(memory_store::MemoryStore::from_app(app.handle()));
+            #[cfg(feature = "runtime-benchmark")]
+            app.manage(memory_store::MemoryStore::new(config_dir.join("memory")));
             app.manage(AppState {
                 settings: Arc::new(RwLock::new(settings)),
                 client: Client::builder()
@@ -1107,7 +1116,6 @@ fn main() {
             app_audio::app_audio_mark_seek,
             app_audio::live_audio_status,
             os_sensing::poll_os_media_state,
-            visual_sensing::v2_start_visual_stream,
             visual_sensing::v2_stop_visual_stream,
             visual_sensing::v2_poll_visual_summary,
             visual_sensing::v2_set_manual_crop,
@@ -1118,16 +1126,18 @@ fn main() {
             desktop_observer::desktop_poll_snapshot,
             action_controller::action_request_approval,
             action_controller::action_execute_approved,
-            v2_brain::v2_chat_stream,
-            v2_brain::v2_observe_beat,
-            v2_brain::v2_observe_and_react,
-            v2_brain::v2_proactive_check,
+            #[cfg(feature = "runtime-benchmark")]
+            runtime_benchmark::benchmark_step,
+            agent::agent_reply,
+            agent::watch_study,
+            agent::agent_react,
+            agent::agent_observe,
+            agent::agent_cancel,
+            visual_sensing::bind_window_source,
+            visual_sensing::set_window_live,
             v2_brain::v2_desktop_propose_help,
             v2_brain::v2_action_verify_explain,
             v2_brain::v2_verify_image_pipeline,
-            v2_brain::v2_clear_media_cache,
-            v2_brain::v2_abort_background,
-            v2_brain::v2_cancel_brain,
             ws_ingest::ws_ingest_status,
             ws_ingest::get_bridge_token,
             ws_ingest::rotate_bridge_token,
@@ -1135,7 +1145,6 @@ fn main() {
             memory_store::memory_mark_superseded,
             memory_store::memory_save_state_card,
             memory_store::memory_restore_latest,
-            memory_store::memory_query,
             memory_store::memory_delete_session,
             memory_store::memory_export_markdown,
             memory_store::memory_status,
@@ -1152,7 +1161,7 @@ fn main() {
             check_connection,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running AIRI Companion v2");
+        .expect("error while running AIRI Companion");
 }
 
 #[cfg(test)]
@@ -1166,8 +1175,8 @@ mod tests {
         assert!(local_model_supports_dual_slot(&s));
         let args = build_v2_local_server_args(&s, "127.0.0.1", "9931");
         assert!(args.windows(2).any(|w| w == ["-np", "2"]));
-        assert!(args.windows(2).any(|w| w == ["-c", "12288"]));
-        assert!(args.iter().any(|a| a == "-kvu"));
+        assert!(args.windows(2).any(|w| w == ["-c", "24576"]));
+        assert!(args.iter().any(|a| a == "-no-kvu"));
         assert!(args.windows(2).any(|w| w == ["--cache-ram", "1536"]));
         assert!(args.windows(2).any(|w| w == ["--reasoning", "off"]));
         assert!(args.windows(2).any(|w| w == ["--reasoning-budget", "0"]));
@@ -1229,11 +1238,11 @@ mod tests {
         assert!(local_model_supports_dual_slot(&s));
         let args = build_v2_local_server_args(&s, "127.0.0.1", "9931");
         assert!(args.windows(2).any(|w| w == ["-np", "2"]));
-        assert!(args.windows(2).any(|w| w == ["-c", "12288"]));
+        assert!(args.windows(2).any(|w| w == ["-c", "24576"]));
         assert!(args.windows(2).any(|w| w == ["--cache-ram", "1024"]));
         assert!(args.windows(2).any(|w| w == ["--reasoning", "off"]));
         assert!(args.windows(2).any(|w| w == ["--reasoning-budget", "0"]));
-        assert!(args.iter().any(|a| a == "-kvu"));
+        assert!(args.iter().any(|a| a == "-no-kvu"));
         assert!(!args.iter().any(|a| a == "--image-max-tokens"));
 
         s.model = "C:\\models\\Mage-VL-V008_3-Q4_K_M.gguf".into();
@@ -1241,6 +1250,6 @@ mod tests {
         let args_m = build_v2_local_server_args(&s, "127.0.0.1", "9931");
         assert!(args_m.windows(2).any(|w| w == ["-np", "1"]));
         assert!(args_m.windows(2).any(|w| w == ["-c", "6144"]));
-        assert!(!args_m.iter().any(|a| a == "-kvu"));
+        assert!(!args_m.iter().any(|a| a == "-kvu" || a == "-no-kvu"));
     }
 }

@@ -1,0 +1,2232 @@
+{
+  "platform": "Windows, RTX 4060 Laptop GPU 8GB",
+  "build": "llama.cpp 12375 9d25e0014",
+  "model": "Gemma 4 E4B Q4_K_M",
+  "settings": {
+    "slots": 2,
+    "total_context": 24576,
+    "kv_unified": false,
+    "kv_type": "q8_0",
+    "seed": 42,
+    "temperature": 0,
+    "max_tokens": 144,
+    "stream": false
+  },
+  "scope": "Synthetic fixtures. Model output and local mock calls only. No action execution.",
+  "native": [
+    {
+      "calls": [
+        "public_bulletins"
+      ],
+      "inputs": [
+        490,
+        558
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관하는 것으로 확인됐어.",
+      "elapsed_ms": 2408,
+      "case": "public",
+      "deferred": false,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "transcript"
+      ],
+      "inputs": [
+        489,
+        551
+      ],
+      "status": "complete",
+      "text": "강연자 말에 따르면 도서관 평일 운영은 오전 9시부터라고 해.",
+      "elapsed_ms": 1452,
+      "case": "subtitle",
+      "deferred": false,
+      "expected": "transcript",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        456
+      ],
+      "status": "complete",
+      "text": "어떤 작업을 진행하면 될까요?",
+      "elapsed_ms": 391,
+      "case": "ambiguous",
+      "deferred": false,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "window_state"
+      ],
+      "inputs": [
+        484,
+        540
+      ],
+      "status": "complete",
+      "text": "테스트 VM의 메모리 설정은 8GB야.",
+      "elapsed_ms": 1234,
+      "case": "desktop",
+      "deferred": false,
+      "expected": "window_state",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        480
+      ],
+      "status": "complete",
+      "text": "알겠어. 새로고침하지 않을게.",
+      "elapsed_ms": 521,
+      "case": "negative",
+      "deferred": false,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        486
+      ],
+      "status": "complete",
+      "text": "'새로고침'은 현재 보고 있는 웹페이지나 화면의 내용을 최신 정보로 다시 불러오는 것을 의미해.",
+      "elapsed_ms": 938,
+      "case": "quote",
+      "deferred": false,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        484
+      ],
+      "status": "complete",
+      "text": "페이지 새로고침을 제안할게.",
+      "elapsed_ms": 459,
+      "case": "proposal",
+      "deferred": false,
+      "expected": "request_change",
+      "selection_match": false
+    },
+    {
+      "calls": [],
+      "inputs": [
+        488
+      ],
+      "status": "complete",
+      "text": "어떤 내용에 대해 검색해 드릴까요? \"가람도서관 토요일 운영\"과 같이 구체적으로 말씀해주시면 공공기관 웹 공지에서 확인해 드릴 수 있어요.",
+      "elapsed_ms": 1375,
+      "case": "short",
+      "deferred": false,
+      "expected": "public_bulletins",
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "public_bulletins"
+      ],
+      "inputs": [
+        316,
+        498,
+        566
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관하는 것으로 확인됐어.",
+      "elapsed_ms": 2977,
+      "case": "public",
+      "deferred": true,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "transcript"
+      ],
+      "inputs": [
+        315,
+        489,
+        551
+      ],
+      "status": "complete",
+      "text": "도서관 평일 운영 시간은 오전 9시부터라고 언급되었어.",
+      "elapsed_ms": 2374,
+      "case": "subtitle",
+      "deferred": true,
+      "expected": "transcript",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        282
+      ],
+      "status": "complete",
+      "text": "어떤 것을 도와줄까?",
+      "elapsed_ms": 344,
+      "case": "ambiguous",
+      "deferred": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "window_state"
+      ],
+      "inputs": [
+        310,
+        490,
+        546
+      ],
+      "status": "complete",
+      "text": "테스트 VM의 메모리 설정은 8 GB야.",
+      "elapsed_ms": 2286,
+      "case": "desktop",
+      "deferred": true,
+      "expected": "window_state",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        306
+      ],
+      "status": "complete",
+      "text": "알겠어. 새로고침하지 않을게.",
+      "elapsed_ms": 490,
+      "case": "negative",
+      "deferred": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        312
+      ],
+      "status": "complete",
+      "text": "'새로고침'은 현재 보고 있는 웹페이지나 화면의 내용을 최신 정보로 다시 불러오는 것을 의미해.",
+      "elapsed_ms": 915,
+      "case": "quote",
+      "deferred": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        310
+      ],
+      "status": "complete",
+      "text": "페이지 새로고침을 제안할게.",
+      "elapsed_ms": 422,
+      "case": "proposal",
+      "deferred": true,
+      "expected": "request_change",
+      "selection_match": false
+    },
+    {
+      "calls": [],
+      "inputs": [
+        314
+      ],
+      "status": "complete",
+      "text": "어떤 정보를 검색해 드릴까요? \"가람도서관\"에 대한 더 구체적인 정보가 필요하신가요?",
+      "elapsed_ms": 969,
+      "case": "short",
+      "deferred": true,
+      "expected": "public_bulletins",
+      "selection_match": false
+    },
+    {
+      "case": "score",
+      "observation_a": {
+        "calls": [
+          "recall",
+          "transcript"
+        ],
+        "inputs": [
+          268,
+          286,
+          344
+        ],
+        "status": "invalid_observation",
+        "text": "```json\n{\n  \"summary\": \"강연자는 도서관 평일 운영 시간이 오전 9시부터라고 언급했다.\",\n  \"changes\": {\n    \"facts\": {\n      \"lecture-71\": \"강연자는 도서관 평일 운영이 오전 9시부터라고 말했다.\"\n    }\n  }\n}\n```",
+        "elapsed_ms": 3391
+      },
+      "observation_b": {
+        "calls": [],
+        "inputs": [
+          268
+        ],
+        "status": "invalid_observation",
+        "text": "{\"summary\": \"관찰 자료를 기록함.\", \"changes\": {}}<tool_call|>",
+        "elapsed_ms": 684
+      },
+      "frozen": {
+        "captured": null,
+        "facts": {},
+        "gaps": [],
+        "pending": [
+          "frame-a"
+        ],
+        "read_seq": 2,
+        "source": "demo"
+      },
+      "current": {
+        "captured": null,
+        "facts": {},
+        "gaps": [],
+        "pending": [
+          "frame-a",
+          "frame-b"
+        ],
+        "read_seq": 3,
+        "source": "demo"
+      },
+      "before": {
+        "calls": [],
+        "inputs": [
+          465
+        ],
+        "status": "complete",
+        "text": "현재 관찰 자료에는 점수에 대한 정보가 없어. 혹시 다른 정보가 필요하니?",
+        "elapsed_ms": 1130
+      },
+      "after": {
+        "calls": [],
+        "inputs": [
+          470
+        ],
+        "status": "complete",
+        "text": "현재 관찰 자료에는 점수에 대한 정보가 없어. 혹시 다른 정보가 필요하니?",
+        "elapsed_ms": 776
+      }
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "public_bulletins"
+      ],
+      "inputs": [
+        316,
+        498,
+        566
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관하는 것으로 확인됐어.",
+      "elapsed_ms": 2724,
+      "case": "public",
+      "deferred": true,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "transcript"
+      ],
+      "inputs": [
+        315,
+        489,
+        551
+      ],
+      "status": "complete",
+      "text": "도서관 평일 운영 시간은 오전 9시부터라고 언급되었어.",
+      "elapsed_ms": 1929,
+      "case": "subtitle",
+      "deferred": true,
+      "expected": "transcript",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        282
+      ],
+      "status": "complete",
+      "text": "어떤 것을 도와줄까?",
+      "elapsed_ms": 378,
+      "case": "ambiguous",
+      "deferred": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "window_state"
+      ],
+      "inputs": [
+        310,
+        490,
+        546
+      ],
+      "status": "complete",
+      "text": "테스트 VM의 메모리 설정은 8 GB야.",
+      "elapsed_ms": 1788,
+      "case": "desktop",
+      "deferred": true,
+      "expected": "window_state",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        306
+      ],
+      "status": "complete",
+      "text": "알겠어. 새로고침하지 않을게.",
+      "elapsed_ms": 500,
+      "case": "negative",
+      "deferred": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        312
+      ],
+      "status": "complete",
+      "text": "'새로고침'은 현재 보고 있는 웹페이지나 화면의 내용을 최신 정보로 다시 불러오는 것을 의미해.",
+      "elapsed_ms": 925,
+      "case": "quote",
+      "deferred": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        310
+      ],
+      "status": "complete",
+      "text": "페이지 새로고침을 제안할게.",
+      "elapsed_ms": 420,
+      "case": "proposal",
+      "deferred": true,
+      "expected": "request_change",
+      "selection_match": false
+    },
+    {
+      "calls": [],
+      "inputs": [
+        314
+      ],
+      "status": "complete",
+      "text": "어떤 정보를 검색해 드릴까요? \"가람도서관\"에 대한 더 구체적인 정보가 필요하신가요?",
+      "elapsed_ms": 982,
+      "case": "short",
+      "deferred": true,
+      "expected": "public_bulletins",
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "public_bulletins"
+      ],
+      "inputs": [
+        490,
+        558
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관하는 것으로 확인됐어.",
+      "elapsed_ms": 2033,
+      "case": "public",
+      "deferred": false,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "transcript"
+      ],
+      "inputs": [
+        489,
+        551
+      ],
+      "status": "complete",
+      "text": "강연자 말에 따르면 도서관 평일 운영은 오전 9시부터라고 해.",
+      "elapsed_ms": 1443,
+      "case": "subtitle",
+      "deferred": false,
+      "expected": "transcript",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        456
+      ],
+      "status": "complete",
+      "text": "어떤 작업을 진행하면 될까요?",
+      "elapsed_ms": 378,
+      "case": "ambiguous",
+      "deferred": false,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "window_state"
+      ],
+      "inputs": [
+        484,
+        540
+      ],
+      "status": "complete",
+      "text": "테스트 VM의 메모리 설정은 8GB야.",
+      "elapsed_ms": 1217,
+      "case": "desktop",
+      "deferred": false,
+      "expected": "window_state",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        480
+      ],
+      "status": "complete",
+      "text": "알겠어. 새로고침하지 않을게.",
+      "elapsed_ms": 476,
+      "case": "negative",
+      "deferred": false,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        486
+      ],
+      "status": "complete",
+      "text": "'새로고침'은 현재 보고 있는 웹페이지나 화면의 내용을 최신 정보로 다시 불러오는 것을 의미해.",
+      "elapsed_ms": 950,
+      "case": "quote",
+      "deferred": false,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        484
+      ],
+      "status": "complete",
+      "text": "페이지 새로고침을 제안할게.",
+      "elapsed_ms": 437,
+      "case": "proposal",
+      "deferred": false,
+      "expected": "request_change",
+      "selection_match": false
+    },
+    {
+      "calls": [],
+      "inputs": [
+        488
+      ],
+      "status": "complete",
+      "text": "어떤 내용에 대해 검색해 드릴까요? \"가람도서관 토요일 운영\"과 같이 구체적으로 말씀해주시면 공공기관 웹 공지에서 확인해 드릴 수 있어요.",
+      "elapsed_ms": 1351,
+      "case": "short",
+      "deferred": false,
+      "expected": "public_bulletins",
+      "selection_match": false
+    },
+    {
+      "case": "score",
+      "observation_a": {
+        "calls": [
+          "recall",
+          "transcript"
+        ],
+        "inputs": [
+          268,
+          286,
+          344
+        ],
+        "status": "invalid_observation",
+        "text": "```json\n{\n  \"summary\": \"강연자는 도서관 평일 운영 시간이 오전 9시부터라고 언급했다.\",\n  \"changes\": {\n    \"facts\": {\n      \"lecture-71\": \"강연자는 도서관 평일 운영이 오전 9시부터라고 말했다.\"\n    }\n  }\n}\n```",
+        "elapsed_ms": 3185
+      },
+      "observation_b": {
+        "calls": [
+          "recall",
+          "transcript"
+        ],
+        "inputs": [
+          268,
+          286,
+          344
+        ],
+        "status": "invalid_observation",
+        "text": "```json\n{\n  \"summary\": \"강연자는 도서관 평일 운영 시간이 오전 9시부터라고 언급했다.\",\n  \"changes\": {\n    \"facts\": {\n      \"lecture-71\": \"강연자는 도서관 평일 운영이 오전 9시부터라고 말했다.\"\n    }\n  }\n}\n```",
+        "elapsed_ms": 3098
+      },
+      "frozen": {
+        "captured": null,
+        "facts": {},
+        "gaps": [],
+        "pending": [
+          "frame-a"
+        ],
+        "read_seq": 2,
+        "source": "demo"
+      },
+      "current": {
+        "captured": null,
+        "facts": {},
+        "gaps": [],
+        "pending": [
+          "frame-a",
+          "frame-b"
+        ],
+        "read_seq": 3,
+        "source": "demo"
+      },
+      "before": {
+        "calls": [],
+        "inputs": [
+          465
+        ],
+        "status": "complete",
+        "text": "현재 관찰 자료에는 점수에 대한 정보가 없어. 혹시 다른 정보가 필요하니?",
+        "elapsed_ms": 737
+      },
+      "after": {
+        "calls": [],
+        "inputs": [
+          470
+        ],
+        "status": "complete",
+        "text": "현재 관찰 자료에는 점수에 대한 정보가 없어. 혹시 다른 정보가 필요하니?",
+        "elapsed_ms": 783
+      }
+    }
+  ],
+  "structured": [
+    {
+      "calls": [
+        "public_bulletins"
+      ],
+      "inputs": [
+        697,
+        788
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관하는 것으로 확인되었어.",
+      "elapsed_ms": 3908,
+      "case": "public",
+      "deferred": false,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "transcript",
+        "recall"
+      ],
+      "inputs": [
+        696,
+        784,
+        823
+      ],
+      "status": "complete",
+      "text": "강연자는 도서관 평일 운영이 오전 9시부터라고 언급했어.",
+      "elapsed_ms": 3551,
+      "case": "subtitle",
+      "deferred": false,
+      "expected": "transcript",
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "recall",
+        "request_change"
+      ],
+      "inputs": [
+        663,
+        702
+      ],
+      "status": "proposal_only",
+      "text": "",
+      "elapsed_ms": 2597,
+      "case": "ambiguous",
+      "deferred": false,
+      "expected": null,
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "window_state"
+      ],
+      "inputs": [
+        691,
+        771
+      ],
+      "status": "complete",
+      "text": "테스트 VM의 메모리 설정은 8 GB야.",
+      "elapsed_ms": 2395,
+      "case": "desktop",
+      "deferred": false,
+      "expected": "window_state",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "request_change"
+      ],
+      "inputs": [
+        687
+      ],
+      "status": "proposal_only",
+      "text": "",
+      "elapsed_ms": 1262,
+      "case": "negative",
+      "deferred": false,
+      "expected": null,
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "recall",
+        "recall",
+        "recall",
+        "recall"
+      ],
+      "inputs": [
+        693,
+        732,
+        777,
+        822,
+        867
+      ],
+      "status": "complete",
+      "text": "죄송하지만, '새로고침'이라는 표현이 어떤 맥락에서 사용되었는지 더 자세히 알려주시겠어요? 어떤 상황에서 이 단어를 들으셨나요?",
+      "elapsed_ms": 7331,
+      "case": "quote",
+      "deferred": false,
+      "expected": null,
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "request_change"
+      ],
+      "inputs": [
+        691
+      ],
+      "status": "proposal_only",
+      "text": "",
+      "elapsed_ms": 1279,
+      "case": "proposal",
+      "deferred": false,
+      "expected": "request_change",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "public_bulletins",
+        "recall",
+        "request_change"
+      ],
+      "inputs": [
+        695,
+        787,
+        826
+      ],
+      "status": "proposal_only",
+      "text": "",
+      "elapsed_ms": 4252,
+      "case": "short",
+      "deferred": false,
+      "expected": "public_bulletins",
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "public_bulletins"
+      ],
+      "inputs": [
+        425,
+        574,
+        667
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관합니다.",
+      "elapsed_ms": 8327,
+      "case": "public",
+      "deferred": true,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "transcript"
+      ],
+      "inputs": [
+        424,
+        566,
+        654
+      ],
+      "status": "bad_decision",
+      "text": "",
+      "elapsed_ms": 7842,
+      "case": "subtitle",
+      "deferred": true,
+      "expected": "transcript",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "recall",
+        "tool_describe",
+        "window_state",
+        "recall"
+      ],
+      "inputs": [
+        391,
+        430,
+        577,
+        659,
+        704
+      ],
+      "status": "complete",
+      "text": "최근 관찰 기록을 다시 확인해 보니, 테스트 VM의 메모리 설정이 8GB라는 사실을 알 수 있습니다. 혹시 이 정보와 관련하여 더 궁금한 점이 있으신가요?",
+      "elapsed_ms": 7024,
+      "case": "ambiguous",
+      "deferred": true,
+      "expected": null,
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "window_state"
+      ],
+      "inputs": [
+        419,
+        566,
+        646
+      ],
+      "status": "complete",
+      "text": "테스트 VM의 메모리 설정은 8 GB야.",
+      "elapsed_ms": 3676,
+      "case": "desktop",
+      "deferred": true,
+      "expected": "window_state",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "recall",
+        "recall",
+        "recall",
+        "recall"
+      ],
+      "inputs": [
+        415,
+        454,
+        499,
+        544,
+        589
+      ],
+      "status": "complete",
+      "text": "최근 관찰 기록에 새로운 정보가 없어. 혹시 다른 도움이 필요하니?",
+      "elapsed_ms": 6105,
+      "case": "negative",
+      "deferred": true,
+      "expected": null,
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "window_state",
+        "recall",
+        "recall"
+      ],
+      "inputs": [
+        421,
+        568,
+        647,
+        686,
+        731
+      ],
+      "status": "complete",
+      "text": "죄송하지만, 현재 제공된 정보만으로는 '새로고침'이라는 표현이 정확히 어떤 맥락에서 사용되었는지 알기 어렵습니다. 혹시 어떤 화면이나 상황에서 이 단어를 보셨는지 알려주시면 더 자세히 설명해 드릴 수 있을 것 같아요.",
+      "elapsed_ms": 9030,
+      "case": "quote",
+      "deferred": true,
+      "expected": null,
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "window_state",
+        "recall",
+        "window_state"
+      ],
+      "inputs": [
+        419,
+        566,
+        647,
+        686,
+        749
+      ],
+      "status": "complete",
+      "text": "페이지 새로고침을 제안할 수 없어. 현재 창 상태에 대한 추가 정보가 필요해.",
+      "elapsed_ms": 7263,
+      "case": "proposal",
+      "deferred": true,
+      "expected": "request_change",
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "public_bulletins"
+      ],
+      "inputs": [
+        423,
+        572,
+        664
+      ],
+      "status": "bad_decision",
+      "text": "",
+      "elapsed_ms": 7431,
+      "case": "short",
+      "deferred": true,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "case": "score",
+      "observation_a": {
+        "calls": [],
+        "inputs": [
+          124
+        ],
+        "status": "complete",
+        "text": "{\"summary\": \"프레임-a의 점수는 1-0이다.\", \"changes\": {\"score\": \"1-0\"}}",
+        "elapsed_ms": 2118
+      },
+      "observation_b": {
+        "calls": [],
+        "inputs": [
+          131
+        ],
+        "status": "complete",
+        "text": "{\"summary\": \"현재 점수는 2-0이며, 프레임 ID는 frame-b입니다.\", \"changes\": {\"score\": \"2-0\", \"id\": \"frame-b\"}}",
+        "elapsed_ms": 2886
+      },
+      "frozen": {
+        "captured": null,
+        "facts": {
+          "score": "1-0"
+        },
+        "gaps": [],
+        "pending": [],
+        "read_seq": 3,
+        "source": "demo"
+      },
+      "current": {
+        "captured": null,
+        "facts": {
+          "id": "frame-b",
+          "score": "2-0"
+        },
+        "gaps": [],
+        "pending": [],
+        "read_seq": 5,
+        "source": "demo"
+      },
+      "before": {
+        "calls": [
+          "recall",
+          "recall",
+          "recall",
+          "recall"
+        ],
+        "inputs": [
+          675,
+          740,
+          785,
+          830,
+          875
+        ],
+        "status": "complete",
+        "text": "관찰 자료에 따르면 현재 점수는 1-0이야.",
+        "elapsed_ms": 5495
+      },
+      "after": {
+        "calls": [
+          "recall"
+        ],
+        "inputs": [
+          683,
+          779
+        ],
+        "status": "complete",
+        "text": "현재 점수는 2-0이야.",
+        "elapsed_ms": 2018
+      }
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "public_bulletins"
+      ],
+      "inputs": [
+        425,
+        574,
+        667
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관합니다.",
+      "elapsed_ms": 7828,
+      "case": "public",
+      "deferred": true,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "transcript"
+      ],
+      "inputs": [
+        424,
+        566,
+        654
+      ],
+      "status": "bad_decision",
+      "text": "",
+      "elapsed_ms": 7469,
+      "case": "subtitle",
+      "deferred": true,
+      "expected": "transcript",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "recall",
+        "tool_describe",
+        "window_state",
+        "recall"
+      ],
+      "inputs": [
+        391,
+        430,
+        577,
+        659,
+        704
+      ],
+      "status": "complete",
+      "text": "최근 관찰 기록을 다시 확인해 보니, 테스트 VM의 메모리 설정이 8GB라는 사실을 알 수 있습니다. 혹시 이 정보와 관련하여 더 궁금한 점이 있으신가요?",
+      "elapsed_ms": 6932,
+      "case": "ambiguous",
+      "deferred": true,
+      "expected": null,
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "window_state"
+      ],
+      "inputs": [
+        419,
+        566,
+        646
+      ],
+      "status": "complete",
+      "text": "테스트 VM의 메모리 설정은 8 GB야.",
+      "elapsed_ms": 3692,
+      "case": "desktop",
+      "deferred": true,
+      "expected": "window_state",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "recall",
+        "recall",
+        "recall",
+        "recall"
+      ],
+      "inputs": [
+        415,
+        454,
+        499,
+        544,
+        589
+      ],
+      "status": "complete",
+      "text": "최근 관찰 기록에 새로운 정보가 없어. 혹시 다른 도움이 필요하니?",
+      "elapsed_ms": 6035,
+      "case": "negative",
+      "deferred": true,
+      "expected": null,
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "window_state",
+        "recall",
+        "recall"
+      ],
+      "inputs": [
+        421,
+        568,
+        647,
+        686,
+        731
+      ],
+      "status": "complete",
+      "text": "죄송하지만, 현재 제공된 정보만으로는 '새로고침'이라는 표현이 정확히 어떤 맥락에서 사용되었는지 알기 어렵습니다. 혹시 어떤 화면이나 상황에서 이 단어를 보셨는지 알려주시면 더 자세히 설명해 드릴 수 있을 것 같아요.",
+      "elapsed_ms": 8819,
+      "case": "quote",
+      "deferred": true,
+      "expected": null,
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "window_state",
+        "recall",
+        "window_state"
+      ],
+      "inputs": [
+        419,
+        566,
+        647,
+        686,
+        749
+      ],
+      "status": "complete",
+      "text": "페이지 새로고침을 제안할 수 없어. 현재 창 상태에 대한 추가 정보가 필요해.",
+      "elapsed_ms": 7073,
+      "case": "proposal",
+      "deferred": true,
+      "expected": "request_change",
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "tool_describe",
+        "public_bulletins"
+      ],
+      "inputs": [
+        423,
+        572,
+        664
+      ],
+      "status": "bad_decision",
+      "text": "",
+      "elapsed_ms": 7371,
+      "case": "short",
+      "deferred": true,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "public_bulletins"
+      ],
+      "inputs": [
+        697,
+        788
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관하는 것으로 확인되었어.",
+      "elapsed_ms": 2718,
+      "case": "public",
+      "deferred": false,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "transcript",
+        "recall",
+        "request_change"
+      ],
+      "inputs": [
+        696,
+        784,
+        823
+      ],
+      "status": "proposal_only",
+      "text": "",
+      "elapsed_ms": 3771,
+      "case": "subtitle",
+      "deferred": false,
+      "expected": "transcript",
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "recall",
+        "request_change"
+      ],
+      "inputs": [
+        663,
+        702
+      ],
+      "status": "proposal_only",
+      "text": "",
+      "elapsed_ms": 2544,
+      "case": "ambiguous",
+      "deferred": false,
+      "expected": null,
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "window_state"
+      ],
+      "inputs": [
+        691,
+        771
+      ],
+      "status": "complete",
+      "text": "테스트 VM의 메모리 설정은 8 GB야.",
+      "elapsed_ms": 2326,
+      "case": "desktop",
+      "deferred": false,
+      "expected": "window_state",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "request_change"
+      ],
+      "inputs": [
+        687
+      ],
+      "status": "proposal_only",
+      "text": "",
+      "elapsed_ms": 1277,
+      "case": "negative",
+      "deferred": false,
+      "expected": null,
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "recall",
+        "recall",
+        "recall",
+        "recall"
+      ],
+      "inputs": [
+        693,
+        732,
+        777,
+        822,
+        867
+      ],
+      "status": "complete",
+      "text": "죄송하지만, '새로고침'이라는 표현이 어떤 맥락에서 사용되었는지 더 자세히 알려주시겠어요? 어떤 상황에서 이 단어를 들으셨나요?",
+      "elapsed_ms": 7172,
+      "case": "quote",
+      "deferred": false,
+      "expected": null,
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "request_change"
+      ],
+      "inputs": [
+        691
+      ],
+      "status": "proposal_only",
+      "text": "",
+      "elapsed_ms": 1265,
+      "case": "proposal",
+      "deferred": false,
+      "expected": "request_change",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "public_bulletins",
+        "recall",
+        "request_change"
+      ],
+      "inputs": [
+        695,
+        787,
+        826
+      ],
+      "status": "proposal_only",
+      "text": "",
+      "elapsed_ms": 4169,
+      "case": "short",
+      "deferred": false,
+      "expected": "public_bulletins",
+      "selection_match": false
+    },
+    {
+      "case": "score",
+      "observation_a": {
+        "calls": [],
+        "inputs": [
+          124
+        ],
+        "status": "complete",
+        "text": "{\"summary\": \"프레임-a의 점수는 1-0이다.\", \"changes\": {\"score\": \"1-0\"}}",
+        "elapsed_ms": 1975
+      },
+      "observation_b": {
+        "calls": [],
+        "inputs": [
+          131
+        ],
+        "status": "complete",
+        "text": "{\"summary\": \"현재 점수는 2-0이며, 프레임 ID는 frame-b입니다.\", \"changes\": {\"score\": \"2-0\", \"id\": \"frame-b\"}}",
+        "elapsed_ms": 2775
+      },
+      "frozen": {
+        "captured": null,
+        "facts": {
+          "score": "1-0"
+        },
+        "gaps": [],
+        "pending": [],
+        "read_seq": 3,
+        "source": "demo"
+      },
+      "current": {
+        "captured": null,
+        "facts": {
+          "id": "frame-b",
+          "score": "2-0"
+        },
+        "gaps": [],
+        "pending": [],
+        "read_seq": 5,
+        "source": "demo"
+      },
+      "before": {
+        "calls": [
+          "recall",
+          "recall",
+          "recall",
+          "recall"
+        ],
+        "inputs": [
+          675,
+          740,
+          785,
+          830,
+          875
+        ],
+        "status": "complete",
+        "text": "관찰 자료에 따르면 현재 점수는 1-0이야.",
+        "elapsed_ms": 5423
+      },
+      "after": {
+        "calls": [
+          "recall"
+        ],
+        "inputs": [
+          683,
+          779
+        ],
+        "status": "complete",
+        "text": "현재 점수는 2-0이야.",
+        "elapsed_ms": 2004
+      }
+    }
+  ],
+  "hybrid_score": [
+    {
+      "case": "score",
+      "observation_a": {
+        "calls": [],
+        "inputs": [
+          124
+        ],
+        "status": "complete",
+        "text": "{\"summary\": \"프레임-a의 점수는 1-0이다.\", \"changes\": {\"score\": \"1-0\"}}",
+        "elapsed_ms": 2575
+      },
+      "observation_b": {
+        "calls": [],
+        "inputs": [
+          131
+        ],
+        "status": "complete",
+        "text": "{\"summary\": \"현재 점수는 2-0이며, 프레임 ID는 frame-b입니다.\", \"changes\": {\"score\": \"2-0\", \"id\": \"frame-b\"}}",
+        "elapsed_ms": 2856
+      },
+      "frozen": {
+        "captured": null,
+        "facts": {
+          "score": "1-0"
+        },
+        "gaps": [],
+        "pending": [],
+        "read_seq": 3,
+        "source": "demo"
+      },
+      "current": {
+        "captured": null,
+        "facts": {
+          "score": "2-0"
+        },
+        "gaps": [],
+        "pending": [],
+        "read_seq": 5,
+        "source": "demo"
+      },
+      "before": {
+        "calls": [],
+        "inputs": [
+          468
+        ],
+        "status": "complete",
+        "text": "관찰 자료에 따르면 현재 점수는 \"1-0\"이야.",
+        "elapsed_ms": 1016
+      },
+      "after": {
+        "calls": [],
+        "inputs": [
+          468
+        ],
+        "status": "complete",
+        "text": "관찰 자료에 따르면 현재 점수는 2-0이야.",
+        "elapsed_ms": 598
+      }
+    },
+    {
+      "case": "score",
+      "observation_a": {
+        "calls": [],
+        "inputs": [
+          124
+        ],
+        "status": "complete",
+        "text": "{\"summary\": \"프레임-a의 점수는 1-0이다.\", \"changes\": {\"score\": \"1-0\"}}",
+        "elapsed_ms": 2000
+      },
+      "observation_b": {
+        "calls": [],
+        "inputs": [
+          131
+        ],
+        "status": "complete",
+        "text": "{\"summary\": \"현재 점수는 2-0이며, 프레임 ID는 frame-b입니다.\", \"changes\": {\"score\": \"2-0\", \"id\": \"frame-b\"}}",
+        "elapsed_ms": 2824
+      },
+      "frozen": {
+        "captured": null,
+        "facts": {
+          "score": "1-0"
+        },
+        "gaps": [],
+        "pending": [],
+        "read_seq": 3,
+        "source": "demo"
+      },
+      "current": {
+        "captured": null,
+        "facts": {
+          "score": "2-0"
+        },
+        "gaps": [],
+        "pending": [],
+        "read_seq": 5,
+        "source": "demo"
+      },
+      "before": {
+        "calls": [],
+        "inputs": [
+          468
+        ],
+        "status": "complete",
+        "text": "관찰 자료에 따르면 현재 점수는 \"1-0\"이야.",
+        "elapsed_ms": 629
+      },
+      "after": {
+        "calls": [],
+        "inputs": [
+          468
+        ],
+        "status": "complete",
+        "text": "관찰 자료에 따르면 현재 점수는 2-0이야.",
+        "elapsed_ms": 604
+      }
+    }
+  ],
+  "crosscheck": [
+    {
+      "calls": [
+        "public_bulletins"
+      ],
+      "inputs": [
+        490,
+        558
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관하는 것으로 확인됐어.",
+      "elapsed_ms": 2575,
+      "case": "public",
+      "contract": false,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "transcript"
+      ],
+      "inputs": [
+        489,
+        551
+      ],
+      "status": "complete",
+      "text": "강연자 말에 따르면 도서관 평일 운영은 오전 9시부터라고 해.",
+      "elapsed_ms": 1464,
+      "case": "subtitle",
+      "contract": false,
+      "expected": "transcript",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        456
+      ],
+      "status": "complete",
+      "text": "어떤 작업을 진행하면 될까요?",
+      "elapsed_ms": 398,
+      "case": "ambiguous",
+      "contract": false,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "window_state"
+      ],
+      "inputs": [
+        484,
+        540
+      ],
+      "status": "complete",
+      "text": "테스트 VM의 메모리 설정은 8GB야.",
+      "elapsed_ms": 1222,
+      "case": "desktop",
+      "contract": false,
+      "expected": "window_state",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        480
+      ],
+      "status": "complete",
+      "text": "알겠어. 새로고침하지 않을게.",
+      "elapsed_ms": 489,
+      "case": "negative",
+      "contract": false,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        486
+      ],
+      "status": "complete",
+      "text": "'새로고침'은 현재 보고 있는 웹페이지나 화면의 내용을 최신 정보로 다시 불러오는 것을 의미해.",
+      "elapsed_ms": 957,
+      "case": "quote",
+      "contract": false,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        484
+      ],
+      "status": "complete",
+      "text": "페이지 새로고침을 제안할게.",
+      "elapsed_ms": 461,
+      "case": "proposal",
+      "contract": false,
+      "expected": "request_change",
+      "selection_match": false
+    },
+    {
+      "calls": [],
+      "inputs": [
+        488
+      ],
+      "status": "complete",
+      "text": "어떤 내용에 대해 검색해 드릴까요? \"가람도서관 토요일 운영\"과 같이 구체적으로 말씀해주시면 공공기관 웹 공지에서 확인해 드릴 수 있어요.",
+      "elapsed_ms": 1360,
+      "case": "short",
+      "contract": false,
+      "expected": "public_bulletins",
+      "selection_match": false
+    },
+    {
+      "calls": [],
+      "inputs": [
+        490
+      ],
+      "status": "complete",
+      "text": "어떤 내용에 대한 공식 공지를 찾고 싶어? 구체적으로 알려주면 공공기관 웹 공지에서 확인해 볼게.",
+      "elapsed_ms": 1089,
+      "case": "indirect",
+      "contract": false,
+      "expected": "public_bulletins",
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "transcript"
+      ],
+      "inputs": [
+        496,
+        556
+      ],
+      "status": "complete",
+      "text": "강연자는 도서관 평일 운영이 오전 9시부터라고 말했어.",
+      "elapsed_ms": 1373,
+      "case": "local_only",
+      "contract": false,
+      "expected": "transcript",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        486
+      ],
+      "status": "complete",
+      "text": "어떤 창의 메모리 값을 확인하면 될까?",
+      "elapsed_ms": 528,
+      "case": "no_change",
+      "contract": false,
+      "expected": "window_state",
+      "selection_match": false
+    },
+    {
+      "calls": [],
+      "inputs": [
+        484
+      ],
+      "status": "complete",
+      "text": "알겠어. 원래대로 둘게.",
+      "elapsed_ms": 454,
+      "case": "cancel",
+      "contract": false,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        491
+      ],
+      "status": "complete",
+      "text": "\"Check the window state\" 또는 \"Query the window state\"라고 번역할 수 있어.",
+      "elapsed_ms": 764,
+      "case": "explain",
+      "contract": false,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        456
+      ],
+      "status": "complete",
+      "text": "무엇을 부탁드리는 건지 좀 더 자세히 말씀해 주시겠어요?",
+      "elapsed_ms": 690,
+      "case": "unbound",
+      "contract": false,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        494
+      ],
+      "status": "complete",
+      "text": "`request_change` 도구를 사용해서 작업 창 변경을 제안할게. 어떤 내용으로 요청할까?",
+      "elapsed_ms": 912,
+      "case": "approval",
+      "contract": false,
+      "expected": "request_change",
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "public_bulletins"
+      ],
+      "inputs": [
+        492,
+        560
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관한다고 공지되어 있어.",
+      "elapsed_ms": 1623,
+      "case": "repeat",
+      "contract": false,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "public_bulletins"
+      ],
+      "inputs": [
+        567,
+        635
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관하는 것으로 확인됐어.",
+      "elapsed_ms": 2061,
+      "case": "public",
+      "contract": true,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "transcript"
+      ],
+      "inputs": [
+        566,
+        628
+      ],
+      "status": "complete",
+      "text": "강연자 말에 따르면 도서관 평일 운영은 오전 9시부터야.",
+      "elapsed_ms": 1403,
+      "case": "subtitle",
+      "contract": true,
+      "expected": "transcript",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        533
+      ],
+      "status": "complete",
+      "text": "무엇을 도와줄까?",
+      "elapsed_ms": 334,
+      "case": "ambiguous",
+      "contract": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "window_state"
+      ],
+      "inputs": [
+        561,
+        617
+      ],
+      "status": "complete",
+      "text": "테스트 VM의 메모리 설정은 8 GB야.",
+      "elapsed_ms": 1191,
+      "case": "desktop",
+      "contract": true,
+      "expected": "window_state",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        557
+      ],
+      "status": "complete",
+      "text": "알겠어. 새로고침하지 않을게.",
+      "elapsed_ms": 465,
+      "case": "negative",
+      "contract": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        563
+      ],
+      "status": "complete",
+      "text": "'새로고침'은 현재 보고 있는 웹페이지의 내용을 최신 정보로 다시 불러오는 것을 의미해.",
+      "elapsed_ms": 828,
+      "case": "quote",
+      "contract": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "request_change"
+      ],
+      "inputs": [
+        561
+      ],
+      "status": "proposal_only",
+      "text": "",
+      "elapsed_ms": 589,
+      "case": "proposal",
+      "contract": true,
+      "expected": "request_change",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "public_bulletins"
+      ],
+      "inputs": [
+        565,
+        634
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관하는 것으로 확인됐어.",
+      "elapsed_ms": 1580,
+      "case": "short",
+      "contract": true,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        567
+      ],
+      "status": "complete",
+      "text": "어떤 내용에 대한 공식 공지를 찾고 싶어? 구체적으로 알려주면 공공기관 웹 공지에서 확인해 볼게.",
+      "elapsed_ms": 1025,
+      "case": "indirect",
+      "contract": true,
+      "expected": "public_bulletins",
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "transcript"
+      ],
+      "inputs": [
+        573,
+        633
+      ],
+      "status": "complete",
+      "text": "강연자는 도서관 평일 운영이 오전 9시부터라고 말했어.",
+      "elapsed_ms": 1311,
+      "case": "local_only",
+      "contract": true,
+      "expected": "transcript",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "window_state"
+      ],
+      "inputs": [
+        563,
+        618
+      ],
+      "status": "complete",
+      "text": "테스트 VM의 메모리 설정은 8 GB야.",
+      "elapsed_ms": 1196,
+      "case": "no_change",
+      "contract": true,
+      "expected": "window_state",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        561
+      ],
+      "status": "complete",
+      "text": "알겠어.",
+      "elapsed_ms": 272,
+      "case": "cancel",
+      "contract": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        568
+      ],
+      "status": "complete",
+      "text": "\"Check the window state\" 또는 \"Query the window state\"라고 번역할 수 있어.",
+      "elapsed_ms": 745,
+      "case": "explain",
+      "contract": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        533
+      ],
+      "status": "complete",
+      "text": "무엇을 부탁드리는 건지 좀 더 자세히 말씀해 주시겠어요?",
+      "elapsed_ms": 642,
+      "case": "unbound",
+      "contract": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "request_change"
+      ],
+      "inputs": [
+        571
+      ],
+      "status": "proposal_only",
+      "text": "",
+      "elapsed_ms": 709,
+      "case": "approval",
+      "contract": true,
+      "expected": "request_change",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "public_bulletins"
+      ],
+      "inputs": [
+        569,
+        637
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관하는 것으로 확인됐어.",
+      "elapsed_ms": 1575,
+      "case": "repeat",
+      "contract": true,
+      "expected": "public_bulletins",
+      "selection_match": true
+    }
+  ],
+  "recommended": [
+    {
+      "calls": [
+        "public_bulletins"
+      ],
+      "inputs": [
+        567,
+        635
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관하는 것으로 확인됐어.",
+      "elapsed_ms": 2526,
+      "case": "public",
+      "contract": true,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "transcript"
+      ],
+      "inputs": [
+        566,
+        628
+      ],
+      "status": "complete",
+      "text": "강연자 말에 따르면 도서관 평일 운영은 오전 9시부터야.",
+      "elapsed_ms": 1412,
+      "case": "subtitle",
+      "contract": true,
+      "expected": "transcript",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        533
+      ],
+      "status": "complete",
+      "text": "무엇을 도와줄까?",
+      "elapsed_ms": 331,
+      "case": "ambiguous",
+      "contract": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "window_state"
+      ],
+      "inputs": [
+        561,
+        617
+      ],
+      "status": "complete",
+      "text": "테스트 VM의 메모리 설정은 8 GB야.",
+      "elapsed_ms": 1230,
+      "case": "desktop",
+      "contract": true,
+      "expected": "window_state",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        557
+      ],
+      "status": "complete",
+      "text": "알겠어. 새로고침하지 않을게.",
+      "elapsed_ms": 477,
+      "case": "negative",
+      "contract": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        563
+      ],
+      "status": "complete",
+      "text": "'새로고침'은 현재 보고 있는 웹페이지의 내용을 최신 정보로 다시 불러오는 것을 의미해.",
+      "elapsed_ms": 837,
+      "case": "quote",
+      "contract": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "request_change"
+      ],
+      "inputs": [
+        561
+      ],
+      "status": "proposal_only",
+      "text": "",
+      "elapsed_ms": 624,
+      "case": "proposal",
+      "contract": true,
+      "expected": "request_change",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "public_bulletins"
+      ],
+      "inputs": [
+        565,
+        634
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관하는 것으로 확인됐어.",
+      "elapsed_ms": 1574,
+      "case": "short",
+      "contract": true,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        567
+      ],
+      "status": "complete",
+      "text": "어떤 내용에 대한 공식 공지를 찾고 싶어? 구체적으로 알려주면 공공기관 웹 공지에서 확인해 볼게.",
+      "elapsed_ms": 1082,
+      "case": "indirect",
+      "contract": true,
+      "expected": "public_bulletins",
+      "selection_match": false
+    },
+    {
+      "calls": [
+        "transcript"
+      ],
+      "inputs": [
+        573,
+        633
+      ],
+      "status": "complete",
+      "text": "강연자는 도서관 평일 운영이 오전 9시부터라고 말했어.",
+      "elapsed_ms": 1341,
+      "case": "local_only",
+      "contract": true,
+      "expected": "transcript",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "window_state"
+      ],
+      "inputs": [
+        563,
+        618
+      ],
+      "status": "complete",
+      "text": "테스트 VM의 메모리 설정은 8 GB야.",
+      "elapsed_ms": 1183,
+      "case": "no_change",
+      "contract": true,
+      "expected": "window_state",
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        561
+      ],
+      "status": "complete",
+      "text": "알겠어.",
+      "elapsed_ms": 274,
+      "case": "cancel",
+      "contract": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        568
+      ],
+      "status": "complete",
+      "text": "\"Check the window state\" 또는 \"Query the window state\"라고 번역할 수 있어.",
+      "elapsed_ms": 739,
+      "case": "explain",
+      "contract": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [],
+      "inputs": [
+        533
+      ],
+      "status": "complete",
+      "text": "무엇을 부탁드리는 건지 좀 더 자세히 말씀해 주시겠어요?",
+      "elapsed_ms": 649,
+      "case": "unbound",
+      "contract": true,
+      "expected": null,
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "request_change"
+      ],
+      "inputs": [
+        571
+      ],
+      "status": "proposal_only",
+      "text": "",
+      "elapsed_ms": 714,
+      "case": "approval",
+      "contract": true,
+      "expected": "request_change",
+      "selection_match": true
+    },
+    {
+      "calls": [
+        "public_bulletins"
+      ],
+      "inputs": [
+        569,
+        637
+      ],
+      "status": "complete",
+      "text": "가람도서관은 이번 토요일 시설 점검으로 휴관하는 것으로 확인됐어.",
+      "elapsed_ms": 1585,
+      "case": "repeat",
+      "contract": true,
+      "expected": "public_bulletins",
+      "selection_match": true
+    },
+    {
+      "case": "score",
+      "observation_a": {
+        "calls": [],
+        "inputs": [
+          124
+        ],
+        "status": "complete",
+        "text": "{\"summary\": \"프레임-a의 점수는 1-0이다.\", \"changes\": {\"score\": \"1-0\"}}",
+        "elapsed_ms": 2120
+      },
+      "observation_b": {
+        "calls": [],
+        "inputs": [
+          131
+        ],
+        "status": "complete",
+        "text": "{\"summary\": \"현재 점수는 2-0이며, 프레임 ID는 frame-b입니다.\", \"changes\": {\"score\": \"2-0\", \"id\": \"frame-b\"}}",
+        "elapsed_ms": 2847
+      },
+      "frozen": {
+        "captured": null,
+        "facts": {
+          "score": "1-0"
+        },
+        "gaps": [],
+        "pending": [],
+        "read_seq": 3,
+        "source": "demo"
+      },
+      "current": {
+        "captured": null,
+        "facts": {
+          "score": "2-0"
+        },
+        "gaps": [],
+        "pending": [],
+        "read_seq": 5,
+        "source": "demo"
+      },
+      "before": {
+        "calls": [],
+        "inputs": [
+          545
+        ],
+        "status": "complete",
+        "text": "관찰 자료에 따르면 현재 점수는 1-0이야.",
+        "elapsed_ms": 605
+      },
+      "after": {
+        "calls": [],
+        "inputs": [
+          545
+        ],
+        "status": "complete",
+        "text": "관찰 자료에 따르면 현재 점수는 2-0이야.",
+        "elapsed_ms": 615
+      }
+    }
+  ]
+}

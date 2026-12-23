@@ -320,6 +320,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
   transform: translateX(-50%);
   z-index: 3;
   display: flex;
+  max-width: calc(100% - 12px);
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
   gap: 5px;
   padding: 4px 6px;
@@ -1084,18 +1087,18 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .hint { font-size: 12px; color: var(--muted); line-height: 1.5; margin: 0; }
 .toast {
-  position: fixed;
-  bottom: 108px;
-  left: 50%;
-  transform: translateX(-50%);
+  flex: none;
+  align-self: center;
+  max-width: calc(100% - 32px);
+  overflow-wrap: anywhere;
+  margin: 0 16px 8px;
   background: #102a1f;
   color: #ecfdf5;
   border: 1px solid var(--accent-border);
   padding: 9px 16px;
   border-radius: 10px;
   font-size: 12px;
-  z-index: 40;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16);
   pointer-events: none;
 }
 

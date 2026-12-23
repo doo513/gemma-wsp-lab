@@ -1,8 +1,16 @@
 # AIRI Companion
 
+## 0.2.0 · Local Agent
+
+The shipped desktop app uses [the role-based runtime](src-tauri/src/agent/mod.rs) and [the platform session](web/companion-session.mjs). Live playback admits video samples. Ordinary videos provide timed metadata and captions. A current frame requires a matching one-use request from the app. Use the [0.2.0 extension](extension/README.md) with this build.
+
+See [the Windows build and YouTube test report](docs/agent-runtime/windows-youtube.ko.md) for measured results, limitations and setup. The older notes below describe the original application.
+
+## Earlier versions
+
 A standalone Windows desktop app for chatting with the locally running llama.cpp model. Its compact Tauri v2 shell has a bottom composer, a collapsible messenger to its right and a separate settings surface. Drag the header or composer grip to move it. Set a local responder photo under **대화와 말투**; the default is a neutral profile icon.
 
-## Current behavior
+## Historical behavior
 
 - Opens directly into chat.
 - Opens model connection settings from the chat window.

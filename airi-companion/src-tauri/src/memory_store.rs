@@ -1,7 +1,7 @@
 //! Compact Memory L2 Disk Archive (`memory_store.rs`) — `compact_memory_architecture_plan.md` M2.
 //!
 //! Provides crash-resilient, zero-VRAM persistence and fast Korean/English hybrid search (`query_memory`):
-//! - Append-only JSONL event log (`<session_id>.jsonl`, 20 MB cap, 7-day rolling retention)
+//! - SQLite event log with read-only import of legacy JSONL (`<session_id>.jsonl`, 20 MB cap, 7-day rolling retention)
 //! - Atomic State Card + TaskMemory checkpoint (`tmp -> rename` `<session_id>.state.json`)
 //! - Line-by-line corrupt JSONL recovery (skips damaged lines without discarding valid history)
 //! - Strict privacy guard (`desktop_observer::is_sensitive_privacy_context` + credential/card patterns)
@@ -13,18 +13,22 @@ use crate::desktop_observer::is_sensitive_privacy_context;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
-    fs::{self, OpenOptions},
-    io::{BufRead, BufReader, Write},
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{Manager, State};
+use tauri::State;
+#[cfg(not(feature="runtime-benchmark"))]
+use tauri::Manager;
 
 pub const MAX_SESSION_BYTES: u64 = 20 * 1024 * 1024; // 20 MB per session
 pub const MAX_RETENTION_SECS: u64 = 7 * 24 * 3600; // 7 days
-const MAX_RAM_EVENTS: usize = 600;
+// Two half-hour videos can generate over 2,400 events at the fastest admissible
+// observation cadence. Only small records go here; original images remain bounded separately.
+const MAX_RAM_EVENTS: usize = 4096;
 const MAX_QUERY_RESULTS: usize = 6;
 const MAX_STATE_ENTRIES: usize = 32;
 const MAX_TASK_ENTRIES: usize = 32;
@@ -99,6 +103,12 @@ fn default_trust_media() -> String {
 #[serde(rename_all = "camelCase")]
 pub struct StoredTaskEntry {
     pub step_id: String,
+    #[serde(default)]
+    pub args: Value,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub evidence: Vec<String>,
     pub at_ms: u64,
     #[serde(default)]
     pub goal: String,
@@ -120,6 +130,8 @@ pub struct StateCardSnapshot {
     pub status: String, // "active" | "restored"
     #[serde(default)]
     pub media_title: String,
+    #[serde(default)]
+    pub media_key: String,
     #[serde(default)]
     pub media_pos_ms: Option<u64>,
     #[serde(default)]
@@ -166,9 +178,16 @@ pub struct MemoryQueryHit {
     pub status: String,
     pub summary: String,
     pub evidence: Vec<String>,
-    pub score: f32,
+    pub score: f64,
 }
 
+// Serialize the two-decimal score as f64. Converting an already rounded f32 into
+// a JSON Value expands e.g. 0.89 to a card-like 16 digit fractional part.
+fn public_score(value:f32)->f64 {
+    (f64::from(value) * 100.0).round() / 100.0
+}
+
+#[derive(Clone)]
 struct MemoryInner {
     base_dir: PathBuf,
     active_session_id: String,
@@ -213,38 +232,91 @@ fn format_clock_ms(ms: u64) -> String {
     format!("{:02}:{:02}", total_sec / 60, total_sec % 60)
 }
 
+/// Checks whether `text` contains a standalone API key token (avoiding false positives on normal words
+/// like `task-123`, `disk-0`, `desk-setup`, `ask-me`, `mask-off`).
+fn has_api_key_pattern(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    if [
+        "sk-proj-",
+        "sk-ant-",
+        "sk-live-",
+        "sk-test-",
+        "aizasy",
+        "ghp_",
+        "gho_",
+        "xoxb-",
+        "xoxp-",
+        "bearer ",
+        "password=",
+        "api_key=",
+        "apikey=",
+    ]
+    .iter()
+    .any(|p| low.contains(p))
+    {
+        return true;
+    }
+    // Generic `sk-<alnum>=12+` strictly at a non-alphanumeric left boundary
+    let bytes = low.as_bytes();
+    let mut i = 0usize;
+    while i + 3 < bytes.len() {
+        if &bytes[i..i + 3] == b"sk-" {
+            let left_ok = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+            if left_ok {
+                let tail_len = bytes[i + 3..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_' || **b == b'-')
+                    .count();
+                if tail_len >= 12 {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Checks both window/URL privacy boundaries AND text credential/payment patterns (`DEC-03`).
 pub fn is_sensitive_memory_text(url_or_app: &str, text: &str) -> bool {
     if is_sensitive_privacy_context(url_or_app, text) {
         return true;
     }
-    let low = text.to_ascii_lowercase();
-    let has_secret_prefix = low.contains("sk-")
-        || low.contains("aiza")
-        || low.contains("ghp_")
-        || low.contains("xoxb-")
-        || low.contains("bearer ")
-        || low.contains("password=")
-        || low.contains("api_key=")
-        || low.contains("apikey=")
+    let has_secret_prefix = has_api_key_pattern(text)
         || text.contains("비밀번호:")
         || text.contains("비밀번호 ")
         || text.contains("카드번호");
     if has_secret_prefix {
         return true;
     }
-    // Block 16-digit credit-card-like numeric sequences (with or without dashes/spaces)
-    let mut digit_run = 0usize;
-    for ch in text.chars() {
-        if ch.is_ascii_digit() {
-            digit_run += 1;
-            if digit_run >= 15 {
+    // Block 16-digit credit-card-like numeric sequences (`4111-1111-1111-1111` or `4111 1111 1111 1111`),
+    // avoiding false positives on embedded log IDs/timestamps bounded by letters or underscores.
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i].is_ascii_digit() {
+            let left_ok = i == 0 || (!chars[i - 1].is_ascii_alphanumeric() && chars[i - 1] != '_');
+            let mut j = i;
+            let mut digits = 0usize;
+            let mut seps = 0usize;
+            while j < chars.len() {
+                let c = chars[j];
+                if c.is_ascii_digit() {
+                    digits += 1;
+                } else if (c == '-' || c == ' ') && digits > 0 {
+                    seps += 1;
+                } else {
+                    break;
+                }
+                j += 1;
+            }
+            let right_ok = j >= chars.len() || (!chars[j].is_ascii_alphanumeric() && chars[j] != '_');
+            if left_ok && right_ok && (15..=19).contains(&digits) && (seps >= 2 || digits == 16) {
                 return true;
             }
-        } else if ch == '-' || ch == ' ' {
-            // allow card separators inside run
+            i = j;
         } else {
-            digit_run = 0;
+            i += 1;
         }
     }
     false
@@ -337,6 +409,7 @@ impl MemoryStore {
         store
     }
 
+    #[cfg(not(feature="runtime-benchmark"))]
     pub fn from_app(app: &tauri::AppHandle) -> Self {
         let dir = app
             .path()
@@ -380,7 +453,7 @@ impl MemoryStore {
                 continue;
             }
             let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
-            if ext != "jsonl" && ext != "json" {
+            if ext != "jsonl" && ext != "json" && ext != "sqlite3" {
                 continue;
             }
             let expired = entry
@@ -429,12 +502,13 @@ impl MemoryStore {
             let store = self.clone();
             let line_res = serde_json::to_string(&record);
             if let Ok(line) = line_res {
-                let _ = store.write_jsonl_line_sync(&base_dir, &session_id, &line);
+                let _ = store.write_event_line(&base_dir, &session_id, &line);
             }
         }
         true
     }
 
+    #[cfg(test)]
     pub fn append_event_async(&self, record: StoredEventRecord) -> bool {
         if is_sensitive_memory_text(&record.app_or_url, &record.summary) {
             self.inner.lock().unwrap().blocked_privacy_count += 1;
@@ -464,51 +538,136 @@ impl MemoryStore {
             let store = self.clone();
             if let Ok(line) = serde_json::to_string(&clean) {
                 tauri::async_runtime::spawn_blocking(move || {
-                    store.write_jsonl_line_sync(&base_dir, &session_id, &line);
+                    store.write_event_line(&base_dir, &session_id, &line);
                 });
             }
         }
         true
     }
 
-    fn write_jsonl_line_sync(&self, base_dir: &Path, session_id: &str, json_line: &str) {
+    fn database_path(base: &Path, session: &str) -> PathBuf {
+        base.join(format!("{}.sqlite3",sanitize_session_id(session)))
+    }
+
+    /// The observation lane is the only writer of its event and its state changes.
+    /// Store both in one transaction; WebView only receives a projection for display.
+    pub fn record_observation(
+        &self, event: StoredEventRecord, changes: BTreeMap<String,String>, title: String,
+    ) -> bool {
+        let sid = sanitize_session_id(&event.session_id);
+        if sid!=event.session_id || is_sensitive_memory_text(&event.app_or_url,&event.summary)
+            || is_sensitive_memory_text("",&title) {
+            self.inner.lock().unwrap().blocked_privacy_count+=1;
+            return false;
+        }
         let _guard = self.io_lock.lock().unwrap();
-        let path = Self::event_path(base_dir, session_id);
-        let cur_len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
-        if cur_len >= MAX_SESSION_BYTES {
-            self.mark_degraded("세션 JSONL 20MB 상한 도달 (RAM 전용 모드로 전환)".into());
-            return;
-        }
-        let attempt = || -> std::io::Result<u64> {
-            let mut f = OpenOptions::new().create(true).append(true).open(&path)?;
-            writeln!(f, "{json_line}")?;
-            let len = f.metadata()?.len();
-            let _ = fs::write(Self::latest_pointer_path(base_dir), session_id.as_bytes());
-            Ok(len)
+        let (base,card,degraded)={
+            let mut inner=self.inner.lock().unwrap();
+            if inner.events.iter().any(|e|e.event_id==event.event_id && e.session_id==sid){return true}
+            if inner.active_session_id!=sid{
+                inner.active_session_id=sid.clone();
+                inner.events.clear();
+            }
+            let card=&mut inner.state_card;
+            if card.session_id!=sid {
+                *card=StateCardSnapshot{session_id:sid.clone(),..Default::default()};
+            }
+            let rewind=matches!((card.media_pos_ms,event.media_position_ms),(Some(a),Some(b)) if b<a);
+            if card.media_key!=event.app_or_url || rewind{
+                card.entries.retain(|entry|entry.namespace!="media");
+            }
+            card.media_key=event.app_or_url.clone();
+            card.media_title=title.chars().take(240).collect();
+            card.media_pos_ms=event.media_position_ms;
+            card.updated_at_ms=event.interpreted_at_ms.unwrap_or(event.observed_at_ms);
+            card.status="active".into();
+            for (key,value) in changes {
+                if is_sensitive_memory_text(&key,&value) || card.entries.iter().any(|e|e.key==key && e.namespace=="user"){continue}
+                card.entries.retain(|e|e.namespace!="media"||e.key!=key);
+                if card.entries.len()>=MAX_STATE_ENTRIES{
+                    if let Some(i)=card.entries.iter().position(|e|e.namespace=="media"){card.entries.remove(i);}else{continue}
+                }
+                card.entries.push(StateCardEntry{key,value,namespace:"media".into(),conf:"uncertain".into(),
+                    trust:"untrusted_media".into(),event_id:event.event_id.clone(),evidence:event.evidence.clone(),
+                    media_pos_ms:event.media_position_ms,playback_gen:event.playback_gen,updated_at_ms:card.updated_at_ms});
+            }
+            let checkpoint=serde_json::to_string(card).ok();
+            inner.events.push(event.clone());
+            if inner.events.len()>MAX_RAM_EVENTS {inner.events.remove(0);}
+            (inner.base_dir.clone(),checkpoint,inner.degraded_ram_only)
         };
-        match attempt().or_else(|_| {
-            std::thread::sleep(Duration::from_millis(15));
-            attempt()
-        }) {
-            Ok(new_len) => {
-                self.inner.lock().unwrap().disk_bytes = new_len;
+        if !degraded {
+            let line=serde_json::to_string(&event).expect("serializable record");
+            self.persist_locked(&base,&sid,Some(&line),card.as_deref());
+        }
+        true
+    }
+
+    // One ordered writer. Existing JSONL/state files are read in place, never overwritten.
+    fn persist(&self, base:&Path, sid:&str, event:Option<&str>, card:Option<&str>) {
+        let _guard=self.io_lock.lock().unwrap();
+        self.persist_locked(base,sid,event,card);
+    }
+    fn persist_locked(&self, base:&Path, sid:&str, event:Option<&str>, card:Option<&str>) {
+        let path=Self::database_path(base,sid);
+        let write=|| -> Result<u64,String> {
+            let mut db=rusqlite::Connection::open(&path).map_err(|e|e.to_string())?;
+            db.busy_timeout(Duration::from_secs(2)).map_err(|e|e.to_string())?;
+            db.execute_batch("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, body TEXT NOT NULL);
+                              CREATE TABLE IF NOT EXISTS checkpoint(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);")
+                .map_err(|e|e.to_string())?;
+            let tx=db.transaction().map_err(|e|e.to_string())?;
+            if let Some(line)=event {
+                tx.execute("INSERT INTO events(body) VALUES(?1)",[line]).map_err(|e|e.to_string())?;
             }
-            Err(err) => {
-                self.mark_degraded(format!("디스크 기록 실패 (RAM 전용 모드 전환): {err}"));
+            if let Some(body)=card {
+                tx.execute("INSERT OR REPLACE INTO checkpoint(id,body) VALUES(1,?1)",[body]).map_err(|e|e.to_string())?;
             }
+            let bytes:u64=tx.query_row("SELECT page_count*page_size FROM pragma_page_count(), pragma_page_size()",[],|row|row.get(0)).map_err(|e|e.to_string())?;
+            if bytes>MAX_SESSION_BYTES { return Err("세션 메모리 상한 초과".into()); }
+            tx.commit().map_err(|e|e.to_string())?;
+            fs::write(Self::latest_pointer_path(base),sid).map_err(|e|e.to_string())?;
+            Ok(bytes)
+        };
+        match write(){
+            Ok(bytes)=>self.inner.lock().unwrap().disk_bytes=bytes,
+            Err(e)=>self.mark_degraded(format!("기억 저장 실패 (RAM 전용 모드): {e}")),
         }
     }
 
-    /// Marks an existing RAM event as `superseded` and appends an audit marker to JSONL.
+    fn write_event_line(&self,base:&Path,sid:&str,line:&str) {
+        self.persist(base,sid,Some(line),None);
+    }
+
+    /// Marks an existing RAM event as `superseded` AND appends a persistent tombstone marker
+    /// to the session JSONL so user corrections survive crash/restart (`BUG-3`).
     pub fn mark_superseded(&self, target_event_id: &str, superseded_by: &str) {
-        let mut inner = self.inner.lock().unwrap();
-        if let Some(ev) = inner.events.iter_mut().find(|e| e.event_id == target_event_id) {
-            ev.status = "superseded".into();
-            ev.superseded_by = Some(superseded_by.to_string());
+        let (base_dir, should_write_disk, session_id) = {
+            let mut inner = self.inner.lock().unwrap();
+            if let Some(ev) = inner.events.iter_mut().find(|e| e.event_id == target_event_id) {
+                ev.status = "superseded".into();
+                ev.superseded_by = Some(superseded_by.to_string());
+            }
+            (
+                inner.base_dir.clone(),
+                !inner.degraded_ram_only,
+                inner.active_session_id.clone(),
+            )
+        };
+        if should_write_disk && !target_event_id.trim().is_empty() {
+            let marker = json!({
+                "kind": "supersede",
+                "targetEventId": target_event_id,
+                "supersededBy": superseded_by,
+                "tsMs": current_unix_ms(),
+            });
+            if let Ok(line) = serde_json::to_string(&marker) {
+                self.write_event_line(&base_dir, &session_id, &line);
+            }
         }
     }
 
-    /// Saves `StateCardSnapshot` atomically (`tmp -> rename`) while blocking sensitive entries.
+    /// Transactional SQLite checkpoint after privacy filtering.
     pub fn save_state_card(&self, mut card: StateCardSnapshot) -> bool {
         card.session_id = sanitize_session_id(&card.session_id);
         let orig_len = card.entries.len();
@@ -516,7 +675,7 @@ impl MemoryStore {
             .retain(|e| !is_sensitive_memory_text(&e.namespace, &e.value));
         card.entries.truncate(MAX_STATE_ENTRIES);
         card.tasks
-            .retain(|t| !is_sensitive_memory_text(&t.tool, &t.result));
+            .retain(|t| !is_sensitive_memory_text(&t.tool, &format!("{} {} {} {} {} {:?} {:?}", t.goal,t.result,t.args,t.reason,t.next_step,t.error,t.evidence)));
         if card.tasks.len() > MAX_TASK_ENTRIES {
             let drain = card.tasks.len() - MAX_TASK_ENTRIES;
             card.tasks.drain(..drain);
@@ -539,30 +698,17 @@ impl MemoryStore {
         true
     }
 
-    fn write_state_card_atomic_sync(
-        &self,
-        base_dir: &Path,
-        session_id: &str,
-        card: &StateCardSnapshot,
-    ) {
-        let _guard = self.io_lock.lock().unwrap();
-        let target = Self::state_path(base_dir, session_id);
-        let tmp = base_dir.join(format!("{}.state.json.tmp", sanitize_session_id(session_id)));
-        let Ok(bytes) = serde_json::to_vec_pretty(card) else {
-            return;
-        };
-        let res = (|| -> std::io::Result<()> {
-            let mut f = fs::File::create(&tmp)?;
-            f.write_all(&bytes)?;
-            f.sync_all()?;
-            fs::rename(&tmp, &target)?;
-            fs::write(Self::latest_pointer_path(base_dir), session_id.as_bytes())?;
-            Ok(())
-        })();
-        if let Err(err) = res {
-            let _ = fs::remove_file(&tmp);
-            self.mark_degraded(format!("상태 카드 저장 실패 (RAM 전용 모드 전환): {err}"));
-        }
+    fn write_state_card_atomic_sync(&self,base:&Path,sid:&str,card:&StateCardSnapshot) {
+        if let Ok(body)=serde_json::to_string(card) { self.persist(base,sid,None,Some(&body)); }
+    }
+
+    fn load_sqlite(path:&Path)->rusqlite::Result<(Vec<String>,Option<String>)> {
+        use rusqlite::OptionalExtension;
+        let db=rusqlite::Connection::open_with_flags(path,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut stmt=db.prepare("SELECT body FROM events ORDER BY seq")?;
+        let lines=stmt.query_map([],|row|row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let card=db.query_row("SELECT body FROM checkpoint WHERE id=1",[],|row|row.get(0)).optional()?;
+        Ok((lines,card))
     }
 
     /// Loads the latest persisted session from disk, skipping any corrupted JSONL lines safely.
@@ -574,19 +720,28 @@ impl MemoryStore {
             .map(|s| sanitize_session_id(s.trim()))?;
         let state_p = Self::state_path(&base_dir, &pointer);
         let events_p = Self::event_path(&base_dir, &pointer);
-        if !state_p.is_file() && !events_p.is_file() {
+        let db_path=Self::database_path(&base_dir,&pointer);
+        let (lines,checkpoint)=if db_path.is_file(){
+            Self::load_sqlite(&db_path).unwrap_or_else(|e| {
+                self.mark_degraded(format!("기억 읽기 실패: {e}"));
+                (Vec::new(),None)
+            })
+        }else{(Vec::new(),None)};
+        if !db_path.is_file() && !state_p.is_file() && !events_p.is_file() {
             return None;
         }
 
         let mut corrupt_skipped = 0usize;
         let mut loaded_events = Vec::new();
+        let mut tombstones: HashMap<String, String> = HashMap::new();
         let mut disk_bytes = 0u64;
         if let Ok(meta) = fs::metadata(&events_p) {
             disk_bytes = meta.len();
         }
-        if let Ok(file) = fs::File::open(&events_p) {
-            let reader = BufReader::new(file);
-            for line_res in reader.lines() {
+        disk_bytes+=fs::metadata(&db_path).map(|m|m.len()).unwrap_or(0);
+        {
+            let legacy=fs::File::open(&events_p).ok().into_iter().flat_map(|f| BufReader::new(f).lines());
+            for line_res in legacy.chain(lines.into_iter().map(Ok)) {
                 let Ok(line) = line_res else {
                     corrupt_skipped += 1;
                     continue;
@@ -595,15 +750,31 @@ impl MemoryStore {
                 if trimmed.is_empty() {
                     continue;
                 }
-                match serde_json::from_str::<StoredEventRecord>(trimmed) {
-                    Ok(rec) => {
+                if let Ok(raw_val) = serde_json::from_str::<Value>(trimmed) {
+                    if raw_val.get("kind").and_then(Value::as_str) == Some("supersede") {
+                        if let (Some(tid), Some(by)) = (
+                            raw_val.get("targetEventId").and_then(Value::as_str),
+                            raw_val.get("supersededBy").and_then(Value::as_str),
+                        ) {
+                            tombstones.insert(tid.to_string(), by.to_string());
+                        }
+                        continue;
+                    }
+                    if let Ok(rec) = serde_json::from_value::<StoredEventRecord>(raw_val) {
                         if !is_sensitive_memory_text(&rec.app_or_url, &rec.summary) {
                             loaded_events.push(rec);
                         }
+                        continue;
                     }
-                    Err(_) => {
-                        corrupt_skipped += 1;
-                    }
+                }
+                corrupt_skipped += 1;
+            }
+        }
+        if !tombstones.is_empty() {
+            for ev in &mut loaded_events {
+                if let Some(by) = tombstones.get(&ev.event_id) {
+                    ev.status = "superseded".into();
+                    ev.superseded_by = Some(by.clone());
                 }
             }
         }
@@ -612,8 +783,7 @@ impl MemoryStore {
             loaded_events.drain(..drain);
         }
 
-        let mut state_card = fs::read_to_string(&state_p)
-            .ok()
+        let mut state_card = checkpoint.or_else(||fs::read_to_string(&state_p).ok())
             .and_then(|txt| serde_json::from_str::<StateCardSnapshot>(txt.trim_start_matches('\u{feff}')).ok())
             .unwrap_or_else(|| StateCardSnapshot {
                 session_id: pointer.clone(),
@@ -647,6 +817,45 @@ impl MemoryStore {
         })
     }
 
+    // Render bounded, scoped facts. Never turn a prior tool receipt into an instruction.
+    pub fn context_for_turn(&self,include_recent:bool)->String {
+        let inner=self.inner.lock().unwrap();
+        let facts:Vec<_>=inner.state_card.entries.iter().rev().take(8)
+            .map(|e|json!({"key":e.key,"value":e.value,"confidence":e.conf})).collect();
+        let recent:Vec<_>=inner.events.iter().rev().filter(|e|include_recent && e.status!="superseded"
+            && matches!(e.source.as_str(),"media"|"browser_dom"|"desktop_uia"))
+            .take(4).map(|e|json!({"at":e.media_position_ms.map(format_clock_ms),"summary":e.summary})).collect();
+        let tasks:Vec<_>=inner.state_card.tasks.iter().rev().take(2)
+            .map(|t|json!({"goal":t.goal,"tool":t.tool,"args":t.args,"error":t.error})).collect();
+        let observed:Vec<_>=inner.events.iter().filter(|e|e.event_type=="observation" &&
+            e.status=="observed" && matches!(e.source.as_str(),"media"|"browser_dom")).collect();
+        let anchors:Vec<_>=if observed.len()>=12{
+            [0,observed.len()/4,observed.len()/2,3*observed.len()/4].into_iter().map(|index|{
+                let e=observed[index];
+                json!({"at":e.media_position_ms.map(format_clock_ms),"summary":e.summary.chars().take(100).collect::<String>()})
+            }).collect()
+        }else{Vec::new()};
+        if facts.is_empty() && recent.is_empty() && tasks.is_empty() && anchors.is_empty(){return String::new()}
+        json!({"state":facts,"prior_records":recent,"prior_tasks":tasks,"timeline_anchors":anchors}).to_string()
+    }
+
+    /// Immutable search view captured at question admission. No future events or other episodes.
+    pub fn read_view(&self, scope:&crate::companion::Scope) -> Self {
+        let mut copy = self.inner.lock().unwrap().clone();
+        let visible=|pos:Option<u64>| !matches!((scope.position_ms,pos),(Some(now),Some(at)) if at>now);
+        copy.events.retain(|e|{
+            if !scope.session.is_empty() && e.session_id!=scope.session {return false}
+            if !matches!(e.source.as_str(),"media"|"browser_dom") {return true}
+            !scope.media_key.is_empty() && e.app_or_url==scope.media_key && visible(e.media_position_ms)
+        });
+        if !scope.session.is_empty() && copy.state_card.session_id != scope.session {
+            copy.state_card=StateCardSnapshot::default();
+        }
+        let same= !scope.media_key.is_empty() && copy.state_card.media_key==scope.media_key;
+        copy.state_card.entries.retain(|e|e.namespace!="media" || (same && visible(e.media_pos_ms)));
+        Self {inner:Arc::new(Mutex::new(copy)),io_lock:Arc::new(Mutex::new(()))}
+    }
+
     /// Hybrid Korean 2-gram + normalized token search across RAM mirror (`EventRecord` + `StateCard`).
     /// Strictly excludes `superseded` events by default and bounds returned items for `<= 250 tok` budget.
     pub fn query_memory(
@@ -673,8 +882,15 @@ impl MemoryStore {
         }
         let mut hits: Vec<MemoryQueryHit> = Vec::new();
         let mut state_hits: Vec<Value> = Vec::new();
+        let mut nearby = Vec::new();
 
         for entry in &inner.state_card.entries {
+            if superseded_ids.contains(&entry.event_id) {continue}
+            if src_filter.as_ref().is_some_and(|s| s!=&entry.namespace) {continue}
+            if let Some(ms)=entry.media_pos_ms {
+                let sec=(ms/1000) as i64;
+                if since_sec.is_some_and(|n|sec<n) || until_sec.is_some_and(|n|sec>n){continue}
+            } else if since_sec.is_some() || until_sec.is_some() {continue}
             let doc = format!("{} {} {}", entry.namespace, entry.key, entry.value);
             let boost = if entry.trust == "trusted_user" { 0.25 } else { 0.08 };
             let score = if q.is_empty() {
@@ -690,7 +906,7 @@ impl MemoryStore {
                     "conf": entry.conf,
                     "trust": entry.trust,
                     "event_id": entry.event_id,
-                    "score": (score * 100.0).round() / 100.0,
+                    "score": public_score(score),
                 }));
             }
         }
@@ -701,12 +917,13 @@ impl MemoryStore {
         });
         state_hits.truncate(3);
 
-        for ev in &inner.events {
+        // Newest first also provides deterministic recency for a keyword-free call.
+        for ev in inner.events.iter().rev() {
             if ev.status == "superseded" || superseded_ids.contains(&ev.event_id) {
                 continue;
             }
             if let Some(ref sf) = src_filter {
-                if !ev.source.eq_ignore_ascii_case(sf) {
+                if !ev.source.eq_ignore_ascii_case(sf) && !(sf=="media" && ev.source=="browser_dom") {
                     continue;
                 }
             }
@@ -722,6 +939,11 @@ impl MemoryStore {
                 continue;
             }
 
+            // Time-scoped fallback for different languages and spellings, not a keyword hit.
+            if matches!(ev.source.as_str(), "media"|"browser_dom") && ev.status != "gap" && nearby.len()<3 {
+                nearby.push(json!({"id":ev.event_id, "clock":ev.media_position_ms.map(format_clock_ms),
+                    "summary":ev.summary,"evidence":ev.evidence}));
+            }
             let doc = format!("{} {} {}", ev.event_type, ev.summary, ev.evidence.join(" "));
             let boost = if ev.evidence.iter().any(|e| e.starts_with("correction:")) {
                 0.20
@@ -743,7 +965,7 @@ impl MemoryStore {
                     status: ev.status.clone(),
                     summary: ev.summary.chars().take(180).collect(),
                     evidence: ev.evidence.iter().take(3).cloned().collect(),
-                    score: (score * 100.0).round() / 100.0,
+                    score: public_score(score),
                 });
             }
         }
@@ -761,7 +983,11 @@ impl MemoryStore {
         out_map.insert("state_hits", json!(state_hits));
         out_map.insert("event_hits", json!(hits));
         out_map.insert("degraded_ram_only", json!(inner.degraded_ram_only));
-        if !found {
+        if !found && !nearby.is_empty() {
+            out_map.insert("recent_in_scope", json!(nearby));
+            out_map.insert("match_type",json!("recent_in_scope"));
+            out_map.insert("note",json!("같은 영상의 최신 기록을 시간순으로 불러왔습니다. 키워드가 정확히 일치하지 않으므로 질문에 관련된 원문만 근거로 쓰세요."));
+        } else if !found {
             out_map.insert(
                 "note",
                 json!("일치하는 저장된 기억이 없습니다. 추측하지 말고 모른다고 솔직히 답하세요."),
@@ -794,8 +1020,11 @@ impl MemoryStore {
         let ep = Self::event_path(&base_dir, &target_id);
         let sp = Self::state_path(&base_dir, &target_id);
         let lp = Self::latest_pointer_path(&base_dir);
-        let _ = fs::remove_file(&ep);
-        let _ = fs::remove_file(&sp);
+        for path in [ep,sp,Self::database_path(&base_dir,&target_id)] {
+            if let Err(e)=fs::remove_file(&path) {
+                if e.kind()!=std::io::ErrorKind::NotFound {return Err(e.to_string())}
+            }
+        }
         if fs::read_to_string(&lp)
             .ok()
             .is_some_and(|s| sanitize_session_id(s.trim()) == target_id)
@@ -877,7 +1106,8 @@ pub async fn memory_append_event(
     store: State<'_, MemoryStore>,
     record: StoredEventRecord,
 ) -> Result<bool, String> {
-    Ok(store.append_event_async(record))
+    let db = store.inner().clone();
+    tokio::task::spawn_blocking(move || db.append_event(record)).await.map_err(|e|e.to_string())
 }
 
 #[tauri::command]
@@ -906,18 +1136,6 @@ pub fn memory_restore_latest(
     store: State<'_, MemoryStore>,
 ) -> Result<Option<RestoredSessionPayload>, String> {
     Ok(store.restore_latest())
-}
-
-#[tauri::command]
-pub fn memory_query(
-    store: State<'_, MemoryStore>,
-    query: String,
-    source: Option<String>,
-    since_sec: Option<i64>,
-    until_sec: Option<i64>,
-    limit: Option<usize>,
-) -> Result<Value, String> {
-    Ok(store.query_memory(&query, source.as_deref(), since_sec, until_sec, limit))
 }
 
 #[tauri::command]
@@ -962,6 +1180,73 @@ mod tests {
     }
 
     #[test]
+    fn generated_score_stays_short_without_weakening_payment_protection() {
+        let original = json!({"score":0.89_f32}).to_string();
+        assert!(original.contains("0.8899999856948853"));
+        assert!(is_sensitive_memory_text("query_memory",&original));
+        let fixed = json!({"score":public_score(0.89_f32)}).to_string();
+        assert_eq!(fixed,r#"{"score":0.89}"#);
+        assert!(!is_sensitive_memory_text("query_memory",&fixed));
+        for card in ["4111111111111111","4111 1111 1111 1111","4111-1111-1111-1111"] {
+            assert!(is_sensitive_memory_text("query_memory",&format!("{fixed} {card}")));
+        }
+    }
+
+    #[test]
+    fn native_observation_persists_once_together_with_state_and_restores() {
+        let dir=temp_mem_dir("native-obs");
+        let store=MemoryStore::new(dir.clone());
+        let event:StoredEventRecord=serde_json::from_value(json!({
+            "eventId":"obs-id","sessionId":"ses-test","source":"media","observedAtMs":10,
+            "eventType":"observation","appOrUrl":"video:a","mediaPositionMs":1200,
+            "summary":"서울 대 부산 경기 점수는 2-0이다.","evidence":["frame-4"]
+        })).unwrap();
+        for _ in 0..2 {
+            assert!(store.record_observation(event.clone(),
+                BTreeMap::from([("score".into(),"2-0".into())]),"경기".into()));
+        }
+        let restored=MemoryStore::new(dir.clone());
+        let result=restored.restore_latest().unwrap();
+        assert_eq!(result.total_events_loaded,1);
+        assert_eq!(result.state_card.entries[0].event_id,"obs-id");
+        let json=restored.query_memory("서울 대 부산 경기 점수",None,None,None,None);
+        assert_eq!(json["found"],true);
+        assert!(!is_sensitive_memory_text("query_memory",&json.to_string()));
+        assert_eq!(restored.status().blocked_privacy_count,0);
+        let _=fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn scoped_sqlite_restore_separates_time_source_and_superseded_events() {
+        let dir = temp_mem_dir("scope");
+        let store = MemoryStore::new(dir.clone());
+        for (id, key, position) in [("1","video:a",1000),("2","video:a",2000),("3","video:b",1000)] {
+            let ev:StoredEventRecord=serde_json::from_value(json!({
+                "eventId":id,"sessionId":"test-scope","source":"media","observedAtMs":position,
+                "appOrUrl":key,"mediaPositionMs":position,"eventType":"beat","summary":"ALPHA OMEGA"
+            })).unwrap();
+            assert!(store.append_event(ev));
+        }
+        let db=MemoryStore::new(dir.clone());
+        assert_eq!(db.restore_latest().unwrap().total_events_loaded,3);
+        let scope=crate::companion::Scope{session:"test-scope".into(),media_key:"video:a".into(),
+            position_ms:Some(1500),..Default::default()};
+        let previous=db.read_view(&scope);
+        db.mark_superseded("1","2");
+        let exact=previous.query_memory("ALPHA",None,None,None,None);
+        assert_eq!(exact["event_hits"].as_array().unwrap().len(),1);
+        let fallback=previous.query_memory("알파",None,None,None,None);
+        assert_eq!(fallback["found"],false);
+        assert_eq!(fallback["recent_in_scope"][0]["id"],"1");
+        let current=db.read_view(&scope).query_memory("ALPHA",None,None,None,None);
+        assert_eq!(current["found"],false);
+        assert!(current.get("recent_in_scope").is_none());
+        db.delete_session(None).unwrap();
+        assert!(!MemoryStore::database_path(&dir,"test-scope").exists());
+        let _=fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn persists_recovers_skips_corrupt_lines_and_exports_markdown() {
         let dir = temp_mem_dir("restore");
         let store = MemoryStore::new(dir.clone());
@@ -987,6 +1272,7 @@ mod tests {
             updated_at_ms: 2000,
             status: "active".into(),
             media_title: "서울 vs 부산".into(),
+            media_key: "test".into(),
             media_pos_ms: Some(120_000),
             entries: vec![StateCardEntry {
                 key: "score".into(),
@@ -1005,9 +1291,8 @@ mod tests {
 
         // Inject a corrupted JSONL line to simulate crash mid-write
         let ev_path = MemoryStore::event_path(&dir, "ses-news-01");
-        let mut f = OpenOptions::new().append(true).open(&ev_path).unwrap();
-        writeln!(f, "{{CORRUPT_LINE_TRUNCATED").unwrap();
-        drop(f);
+        assert!(MemoryStore::database_path(&dir,"ses-news-01").is_file());
+        fs::write(&ev_path, "{CORRUPT_LINE_TRUNCATED\n").unwrap();
 
         let store2 = MemoryStore::new(dir.clone());
         let restored = store2.restore_latest().expect("should restore session");
@@ -1087,6 +1372,19 @@ mod tests {
         store.mark_superseded("evt-old", "evt-new");
         let res = store.query_memory("박지수", None, None, None, None);
         assert_eq!(res["found"], false);
+
+        // BUG-3 regression: superseded tombstone MUST survive disk restart (`restore_latest`)!
+        let store_restarted = MemoryStore::new(dir.clone());
+        let restored = store_restarted.restore_latest().expect("should restore session");
+        assert_eq!(restored.corrupt_lines_skipped, 0);
+        let res_after_restart = store_restarted.query_memory("박지수", None, None, None, None);
+        assert_eq!(res_after_restart["found"], false);
+
+        // BUG-4 regression: normal words containing `sk-` (`task-123`, `disk-0`, `desk-setup`, `ask-me`) MUST NOT be blocked!
+        assert!(!is_sensitive_memory_text("", "task-123 및 disk-0 상태 점검, desk-setup 확인"));
+        assert!(!is_sensitive_memory_text("", "ask-me 테스트 및 mask-off 방송"));
+        assert!(is_sensitive_memory_text("", "키 sk-proj-abc1234567890xyz 노출"));
+        assert!(is_sensitive_memory_text("", "sk-1234567890abcdef"));
         let _ = fs::remove_dir_all(&dir);
     }
 
