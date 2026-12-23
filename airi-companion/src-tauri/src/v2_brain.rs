@@ -14,9 +14,12 @@
 use crate::{
     app_audio::AppAudio,
     desktop_observer::{capture_permitted_desktop_frame_1280, DesktopObserverState},
+    local_model_supports_dual_slot,
+    memory_store::MemoryStore,
     model_adapter::{
         build_agent_tools_schema, build_chat_request_body, build_chat_request_body_for_persona,
-        build_system_prompt_with_persona, describe_tool_catalog, resolve_capabilities, PromptMode,
+        build_chat_request_body_for_persona_slot, build_system_prompt_with_persona,
+        describe_tool_catalog, resolve_capabilities, PromptMode,
     },
     normalize_base_url,
     persona::{load_persona, PersonaSpec},
@@ -138,12 +141,29 @@ pub struct ObserveBeatResult {
     pub prompt_cached_tokens: Option<u64>,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StateDeltaItem {
+    pub op: String, // "set" | "upsert_entity" | "close_thread"
+    pub key: String,
+    #[serde(default)]
+    pub val: String,
+    #[serde(default = "default_delta_conf")]
+    pub conf: String, // "confirmed" | "uncertain"
+}
+
+fn default_delta_conf() -> String {
+    "uncertain".into()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObserveAndReactResult {
     pub beat: String,
     pub action: String, // "speak" | "stay_silent"
     pub message: String,
+    #[serde(default)]
+    pub state_delta: Vec<StateDeltaItem>,
     pub media_pos_ms: Option<u64>,
     pub newest_frame_ms: u64,
     pub newest_audio_ms: u64,
@@ -876,12 +896,74 @@ fn build_labeled_evidence_entries(
     (entries, audits)
 }
 
-/// Parses unified 1-call `{"beat":"...","say":"..."}` JSON output (or gracefully falls back to 1-line beat).
-pub fn parse_observe_and_react_output(
+fn parse_state_delta_items(val: &Value) -> Vec<StateDeltaItem> {
+    let Some(arr) = val.get("state_delta").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in arr.iter() {
+        if out.len() >= 3 {
+            break;
+        }
+        let op = item
+            .get("op")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if !matches!(op.as_str(), "set" | "upsert_entity" | "close_thread") {
+            continue;
+        }
+        let key: String = item
+            .get("key")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-' || *c == '.')
+            .take(40)
+            .collect();
+        if key.is_empty() {
+            continue;
+        }
+        let val_text: String = item
+            .get("val")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(100)
+            .collect();
+        if op != "close_thread" && val_text.is_empty() {
+            continue;
+        }
+        let conf = match item
+            .get("conf")
+            .and_then(Value::as_str)
+            .unwrap_or("uncertain")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "confirmed" => "confirmed",
+            _ => "uncertain",
+        };
+        out.push(StateDeltaItem {
+            op,
+            key,
+            val: val_text,
+            conf: conf.into(),
+        });
+    }
+    out
+}
+
+/// Parses unified 1-call `{"beat":"...","say":"...","state_delta":[...]}` JSON output.
+pub fn parse_observe_and_react_output_with_delta(
     raw: &str,
     finish_reason: Option<&str>,
     allow_speak: bool,
-) -> (String, ProactiveReply) {
+) -> (String, ProactiveReply, Vec<StateDeltaItem>) {
     let trimmed = raw.trim();
     let unfenced = if let Some(rest) = trimmed.strip_prefix("```") {
         let after_lang = rest
@@ -936,7 +1018,8 @@ pub fn parse_observe_and_react_output(
         } else {
             parse_proactive_chatter_reply("[SILENT]", None)
         };
-        return (beat, reply);
+        let deltas = parse_state_delta_items(&val);
+        return (beat, reply, deltas);
     }
 
     // Graceful fallback if a smaller model emitted plain 1-line text instead of JSON
@@ -949,7 +1032,18 @@ pub fn parse_observe_and_react_output(
         .chars()
         .take(160)
         .collect::<String>();
-    (beat, parse_proactive_chatter_reply("[SILENT]", None))
+    (beat, parse_proactive_chatter_reply("[SILENT]", None), Vec::new())
+}
+
+/// Parses unified 1-call `{"beat":"...","say":"..."}` JSON output (or gracefully falls back to 1-line beat).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn parse_observe_and_react_output(
+    raw: &str,
+    finish_reason: Option<&str>,
+    allow_speak: bool,
+) -> (String, ProactiveReply) {
+    let (beat, reply, _) = parse_observe_and_react_output_with_delta(raw, finish_reason, allow_speak);
+    (beat, reply)
 }
 
 /// Splits `dynamic_system_suffix` into:
@@ -1217,6 +1311,7 @@ async fn execute_agent_tool_call(
     visual: &VisualSensingState,
     audio: &AppAudio,
     desktop: &DesktopObserverState,
+    memory: &MemoryStore,
     audio_token: Option<&str>,
 ) -> ExecutedToolOutcome {
     let args: Value = serde_json::from_str(&tc.arguments).unwrap_or_else(|_| json!({}));
@@ -1305,6 +1400,13 @@ async fn execute_agent_tool_call(
         "web_search" => {
             let query = args.get("query").and_then(Value::as_str).unwrap_or("");
             crate::web_search::execute_web_search(client, query).await
+        }
+        "query_memory" => {
+            let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+            let source = args.get("source").and_then(Value::as_str);
+            let since_sec = args.get("since_sec").and_then(Value::as_i64);
+            let until_sec = args.get("until_sec").and_then(Value::as_i64);
+            memory.query_memory(query, source, since_sec, until_sec, Some(6))
         }
         "inspect_work_window" => {
             let targets = desktop.permitted_targets();
@@ -1518,6 +1620,7 @@ pub async fn v2_chat_stream(
     visual: State<'_, VisualSensingState>,
     audio: State<'_, AppAudio>,
     desktop: State<'_, DesktopObserverState>,
+    memory: State<'_, MemoryStore>,
     request_id: String,
     messages: Vec<BrainInputMessage>,
     dynamic_system_suffix: Option<String>,
@@ -1722,8 +1825,10 @@ pub async fn v2_chat_stream(
     let save_replay = settings.audit_replay_enabled;
     let started = Instant::now();
 
+    let dual_slot = local_model_supports_dual_slot(&settings);
+    let dialogue_slot = if dual_slot { Some(0) } else { None };
     let work = async {
-        let step1_body = build_chat_request_body_for_persona(
+        let step1_body = build_chat_request_body_for_persona_slot(
             &caps,
             &full,
             PromptMode::Chat,
@@ -1739,6 +1844,7 @@ pub async fn v2_chat_stream(
             } else {
                 Some("auto")
             },
+            dialogue_slot,
         );
 
         let step1 = run_sse_completion(&app, &state.client, &settings, &step1_body, &request_id, true)
@@ -1804,6 +1910,7 @@ pub async fn v2_chat_stream(
                         &visual,
                         &audio,
                         &desktop,
+                        &memory,
                         audio_token.as_deref(),
                     )
                     .await;
@@ -1859,7 +1966,7 @@ pub async fn v2_chat_stream(
                 }
 
                 let next_tool_choice = if force_finish { "none" } else { "auto" };
-                let mut step_body = build_chat_request_body_for_persona(
+                let mut step_body = build_chat_request_body_for_persona_slot(
                     &caps,
                     &[],
                     PromptMode::Chat,
@@ -1867,6 +1974,7 @@ pub async fn v2_chat_stream(
                     Some(&persona),
                     Some(&tools_schema),
                     Some(next_tool_choice),
+                    dialogue_slot,
                 );
                 step_body["messages"] = json!(loop_messages);
 
@@ -2070,7 +2178,12 @@ pub async fn v2_observe_beat(
         return Ok(None);
     }
 
-    let body = build_chat_request_body_for_persona(
+    let observe_slot = if local_model_supports_dual_slot(&settings) {
+        Some(1)
+    } else {
+        None
+    };
+    let body = build_chat_request_body_for_persona_slot(
         &caps,
         &full,
         PromptMode::VisualBeat,
@@ -2078,6 +2191,7 @@ pub async fn v2_observe_beat(
         Some(&persona),
         None,
         None,
+        observe_slot,
     );
     let trace_path = state.turn_trace_path();
     let logs_dir = state.logs_dir();
@@ -2235,13 +2349,15 @@ pub async fn v2_observe_and_react(
 ) -> Result<Option<ObserveAndReactResult>, String> {
     let settings = state.settings.read().unwrap().clone();
     let caps = resolve_capabilities(&settings);
+    let dual_slot = local_model_supports_dual_slot(&settings);
+    let observe_slot = if dual_slot { Some(1) } else { None };
     let task_tier = if allow_speak {
         BrainTask::Proactive
     } else {
         BrainTask::Observe
     };
-    let can_concurrent_observe = allow_concurrent_observe.unwrap_or(caps.is_remote_api)
-        && caps.is_remote_api
+    let can_concurrent_observe = allow_concurrent_observe.unwrap_or(caps.is_remote_api || dual_slot)
+        && (caps.is_remote_api || dual_slot)
         && task_tier == BrainTask::Observe;
     let Some((_lease, reg)) =
         brain.acquire_with_concurrency(&request_id, task_tier, can_concurrent_observe)
@@ -2356,7 +2472,7 @@ pub async fn v2_observe_and_react(
         return Ok(None);
     }
 
-    let body = build_chat_request_body_for_persona(
+    let body = build_chat_request_body_for_persona_slot(
         &caps,
         &full,
         PromptMode::ObserveReact,
@@ -2364,6 +2480,7 @@ pub async fn v2_observe_and_react(
         Some(&persona),
         None,
         None,
+        observe_slot,
     );
     let trace_path = state.turn_trace_path();
     let logs_dir = state.logs_dir();
@@ -2437,8 +2554,8 @@ pub async fn v2_observe_and_react(
         let finish_reason = val
             .pointer("/choices/0/finish_reason")
             .and_then(Value::as_str);
-        let (beat, parsed_say) =
-            parse_observe_and_react_output(raw, finish_reason, effective_allow_speak);
+        let (beat, parsed_say, state_delta) =
+            parse_observe_and_react_output_with_delta(raw, finish_reason, effective_allow_speak);
         let wall_ms = started.elapsed().as_millis() as u64;
 
         let decision = if parsed_say.action == "speak" {
@@ -2508,6 +2625,7 @@ pub async fn v2_observe_and_react(
             beat,
             action: parsed_say.action,
             message: parsed_say.message,
+            state_delta,
             media_pos_ms,
             newest_frame_ms,
             newest_audio_ms,
@@ -2629,7 +2747,12 @@ pub async fn v2_proactive_check(
         return Ok(None);
     }
 
-    let body = build_chat_request_body_for_persona(
+    let proactive_slot = if local_model_supports_dual_slot(&settings) {
+        Some(0)
+    } else {
+        None
+    };
+    let body = build_chat_request_body_for_persona_slot(
         &caps,
         &full,
         PromptMode::VideoChatter,
@@ -2637,6 +2760,7 @@ pub async fn v2_proactive_check(
         Some(&persona),
         None,
         None,
+        proactive_slot,
     );
     let trace_path = state.turn_trace_path();
     let logs_dir = state.logs_dir();
@@ -3388,6 +3512,20 @@ mod tests {
         assert_eq!(r4.action, "speak");
         assert!(r4.message.contains("강한 어조네"));
 
+        // Optional state_delta parsing (caps at 3, rejects unknown ops & empty non-close vals)
+        let (b5, r5, d5) = parse_observe_and_react_output_with_delta(
+            r#"{"beat":"경기장 | 서울 vs 부산 | 후반 43분 서울 2:1","say":"[SILENT]","state_delta":[{"op":"set","key":"score","val":"서울 2:1 부산","conf":"confirmed"},{"op":"upsert_entity","key":"player_9","val":"경고 1장","conf":"confirmed"},{"op":"bad_op","key":"x","val":"y"},{"op":"close_thread","key":"corner_85"},{"op":"set","key":"ignored_4th","val":"overflow"}]}"#,
+            Some("stop"),
+            true,
+        );
+        assert!(b5.contains("2:1"));
+        assert_eq!(r5.action, "stay_silent");
+        assert_eq!(d5.len(), 3);
+        assert_eq!(d5[0].op, "set");
+        assert_eq!(d5[0].key, "score");
+        assert_eq!(d5[0].conf, "confirmed");
+        assert_eq!(d5[2].op, "close_thread");
+
         // Prompt-cache prefix layout: stable timeline BEFORE image_url, volatile speech AFTER image_url!
         let (stable, volatile) = split_stable_and_volatile_context(Some(
             "[Context]\n- media:now-playing: 힘줄\n\n[영상 시청 타임라인 (시간순)]\n- 00:15 힘줄 설명\n\n[직전 영상 대사]\n- 00:20 바로 힘줄입니다",
@@ -3574,8 +3712,34 @@ mod tests {
         assert_eq!(tcs.len(), 1);
         assert_eq!(tcs[0].name, "inspect_past_frames");
 
-        let outcome = execute_agent_tool_call(&tcs[0], &client, &visual, &audio, &desktop, None).await;
+        let mem_dir = std::env::temp_dir().join(format!("airi_brain_tool_test_{}", std::process::id()));
+        let memory = MemoryStore::new(mem_dir.clone());
+        memory.append_event(crate::memory_store::StoredEventRecord {
+            event_id: "evt-000001".into(),
+            session_id: "ses-test".into(),
+            source: "media".into(),
+            observed_at_ms: 1000,
+            interpreted_at_ms: None,
+            app_or_url: "https://youtube.com/watch?v=test".into(),
+            media_position_ms: Some(50_000),
+            playback_gen: Some(1),
+            event_type: "media_beat".into(),
+            summary: "오프사이드 판독 후 선제골 취소됨".into(),
+            uncertainty_note: None,
+            evidence: vec!["frame-1".into()],
+            status: "observed".into(),
+            superseded_by: None,
+        });
+        let outcome = execute_agent_tool_call(&tcs[0], &client, &visual, &audio, &desktop, &memory, None).await;
         assert_eq!(outcome.extra_images.len(), 1, "inspect_past_frames(50) must return the 00:52 JPEG!");
+        let q_tc = AccumulatedToolCall {
+            id: "call_mem_1".into(),
+            name: "query_memory".into(),
+            arguments: r#"{"query":"오프사이드가 취소됐었나","source":"media"}"#.into(),
+        };
+        let q_out = execute_agent_tool_call(&q_tc, &client, &visual, &audio, &desktop, &memory, None).await;
+        assert!(q_out.tool_message["content"].as_str().unwrap_or("").contains("오프사이드 판독 후 선제골 취소됨"));
+        let _ = std::fs::remove_dir_all(&mem_dir);
         let mut step2_user_parts = vec![
             json!({ "type": "text", "text": outcome.extra_images[0].0 }),
             json!({ "type": "image_url", "image_url": { "url": outcome.extra_images[0].1 } }),
@@ -3605,7 +3769,7 @@ mod tests {
         let msg_parts = reqs[0].1["messages"][1]["content"].as_array().unwrap();
         assert_eq!(msg_parts[1]["type"], "image_url");
         assert!(msg_parts[1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
-        assert_eq!(reqs[0].1["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(reqs[0].1["tools"].as_array().unwrap().len(), 6);
         let step2_parts = reqs[1].1["messages"][2]["content"].as_array().unwrap();
         assert_eq!(step2_parts[1]["type"], "image_url");
         assert!(step2_parts[1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));

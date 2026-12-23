@@ -122,6 +122,17 @@
           <button type="button" id="connect-button" class="btn primary">연결 / 시작</button>
         </div>
 
+        <div class="connect-hint" id="memory-banner" hidden>
+          <div>
+            <strong id="memory-banner-title">이전 세션 기억 복원됨</strong>
+            <p class="hint" id="memory-banner-detail">새 화면을 확인하기 전까지 이전 상태 카드는 복원 상태로 표시됩니다.</p>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" id="memory-export-btn" class="btn">기록.md</button>
+            <button type="button" id="memory-delete-btn" class="btn">삭제</button>
+          </div>
+        </div>
+
         <div class="messages" id="messages" aria-live="polite"></div>
 
         <div class="chat-floating-anchor">

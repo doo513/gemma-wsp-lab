@@ -372,18 +372,38 @@
     return out
   }
 
-  function readCaptionTracksFromPage() {
+  function extractCaptionTracksFromText(txt, expectedVid) {
+    if (!txt || !txt.includes('"captionTracks"')) return []
+    if (expectedVid && !txt.includes(`"videoId":"${expectedVid}"`)) return []
+    const m = txt.match(/"captionTracks"\s*:\s*(\[[\s\S]*?\])\s*,\s*"audioTracks"/)
+    if (!m) return []
     try {
-      if (window.ytInitialPlayerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks) {
-        return window.ytInitialPlayerResponse.captions.playerCaptionsTracklistRenderer.captionTracks
+      const parsed = JSON.parse(m[1])
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  }
+
+  async function readCaptionTracksFromPage(expectedVid) {
+    try {
+      const pr = window.ytInitialPlayerResponse
+      const prVid = pr?.videoDetails?.videoId || ''
+      if ((!expectedVid || prVid === expectedVid) && pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks) {
+        return pr.captions.playerCaptionsTracklistRenderer.captionTracks
       }
       const scripts = Array.from(document.querySelectorAll('script'))
       for (const sc of scripts) {
-        const txt = sc.textContent || ''
-        if (!txt.includes('"captionTracks"')) continue
-        const m = txt.match(/"captionTracks"\s*:\s*(\[[\s\S]*?\])\s*,\s*"audioTracks"/)
-        if (m) {
-          return JSON.parse(m[1])
+        const tracks = extractCaptionTracksFromText(sc.textContent || '', expectedVid)
+        if (tracks.length) return tracks
+      }
+      // SPA navigation fallback: script tags still hold the previous video's JSON after `yt-navigate-finish`!
+      if (expectedVid) {
+        const htmlResp = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(expectedVid)}`, { credentials: 'include' })
+        if (htmlResp.ok) {
+          const html = await htmlResp.text()
+          const tracks = extractCaptionTracksFromText(html, expectedVid)
+          if (tracks.length) return tracks
         }
       }
     } catch {}
@@ -406,7 +426,7 @@
     const chapters = parseChaptersFromText(rawDesc)
     const segments = []
 
-    const tracks = readCaptionTracksFromPage()
+    const tracks = await readCaptionTracksFromPage(vid)
     const pickedTrack =
       tracks.find(t => t.languageCode === 'ko' && t.kind !== 'asr') ||
       tracks.find(t => t.languageCode === 'ko') ||

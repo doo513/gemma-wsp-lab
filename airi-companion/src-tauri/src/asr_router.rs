@@ -81,6 +81,7 @@ struct AsrRouterInner {
     pcm_accum: Vec<i16>,
     pcm_start_ms: u64,
     last_pcm_wall_ms: u64,
+    cloud_backoff_until_ms: u64,
     local: LocalLazySlot,
 }
 
@@ -259,7 +260,40 @@ impl AsrRouterState {
 
         match mode {
             AsrFallbackMode::Cloud => {
-                transcribe_via_cloud_openai(client, settings, &chunk_to_transcribe).await
+                let cloud_in_backoff = {
+                    let inner = self.0.lock().unwrap();
+                    inner.cloud_backoff_until_ms > end_ms
+                };
+                if !cloud_in_backoff {
+                    match transcribe_via_cloud_openai(client, settings, &chunk_to_transcribe).await {
+                        Ok(res) => return Ok(res),
+                        Err(err) if err.contains("401") || err.contains("429") => {
+                            {
+                                let mut inner = self.0.lock().unwrap();
+                                inner.cloud_backoff_until_ms = end_ms.saturating_add(300_000);
+                            }
+                            if let Some(app_handle) = app {
+                                if let Ok(local_res) = self
+                                    .transcribe_via_local_lazy(
+                                        app_handle,
+                                        &chunk_to_transcribe,
+                                        end_ms,
+                                    )
+                                    .await
+                                {
+                                    return Ok(local_res);
+                                }
+                            }
+                            return Err(format!("{err} (5분간 클라우드 전사 대기 · local_lazy 전환 권장)"));
+                        }
+                        Err(err) => return Err(err),
+                    }
+                }
+                let Some(app_handle) = app else {
+                    return Ok(None);
+                };
+                self.transcribe_via_local_lazy(app_handle, &chunk_to_transcribe, end_ms)
+                    .await
             }
             AsrFallbackMode::LocalLazy => {
                 let Some(app_handle) = app else {

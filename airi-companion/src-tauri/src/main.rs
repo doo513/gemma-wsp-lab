@@ -13,6 +13,7 @@ mod app_audio;
 mod asr_router;
 mod desktop_observer;
 mod desktop_shell;
+mod memory_store;
 mod model_adapter;
 mod os_sensing;
 mod persona;
@@ -458,6 +459,17 @@ pub(crate) fn resolve_mmproj_for_model(settings: &AppSettings) -> Option<String>
     None
 }
 
+pub(crate) fn local_model_supports_dual_slot(settings: &AppSettings) -> bool {
+    if is_remote_endpoint(&settings.base_url) {
+        return false;
+    }
+    let lower = settings.model.trim().to_ascii_lowercase();
+    lower.contains("gemma-4")
+        || lower.contains("gemma4")
+        || lower.contains("qwen3")
+        || lower.contains("qwen-3")
+}
+
 pub(crate) fn build_v2_local_server_args(
     settings: &AppSettings,
     host: &str,
@@ -467,6 +479,8 @@ pub(crate) fn build_v2_local_server_args(
     let model = settings.model.trim();
     let lower = model.to_ascii_lowercase();
     let is_gemma4 = lower.contains("gemma-4") || lower.contains("gemma4");
+    let is_qwen3 = lower.contains("qwen3") || lower.contains("qwen-3");
+    let dual_slot = is_gemma4 || is_qwen3;
 
     if Path::new(model).is_file() {
         args.push("-m".into());
@@ -479,6 +493,14 @@ pub(crate) fn build_v2_local_server_args(
         args.push("-hf".into());
         args.push(model.into());
     }
+    let (ctx_size, n_parallel, cache_ram_mib) = if dual_slot {
+        // Empirically verified on RTX 4060 8GB:
+        // - Gemma 4 E4B `-np 2 -c 12288 -kvu --cache-ram 1536`: idle 4576 MiB (20.8k tok peak @ -c 24576 = 4790 MiB)
+        // - Qwen 3.5 9B `-np 2 -c 12288 -kvu --cache-ram 1024`: idle 6713 MiB (10.9k tok peak = 6764 MiB)
+        ("12288", "2", if is_gemma4 { "1536" } else { "1024" })
+    } else {
+        ("6144", "1", "1024")
+    };
     args.extend([
         "--host".into(),
         host.into(),
@@ -487,12 +509,10 @@ pub(crate) fn build_v2_local_server_args(
         "--no-webui".into(),
         "-ngl".into(),
         "999".into(),
-        // Single dedicated slot (-np 1) so 100% of KV cache serves the continuous episode.
-        // 6144 context safely covers real peaks (~1.8k-3.5k tok) with generous RTX 4060 8GB VRAM headroom.
         "-c".into(),
-        "6144".into(),
+        ctx_size.into(),
         "-np".into(),
-        "1".into(),
+        n_parallel.into(),
         "--cache-type-k".into(),
         "q8_0".into(),
         "--cache-type-v".into(),
@@ -501,14 +521,21 @@ pub(crate) fn build_v2_local_server_args(
         "on".into(),
         "--fit".into(),
         "on".into(),
+        "--cache-ram".into(),
+        cache_ram_mib.into(),
     ]);
-    if is_gemma4 {
+    if dual_slot {
+        args.push("-kvu".into());
+        // Disable default thinking mode on BOTH Gemma 4 AND Qwen 3/3.5 so reasoning tokens never exhaust `max_tokens`.
         args.extend([
-            "-kvu".into(),
             "--reasoning".into(),
             "off".into(),
             "--reasoning-budget".into(),
             "0".into(),
+        ]);
+    }
+    if is_gemma4 {
+        args.extend([
             "--image-min-tokens".into(),
             "140".into(),
             "--image-max-tokens".into(),
@@ -1049,6 +1076,7 @@ fn main() {
             #[cfg(windows)]
             let child_job = ChildProcessJob::new()
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            app.manage(memory_store::MemoryStore::from_app(app.handle()));
             app.manage(AppState {
                 settings: Arc::new(RwLock::new(settings)),
                 client: Client::builder()
@@ -1103,6 +1131,14 @@ fn main() {
             ws_ingest::ws_ingest_status,
             ws_ingest::get_bridge_token,
             ws_ingest::rotate_bridge_token,
+            memory_store::memory_append_event,
+            memory_store::memory_mark_superseded,
+            memory_store::memory_save_state_card,
+            memory_store::memory_restore_latest,
+            memory_store::memory_query,
+            memory_store::memory_delete_session,
+            memory_store::memory_export_markdown,
+            memory_store::memory_status,
             get_settings,
             list_personas,
             save_settings,
@@ -1124,12 +1160,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn v2_defaults_to_single_slot_4b_multimodal_with_continuous_kv_cache() {
+    fn v2_defaults_to_dual_slot_4b_multimodal_with_continuous_kv_cache() {
         let s = AppSettings::default();
         assert_eq!(s.model, "unsloth/gemma-4-E4B-it-GGUF:Q4_K_M");
+        assert!(local_model_supports_dual_slot(&s));
         let args = build_v2_local_server_args(&s, "127.0.0.1", "9931");
-        assert!(args.windows(2).any(|w| w == ["-np", "1"]));
-        assert!(args.windows(2).any(|w| w == ["-c", "6144"]));
+        assert!(args.windows(2).any(|w| w == ["-np", "2"]));
+        assert!(args.windows(2).any(|w| w == ["-c", "12288"]));
+        assert!(args.iter().any(|a| a == "-kvu"));
+        assert!(args.windows(2).any(|w| w == ["--cache-ram", "1536"]));
+        assert!(args.windows(2).any(|w| w == ["--reasoning", "off"]));
+        assert!(args.windows(2).any(|w| w == ["--reasoning-budget", "0"]));
         assert!(args.windows(2).any(|w| w == ["--image-max-tokens", "560"]));
         assert!(!args.iter().any(|a| a == "--no-mmproj"));
     }
@@ -1182,12 +1223,24 @@ mod tests {
     }
 
     #[test]
-    fn non_gemma_models_omit_gemma_only_flags() {
+    fn qwen3_gets_dual_slot_and_reasoning_off_while_other_models_stay_single_slot() {
         let mut s = AppSettings::default();
         s.model = "Qwen/Qwen3-VL-8B-Instruct-GGUF:Q4_K_M".into();
+        assert!(local_model_supports_dual_slot(&s));
         let args = build_v2_local_server_args(&s, "127.0.0.1", "9931");
-        assert!(args.windows(2).any(|w| w == ["-c", "6144"]));
+        assert!(args.windows(2).any(|w| w == ["-np", "2"]));
+        assert!(args.windows(2).any(|w| w == ["-c", "12288"]));
+        assert!(args.windows(2).any(|w| w == ["--cache-ram", "1024"]));
+        assert!(args.windows(2).any(|w| w == ["--reasoning", "off"]));
+        assert!(args.windows(2).any(|w| w == ["--reasoning-budget", "0"]));
+        assert!(args.iter().any(|a| a == "-kvu"));
         assert!(!args.iter().any(|a| a == "--image-max-tokens"));
-        assert!(!args.iter().any(|a| a == "-kvu"));
+
+        s.model = "C:\\models\\Mage-VL-V008_3-Q4_K_M.gguf".into();
+        assert!(!local_model_supports_dual_slot(&s));
+        let args_m = build_v2_local_server_args(&s, "127.0.0.1", "9931");
+        assert!(args_m.windows(2).any(|w| w == ["-np", "1"]));
+        assert!(args_m.windows(2).any(|w| w == ["-c", "6144"]));
+        assert!(!args_m.iter().any(|a| a == "-kvu"));
     }
 }

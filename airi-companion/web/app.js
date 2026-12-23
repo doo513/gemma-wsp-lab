@@ -120,6 +120,44 @@ function isRemoteEndpoint(url = state.settings.baseUrl) {
   return /^https:\/\//i.test(String(url || '').trim())
 }
 
+function isLocalDualSlot() {
+  return !isRemoteEndpoint() && /gemma-?4|qwen-?3/i.test(String(state.settings.model || ''))
+}
+
+function canUseConcurrentObserve() {
+  return isRemoteEndpoint() || isLocalDualSlot()
+}
+
+function updateMemoryBanner(memStatus, restoredPayload = null) {
+  const banner = $('#memory-banner')
+  const titleEl = $('#memory-banner-title')
+  const detailEl = $('#memory-banner-detail')
+  if (!banner || !titleEl || !detailEl) return
+  if (memStatus?.degradedRamOnly) {
+    banner.hidden = false
+    titleEl.textContent = '기억 저장소 RAM 전용 모드'
+    detailEl.textContent = memStatus.lastError || '디스크 기록에 실패해 현재 세션은 RAM에서만 유지됩니다.'
+    return
+  }
+  if (restoredPayload) {
+    banner.hidden = false
+    const skipNote = restoredPayload.corruptLinesSkipped > 0
+      ? ` · 손상 라인 ${restoredPayload.corruptLinesSkipped}건 건너뜀`
+      : ''
+    const entCount = restoredPayload.stateCard?.entries?.length || 0
+    titleEl.textContent = `이전 세션 기억 복원됨 (상태 ${entCount} · 기록 ${restoredPayload.totalEventsLoaded}건)`
+    detailEl.textContent = `새 화면 확인 전까지 복원 상태로 표시됩니다${skipNote}.`
+    return
+  }
+  if ((memStatus?.eventCount || 0) > 0 || (memStatus?.stateEntryCount || 0) > 0) {
+    banner.hidden = false
+    titleEl.textContent = `기억 저장 중 (상태 ${memStatus.stateEntryCount} · 기록 ${memStatus.eventCount}건)`
+    detailEl.textContent = '기록.md 내보내기 또는 세션 1클릭 삭제가 가능합니다.'
+    return
+  }
+  banner.hidden = true
+}
+
 function syncNativeAudioCapability() {
   const hasLocalWav = !isRemoteEndpoint() && /gemma-?4|lfm-?3|omni/i.test(String(state.settings.model || ''))
   episode.setNativeAudioEnabled(hasLocalWav)
@@ -716,7 +754,7 @@ async function runSensingTick({ forceOs = false } = {}) {
     updateStatusUi()
 
     const userTyping = Boolean(($('#draft')?.value || '').trim())
-    const allowConcurrentObserve = isRemoteEndpoint()
+    const allowConcurrentObserve = canUseConcurrentObserve()
     const canEmitSpeech = state.connected && !state.busy && !state.proactiveBusy && !state.speaking && !userTyping
     const canObserve = state.connected && !state.beatBusy && (allowConcurrentObserve || (!state.busy && !state.proactiveBusy))
 
@@ -765,7 +803,7 @@ async function runExtensionBridgeTick() {
     updateStatusUi()
 
     const userTyping = Boolean(($('#draft')?.value || '').trim())
-    const allowConcurrentObserve = isRemoteEndpoint()
+    const allowConcurrentObserve = canUseConcurrentObserve()
     const canEmitSpeech = state.connected && !state.busy && !state.proactiveBusy && !state.speaking && !userTyping
     const canObserve = state.connected && !state.beatBusy && (allowConcurrentObserve || (!state.busy && !state.proactiveBusy))
     if (!ext.isAd && ext.watchable) {
@@ -887,7 +925,7 @@ function handleWsIngestVodIndex(payload) {
   }
 }
 
-async function runBeatObserver(nowMs = Date.now(), { allowEmitSpeech = true, allowConcurrentObserve = isRemoteEndpoint() } = {}) {
+async function runBeatObserver(nowMs = Date.now(), { allowEmitSpeech = true, allowConcurrentObserve = canUseConcurrentObserve() } = {}) {
   if (!hasActiveVideoSource() || !state.connected || state.beatBusy) return
   if (!allowConcurrentObserve && (state.busy || state.proactiveBusy)) {
     episode.noteDeferredObservation(state.busy ? 'in_answer_turn' : 'slot_busy', nowMs)
@@ -935,6 +973,7 @@ async function runBeatObserver(nowMs = Date.now(), { allowEmitSpeech = true, all
         mediaPosMs: res.mediaPosMs,
         newestFrameMs: res.newestFrameMs,
         frameIds: res.frameIds || [],
+        stateDelta: Array.isArray(res.stateDelta) ? res.stateDelta : [],
         spanStartMs: res.spanStartMs || 0,
         spanEndMs: res.spanEndMs || 0,
         gapDetected: Boolean(res.gapDetected),
@@ -1046,7 +1085,7 @@ async function runVerifyImagePipeline() {
   }
 }
 
-async function runAgentInterventionCheck(nowMs = Date.now(), userTyping = false, { allowConcurrentObserve = isRemoteEndpoint() } = {}) {
+async function runAgentInterventionCheck(nowMs = Date.now(), userTyping = false, { allowConcurrentObserve = canUseConcurrentObserve() } = {}) {
   if (!state.connected || state.busy || state.proactiveBusy || state.speaking || userTyping) return
   if (!state.settings.proactiveEnabled) return
   // When beatObserverEnabled is ON, video chatter is merged into the unified 16s `v2_observe_and_react`
@@ -1857,6 +1896,26 @@ document.addEventListener('click', async e => {
     }
     return
   }
+  if (btn.id === 'memory-export-btn') {
+    try {
+      const outPath = await invoke('memory_export_markdown')
+      toast(`기억 기록 내보내기 완료: ${String(outPath || '기록.md').slice(-48)}`)
+    } catch (err) {
+      toast('내보내기 실패: ' + String(err))
+    }
+    return
+  }
+  if (btn.id === 'memory-delete-btn') {
+    try {
+      await invoke('memory_delete_session', { sessionId: episode.ledger.sessionId })
+      episode.ledger.reset()
+      updateMemoryBanner({ eventCount: 0, stateEntryCount: 0, degradedRamOnly: false }, null)
+      toast('현재 기억 세션을 삭제했습니다.')
+    } catch (err) {
+      toast('세션 삭제 실패: ' + String(err))
+    }
+    return
+  }
   if (btn.id === 'quick-share' || btn.dataset.action === 'open-share') { void openShareModal(); return }
   if (btn.id === 'quick-work' || btn.dataset.action === 'open-work') { void openWorkModal(); return }
   if (btn.id === 'theme-toggle-btn') {
@@ -2290,6 +2349,27 @@ async function init() {
     return
   }
   await profilePhoto.load().catch(() => {})
+  episode.ledger.setPersistenceHooks({
+    onEvent: record => {
+      void invoke('memory_append_event', { record }).catch(() => {})
+    },
+    onSupersede: (targetEventId, supersededBy) => {
+      void invoke('memory_mark_superseded', { targetEventId, supersededBy }).catch(() => {})
+    },
+    onStateCard: card => {
+      void invoke('memory_save_state_card', { card }).catch(() => {})
+    },
+  })
+  const restoredMem = await invoke('memory_restore_latest').catch(() => null)
+  if (restoredMem) {
+    episode.ledger.restoreSessionPayload(restoredMem)
+  }
+  const memStatus = await invoke('memory_status').catch(() => null)
+  updateMemoryBanner(memStatus, restoredMem)
+  if (memStatus?.degradedRamOnly) {
+    toast(memStatus.lastError || '기억 저장소가 RAM 전용 모드로 동작 중입니다.')
+  }
+
   state.settings = await invoke('get_settings')
   syncNativeAudioCapability()
   state.messages = await invoke('load_chat_history').catch(() => [])

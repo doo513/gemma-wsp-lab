@@ -687,6 +687,14 @@ export class EpisodeEngine {
     return this.ingestSpeechLines(lines, nowMs)
   }
 
+  queryMemory(opts = {}) {
+    return this.ledger.queryMemory({
+      ...opts,
+      playbackGen: opts.playbackGen ?? this.playbackGen,
+      curPosMs: opts.curPosMs ?? Number(this.current?.positionMs || 0),
+    })
+  }
+
   /**
    * Records a completed or failed tool invocation in Layer 2 Task Memory (`REQ-MEM-02`).
    */
@@ -724,6 +732,7 @@ export class EpisodeEngine {
       mediaPosMs = null,
       newestFrameMs = 0,
       frameIds = [],
+      stateDelta = [],
       spanStartMs = 0,
       spanEndMs = 0,
       gapDetected = false,
@@ -774,7 +783,8 @@ export class EpisodeEngine {
     })
     // Record unified EventRecord v1 with 4-stage pipeline timestamps
     const doneMs = interpretedAtMs > 0 ? interpretedAtMs : nowMs
-    this.ledger.appendEvent({
+    this.ledger.mediaTitle = this.current?.title || this.ledger.mediaTitle || ''
+    const appendedEvt = this.ledger.appendEvent({
       source: 'media',
       observedAtMs: spanEndMs > 0 ? spanEndMs : (frameMark > 0 ? frameMark : nowMs),
       interpretedAtMs: doneMs,
@@ -795,6 +805,17 @@ export class EpisodeEngine {
         interpretedAtMs: doneMs,
       },
     })
+    if (Array.isArray(stateDelta) && stateDelta.length) {
+      this.ledger.applyStateDelta(stateDelta, {
+        namespace: 'media',
+        trust: 'untrusted_media',
+        eventId: appendedEvt?.eventId || '',
+        evidence: appendedEvt?.evidence || [],
+        mediaPosMs: posMs,
+        playbackGen: this.playbackGen,
+        wallMs: doneMs,
+      })
+    }
     // Append-only batch eviction aligned to 6-beat immutable cache chunks (evict 12 beats once >48)
     // so frozen timeline blocks remain byte-identical for OpenAI Prompt Caching across 12+ consecutive turns!
     if (this.beatLog.length > 48) {
@@ -1344,6 +1365,13 @@ export class EpisodeEngine {
     if (previousStateMarkdown) {
       sections.push(previousStateMarkdown)
     }
+    const stateCardMd = this.ledger.formatStateCardPrompt({
+      playbackGen: this.playbackGen,
+      curPosMs: Number(this.current?.positionMs || 0),
+    })
+    if (stateCardMd) {
+      sections.push(stateCardMd)
+    }
     if (includeRecentSpeech) {
       const recentSpeech = this._formatRecentSpeechContext(nowMs, { proactive: proactiveSpeech })
       if (recentSpeech) {
@@ -1462,9 +1490,19 @@ export class EpisodeEngine {
   prepareUserTurn(question, nowMs = Date.now(), { requestId = '' } = {}) {
     const cleanQ = String(question || '').trim()
     this.intent.recordExplicitUserRequest(cleanQ, { requestId, nowMs })
-    // OpenJarvis FactStore: automatically pin explicit user corrections / named facts as `trusted`!
+    // OpenJarvis FactStore + EventLedger L0 State Card: pin explicit user corrections as `trusted_user`!
     if (this.current && USER_FACT_OR_CORRECTION_RE.test(cleanQ) && cleanQ.length >= 6) {
       this.facts.add(cleanQ, { source: 'user', trust: 'trusted' })
+      this.ledger.applyStateDelta(
+        [{ op: 'pin_correction', key: `fact_${this.facts.facts.length}`, val: cleanQ, conf: 'confirmed' }],
+        {
+          namespace: 'user',
+          trust: 'trusted_user',
+          mediaPosMs: this.current?.positionMs ?? null,
+          playbackGen: this.playbackGen,
+          wallMs: nowMs,
+        },
+      )
     }
 
     const intentKind = classifyUserQueryIntent(cleanQ, {

@@ -225,12 +225,15 @@ pub fn build_system_prompt_with_persona(
             };
             format!(
                 "[모드: 통합 시청 기록 + 친구 한 줄 반응 (JSON)]\n\
-                 반드시 마크다운 코드블록 없이 순수 JSON 객체 한 줄로만 출력해라: {{\"beat\":\"...\",\"say\":\"...\"}}\n\
+                 반드시 마크다운 코드블록 없이 순수 JSON 객체 한 줄로만 출력해라: {{\"beat\":\"...\",\"say\":\"...\"}} (지속 상태가 바뀐 경우에만 선택 필드 \"state_delta\":[{{\"op\":\"set|upsert_entity|close_thread\",\"key\":\"score\",\"val\":\"2:1\",\"conf\":\"confirmed|uncertain\"}}] 최대 3개 포함, key는 짧은 영문 snake_case)\n\
                  [규칙 1 — beat (객관적 타임라인 1줄 기록 · 페르소나 말투 금지)]\n\
                  - 형식: `장소 | 인물(옷차림/호칭) | 핵심 행동·자막·대사` (30~95자, 줄바꿈 금지).\n\
                  - beat·say는 한자(漢字)·일본어·중국어 없이 순수 한국어(필요한 고유명사 영문만 허용)로 작성하라.\n\
                  - 화면 자막이 보이면 들린 소리보다 자막 글자를 우선하고, 인물 구분에 도움이 되는 옷색·호칭·행동을 정확히 적어라.\n\
                  - 화면에 없는 사실은 절대 지어내지 마라.\n\
+                 [규칙 1-1 — state_delta (선택 · 지속 상태 변경만)]\n\
+                 - 점수·경기시간·핵심 인물 상태·설정 변경·해소된 오류처럼 오래 기억해야 할 사실이 실제로 바뀌었을 때만 1~3개 추가해라(변화 없으면 생략).\n\
+                 - 화면에 직접 확인된 값만 conf=\"confirmed\"로 두고, 추측은 uncertain 또는 생략해라.\n\
                  [규칙 2 — say (페르소나 한 줄 반응, 15~45자)]\n\
                  - 이번 턴 지시가 침묵 전용(say 금지)이면 무조건 \"say\":\"[SILENT]\"로 출력해라.\n\
                  - 말하기 허용 턴이면, 위 [페르소나] 말투로 반드시 [현재 최신 화면]에서 지금 벌어지는 내용에만 반응해라. [구간 초반 화면]에 이미 지나간 장면 뒷북은 금지한다.\n\
@@ -393,6 +396,36 @@ pub fn build_agent_tools_schema(include_video_tools: bool, include_desktop_tools
             }
         }));
     }
+    // Persistent Compact Memory lookup (`compact_memory_architecture_plan.md` M3): always available
+    tools.push(json!({
+        "type": "function",
+        "function": {
+            "name": "query_memory",
+            "description": "과거 관찰 기록(48비트 이전 축출분 포함)·상태 카드·작업 기억·사용자 정정 이력에서 키워드나 시간 구간으로 근거를 검색할 때 호출한다.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "검색할 핵심 키워드(한국어/영어)"
+                    },
+                    "source": {
+                        "type": "string",
+                        "description": "필터: all | media | browser_dom | desktop_uia | tool | user_chat"
+                    },
+                    "since_sec": {
+                        "type": "integer",
+                        "description": "선택: 검색 시작 영상 시점(초)"
+                    },
+                    "until_sec": {
+                        "type": "integer",
+                        "description": "선택: 검색 종료 영상 시점(초)"
+                    }
+                },
+                "required": ["query"]
+            }
+        }
+    }));
     // Dynamic tool catalog discovery (`REQ-ACT-03`): lets the model discover available tools & permissions on demand
     tools.push(json!({
         "type": "function",
@@ -404,7 +437,7 @@ pub fn build_agent_tools_schema(include_video_tools: bool, include_desktop_tools
                 "properties": {
                     "category": {
                         "type": "string",
-                        "description": "필터할 분류: all | media | desktop | web"
+                        "description": "필터할 분류: all | media | memory | desktop | web"
                     }
                 },
                 "required": []
@@ -442,6 +475,15 @@ pub fn describe_tool_catalog(
             "available": include_video_tools,
             "permission": "read_only",
             "note": "음성 전사·자막 키워드 검색"
+        }));
+    }
+    if matches!(cat.as_str(), "" | "all" | "memory") {
+        entries.push(json!({
+            "name": "query_memory",
+            "category": "memory",
+            "available": true,
+            "permission": "read_only",
+            "note": "L0 상태 카드 및 L2 영속 이벤트 기록(한국어 2-gram/토큰) 검색"
         }));
     }
     if matches!(cat.as_str(), "" | "all" | "web") {
@@ -533,11 +575,34 @@ pub fn build_chat_request_body_for_persona(
     tools: Option<&[Value]>,
     tool_choice: Option<&str>,
 ) -> Value {
+    build_chat_request_body_for_persona_slot(
+        caps,
+        messages,
+        mode,
+        stream,
+        persona,
+        tools,
+        tool_choice,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_chat_request_body_for_persona_slot(
+    caps: &ModelCapabilities,
+    messages: &[ChatMessage],
+    mode: PromptMode,
+    stream: bool,
+    persona: Option<&PersonaSpec>,
+    tools: Option<&[Value]>,
+    tool_choice: Option<&str>,
+    id_slot: Option<u8>,
+) -> Value {
     let temperature = resolve_temperature(mode, persona);
     let max_tokens = match mode {
         PromptMode::Chat => if caps.is_remote_api { 420 } else { 220 },
         PromptMode::VisualBeat => 120,
-        PromptMode::ObserveReact => 200,
+        PromptMode::ObserveReact => 240,
         PromptMode::DesktopHelpProposal => 140,
         PromptMode::VideoChatter => 110,
         PromptMode::ActionVerify => 240,
@@ -560,6 +625,9 @@ pub fn build_chat_request_body_for_persona(
     if !caps.is_remote_api {
         body["cache_prompt"] = json!(true);
         body["repeat_penalty"] = json!(1.08);
+        if let Some(slot) = id_slot {
+            body["id_slot"] = json!(slot);
+        }
         if caps.supports_thinking_toggle {
             body["reasoning_budget_tokens"] = json!(0);
             body["chat_template_kwargs"] = json!({ "enable_thinking": false });
@@ -654,7 +722,8 @@ mod tests {
         assert!(!frontier_caps.supports_audio);
         assert!(frontier_caps.supports_tools);
         let tools = build_agent_tools_schema(true, true);
-        assert_eq!(tools.len(), 7);
+        assert_eq!(tools.len(), 8);
+        assert!(tools.iter().any(|t| t["function"]["name"] == "query_memory"));
         assert!(tools.iter().any(|t| t["function"]["name"] == "web_search"));
         assert!(tools.iter().any(|t| t["function"]["name"] == "list_tools"));
         let body_frontier = build_chat_request_body_with_tools(
@@ -669,7 +738,7 @@ mod tests {
         assert!(body_frontier.get("repeat_penalty").is_none());
         assert!(body_frontier.get("reasoning_budget_tokens").is_none());
         assert!(body_frontier.get("chat_template_kwargs").is_none());
-        assert_eq!(body_frontier["tools"].as_array().unwrap().len(), 7);
+        assert_eq!(body_frontier["tools"].as_array().unwrap().len(), 8);
         assert_eq!(body_frontier["tool_choice"], "auto");
 
         // OpenAI GPT-6 Luna MUST use `max_completion_tokens` + `reasoning_effort: "none"` (never `max_tokens`)!
@@ -692,7 +761,7 @@ mod tests {
         assert!(body_luna.get("max_tokens").is_none());
         assert_eq!(body_luna["max_completion_tokens"], 420);
         assert_eq!(body_luna["reasoning_effort"], "none");
-        assert_eq!(body_luna["tools"].as_array().unwrap().len(), 7);
+        assert_eq!(body_luna["tools"].as_array().unwrap().len(), 8);
         for bg_mode in [PromptMode::VisualBeat, PromptMode::VideoChatter, PromptMode::DesktopHelpProposal] {
             let bg_body = build_chat_request_body(&luna_caps, &[], bg_mode, false);
             assert!(bg_body.get("stop").is_none(), "gpt-6-luna rejects `stop` with HTTP 400!");
@@ -848,7 +917,7 @@ mod tests {
             None,
         );
         assert_eq!(b_analyst_or["temperature"], 0.45);
-        assert_eq!(b_analyst_or["max_completion_tokens"], 200);
+        assert_eq!(b_analyst_or["max_completion_tokens"], 240);
         assert_eq!(b_analyst_or["reasoning_effort"], "none");
         assert!(b_analyst_or.get("stop").is_none());
 
@@ -895,5 +964,45 @@ mod tests {
                 fixed_mode
             );
         }
+    }
+
+    #[test]
+    fn pins_id_slot_only_on_local_and_exposes_query_memory_tool() {
+        let mut local = AppSettings::default();
+        local.base_url = "http://127.0.0.1:9931/v1".into();
+        local.model = "unsloth/gemma-4-E4B-it-GGUF:Q4_K_M".into();
+        let local_caps = resolve_capabilities(&local);
+        let local_body = build_chat_request_body_for_persona_slot(
+            &local_caps,
+            &[],
+            PromptMode::ObserveReact,
+            false,
+            None,
+            None,
+            None,
+            Some(1),
+        );
+        assert_eq!(local_body["id_slot"], 1);
+        assert_eq!(local_body["chat_template_kwargs"]["enable_thinking"], false);
+
+        let mut remote = AppSettings::default();
+        remote.base_url = "https://api.openai.com/v1".into();
+        remote.model = "gpt-6-luna".into();
+        let remote_caps = resolve_capabilities(&remote);
+        let remote_body = build_chat_request_body_for_persona_slot(
+            &remote_caps,
+            &[],
+            PromptMode::Chat,
+            true,
+            None,
+            None,
+            None,
+            Some(0),
+        );
+        assert!(remote_body.get("id_slot").is_none());
+
+        let tools = build_agent_tools_schema(false, false);
+        assert!(tools.iter().any(|t| t["function"]["name"] == "query_memory"));
+        assert!(tools.iter().any(|t| t["function"]["name"] == "list_tools"));
     }
 }
