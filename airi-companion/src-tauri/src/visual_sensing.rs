@@ -593,6 +593,7 @@ pub struct BeatSpanSelection {
     pub span_start_ms: u64,
     pub span_end_ms: u64,
     pub gap_detected: bool,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub oldest_available_ms: u64,
 }
 

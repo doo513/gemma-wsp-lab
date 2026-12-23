@@ -33,6 +33,7 @@
   let lastChatSentMs = 0
   let seenChatIds = new Set()
   let lastHref = location.href
+  let lastVodIndexedId = ''
   let canvasTainted = false
   let prevDiffLuma = null
   let lastFrameSentMs = 0
@@ -345,14 +346,117 @@
     }
   }
 
+  function extractVideoId(href = location.href) {
+    try {
+      const u = new URL(href)
+      if (u.searchParams.get('v')) return u.searchParams.get('v')
+      const m = u.pathname.match(/^\/(?:shorts|live|embed)\/([^/?#]+)/i)
+      return m ? m[1] : ''
+    } catch {
+      return ''
+    }
+  }
+
+  function parseChaptersFromText(descText) {
+    const out = []
+    const re = /^\s*(\d{1,2}:)?(\d{1,2}):(\d{2})\s+(.{2,70})$/gm
+    let m
+    while ((m = re.exec(descText)) && out.length < 40) {
+      const hrs = m[1] ? Number(m[1].replace(':', '')) : 0
+      const mins = Number(m[2])
+      const secs = Number(m[3])
+      const startMs = ((hrs * 60 + mins) * 60 + secs) * 1000
+      const title = m[4].replace(/^[-–—·•\s]+/, '').trim()
+      if (title) out.push({ startMs, title })
+    }
+    return out
+  }
+
+  function readCaptionTracksFromPage() {
+    try {
+      if (window.ytInitialPlayerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks) {
+        return window.ytInitialPlayerResponse.captions.playerCaptionsTracklistRenderer.captionTracks
+      }
+      const scripts = Array.from(document.querySelectorAll('script'))
+      for (const sc of scripts) {
+        const txt = sc.textContent || ''
+        if (!txt.includes('"captionTracks"')) continue
+        const m = txt.match(/"captionTracks"\s*:\s*(\[[\s\S]*?\])\s*,\s*"audioTracks"/)
+        if (m) {
+          return JSON.parse(m[1])
+        }
+      }
+    } catch {}
+    return []
+  }
+
+  async function sendVodIndexOnce() {
+    if (!active || !isWatchableUrl() || detectYouTubeAd()) return
+    const v = videoEl || findPrimaryVideo()
+    if (detectYouTubeLive(v)) return
+    const vid = extractVideoId(location.href)
+    if (!vid || vid === lastVodIndexedId) return
+    lastVodIndexedId = vid
+
+    const descEl =
+      document.querySelector('#description-inline-expander yt-attributed-string') ||
+      document.querySelector('ytd-text-inline-expander#description-inline-expander')
+    const rawDesc = (descEl?.textContent || '').replace(/\s+\n/g, '\n').trim()
+    const description = rawDesc.replace(/\s+/g, ' ').slice(0, 600)
+    const chapters = parseChaptersFromText(rawDesc)
+    const segments = []
+
+    const tracks = readCaptionTracksFromPage()
+    const pickedTrack =
+      tracks.find(t => t.languageCode === 'ko' && t.kind !== 'asr') ||
+      tracks.find(t => t.languageCode === 'ko') ||
+      tracks[0]
+    if (pickedTrack?.baseUrl) {
+      try {
+        const url = new URL(pickedTrack.baseUrl)
+        url.searchParams.set('fmt', 'json3')
+        const resp = await fetch(url.toString(), { credentials: 'include' })
+        if (resp.ok) {
+          const data = await resp.json()
+          let totalChars = 0
+          for (const ev of data?.events || []) {
+            if (!Array.isArray(ev.segs)) continue
+            const text = ev.segs.map(s => s.utf8 || '').join('').replace(/\s+/g, ' ').trim()
+            if (text.length < 2) continue
+            segments.push({ startMs: Number(ev.tStartMs || 0), text: text.slice(0, 180) })
+            totalChars += text.length
+            if (segments.length >= 240 || totalChars >= 12000) break
+          }
+        }
+      } catch {}
+    }
+
+    safeSend({
+      target: 'background',
+      packet: {
+        type: 'vod_index',
+        videoId: vid,
+        url: location.href,
+        title: readTitle(),
+        channel: readChannel(),
+        description,
+        chapters,
+        segments,
+        wallMs: Date.now(),
+      },
+    })
+  }
+
   function startCapture() {
     if (active) return
     active = true
     lastHref = location.href
+    lastVodIndexedId = ''
     prevDiffLuma = null
     canvasTainted = false
     attachVideoListeners(findPrimaryVideo())
     pushMediaState()
+    setTimeout(() => { void sendVodIndexOnce() }, 1200)
 
     if (captionObserver) captionObserver.disconnect()
     captionObserver = new MutationObserver(() => pollCaptionsAndChat())
@@ -387,8 +491,10 @@
       prevDiffLuma = null
       lastCaptionRaw = ''
       lastCaptionSent = ''
+      lastVodIndexedId = ''
       attachVideoListeners(findPrimaryVideo())
       pushMediaState()
+      setTimeout(() => { void sendVodIndexOnce() }, 1200)
     }
   })
 

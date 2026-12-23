@@ -86,6 +86,24 @@ pub enum IngestPacket {
         #[serde(default, alias = "wallMs")]
         wall_ms: u64,
     },
+    VodIndex {
+        #[serde(default, alias = "videoId")]
+        video_id: String,
+        #[serde(default)]
+        url: String,
+        #[serde(default)]
+        title: String,
+        #[serde(default)]
+        channel: String,
+        #[serde(default)]
+        description: String,
+        #[serde(default)]
+        chapters: Vec<VodChapter>,
+        #[serde(default)]
+        segments: Vec<VodTranscriptSegment>,
+        #[serde(default, alias = "wallMs")]
+        wall_ms: u64,
+    },
     VideoFrame {
         #[serde(alias = "jpegBase64")]
         jpeg_base64: String,
@@ -173,6 +191,37 @@ impl Default for WsIngestStatus {
             last_event_ms: 0,
         }
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VodChapter {
+    #[serde(default)]
+    pub start_ms: u64,
+    #[serde(default)]
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VodTranscriptSegment {
+    #[serde(default)]
+    pub start_ms: u64,
+    #[serde(default)]
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WsVodIndexEvent {
+    pub video_id: String,
+    pub url: String,
+    pub title: String,
+    pub channel: String,
+    pub description: String,
+    pub chapters: Vec<VodChapter>,
+    pub segments: Vec<VodTranscriptSegment>,
+    pub wall_ms: u64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -694,8 +743,9 @@ pub async fn handle_ws_connection(
                             let mut st = ws_state.inner.status.lock().unwrap();
                             st.caption_active = true;
                             st.asr_active = false;
+                            // Strictly keep viewer live chat OUT of `search_transcript`!
+                            audio.push_external_transcript_line(eff_wall, &clean);
                         }
-                        audio.push_external_transcript_line(eff_wall, &clean);
                         if let Some(app) = app_handle {
                             let _ = app.emit(
                                 "ws-ingest-caption",
@@ -705,6 +755,100 @@ pub async fn handle_ws_connection(
                                     author,
                                     media_pos_ms: eff_pos,
                                     wall_ms: eff_wall,
+                                },
+                            );
+                        }
+                    }
+                    IngestPacket::VodIndex {
+                        video_id,
+                        url,
+                        title,
+                        channel,
+                        description,
+                        chapters,
+                        segments,
+                        wall_ms,
+                    } => {
+                        let privacy_blocked =
+                            crate::desktop_observer::is_sensitive_privacy_context(&url, &title);
+                        let (is_ad, cur_watchable) = {
+                            let st = ws_state.inner.status.lock().unwrap();
+                            (st.is_ad, st.watchable)
+                        };
+                        if privacy_blocked || is_ad || (!url.is_empty() && !is_watchable_url("", &url)) || (url.is_empty() && !cur_watchable) {
+                            let mut st = ws_state.inner.status.lock().unwrap();
+                            st.ads_filtered += 1;
+                            continue;
+                        }
+                        let clean_desc: String = description
+                            .split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                            .chars()
+                            .take(600)
+                            .collect();
+                        let clean_chapters: Vec<VodChapter> = chapters
+                            .into_iter()
+                            .filter_map(|c| {
+                                let t: String = c
+                                    .title
+                                    .split_whitespace()
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                                    .chars()
+                                    .take(80)
+                                    .collect();
+                                (!t.is_empty()).then_some(VodChapter {
+                                    start_ms: c.start_ms,
+                                    title: t,
+                                })
+                            })
+                            .take(40)
+                            .collect();
+                        let clean_segments: Vec<VodTranscriptSegment> = segments
+                            .into_iter()
+                            .filter_map(|s| {
+                                let t: String = s
+                                    .text
+                                    .split_whitespace()
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                                    .chars()
+                                    .take(180)
+                                    .collect();
+                                (t.chars().count() >= 2).then_some(VodTranscriptSegment {
+                                    start_ms: s.start_ms,
+                                    text: t,
+                                })
+                            })
+                            .take(240)
+                            .collect();
+                        if !clean_segments.is_empty() {
+                            let turned_off = asr.note_caption(now_ms);
+                            if turned_off {
+                                ws_state.send_control_audio(false);
+                            }
+                            let mut st = ws_state.inner.status.lock().unwrap();
+                            st.caption_active = true;
+                            st.asr_active = false;
+                            st.last_event_ms = now_ms;
+                        }
+                        if let Some(app) = app_handle {
+                            let _ = app.emit(
+                                "ws-ingest-vod-index",
+                                WsVodIndexEvent {
+                                    video_id: if video_id.trim().is_empty() {
+                                        extract_video_id(&url)
+                                    } else {
+                                        video_id.trim().to_string()
+                                    },
+                                    url,
+                                    title,
+                                    channel,
+                                    description: clean_desc,
+                                    chapters: clean_chapters,
+                                    segments: clean_segments,
+                                    wall_ms: if wall_ms > 0 { wall_ms } else { now_ms },
                                 },
                             );
                         }
@@ -971,6 +1115,21 @@ mod tests {
             ))
             .await
             .unwrap();
+        // Send noisy viewer live chat -> MUST NOT enter `search_transcript_lines`!
+        ok_ws
+            .send(Message::Text(
+                json!({
+                    "type": "caption_or_chat",
+                    "kind": "chat",
+                    "author": "spammer",
+                    "text": "시청자 채팅 도배 텍스트",
+                    "mediaPosMs": 43_000,
+                    "wallMs": 101_000
+                })
+                .to_string(),
+            ))
+            .await
+            .unwrap();
 
         // Switch to AD -> frame & caption MUST be dropped!
         ok_ws
@@ -1031,15 +1190,17 @@ mod tests {
         let ad_search = visual.select_frame_near_timestamp(5, 1);
         assert_eq!(ad_search.status, crate::visual_sensing::EvidenceStatus::NotFound);
 
-        // Clean caption searchable via `search_transcript_lines` with 0 MB local Whisper, while ad caption dropped!
+        // Clean caption searchable via `search_transcript_lines` with 0 MB local Whisper,
+        // while BOTH ad caption AND viewer live chat spam are strictly excluded!
         let cap_hits = audio.search_transcript_lines(None, "야코비안", 5);
         assert_eq!(cap_hits.len(), 1);
         assert!(cap_hits[0].1.contains("야코비안 추측"));
         assert!(audio.search_transcript_lines(None, "할인 쿠폰", 5).is_empty());
+        assert!(audio.search_transcript_lines(None, "도배 텍스트", 5).is_empty());
 
         let st = ws_state.status();
         assert_eq!(st.frames_received, 1);
-        assert_eq!(st.captions_received, 1);
+        assert_eq!(st.captions_received, 2);
         assert!(st.ads_filtered >= 2);
     }
 }

@@ -261,6 +261,8 @@ export class EpisodeEngine {
     // Clean Whisper Korean Speech Recognition timeline (live storyline + long-term recall!)
     this.openingArchive = [] // first 2-3 clean sentences of the video
     this.speechArchive = [] // [{ atMs, text, prosody }] up to 140 lines (~20-30 min)
+    this.liveChatArchive = [] // strictly isolated viewer chat messages (never triggers burst or pollutes transcript!)
+    this.vodIndex = null // { videoId, description, chapters[], segments[] } — Track A 1-shot VOD pre-index
     // Append-Only BeatLog: chronological 1-line factual visual+speech timeline (batch-evicted for prompt cache!)
     this.beatLog = [] // [{ atMs, mediaPosMs, playbackGen, frameIds, text }]
     this.beatIntervalMs = Number(options.beatIntervalMs ?? 16_000)
@@ -345,6 +347,8 @@ export class EpisodeEngine {
     this.allTurns = []
     this.openingArchive = []
     this.speechArchive = []
+    this.liveChatArchive = []
+    this.vodIndex = null
     this.beatLog = []
     this.lastBeatObservedMs = 0
     this.lastBeatFrameMs = floorFrameMs
@@ -419,6 +423,7 @@ export class EpisodeEngine {
         artist: String(snap.artist || '').trim(),
         videoId: nextVideoId,
         isShorts: nextIsShorts,
+        isLive: Boolean(snap.isLive),
         durationMs: nextDurationMs,
         positionMs: Number(snap.positionMs || 0),
         playbackStatus: String(snap.playbackStatus || 'unknown'),
@@ -450,6 +455,7 @@ export class EpisodeEngine {
         artist: String(snap.artist || '').trim(),
         videoId: nextVideoId,
         isShorts: nextIsShorts,
+        isLive: Boolean(snap.isLive),
         durationMs: nextDurationMs,
         positionMs: Number(snap.positionMs || 0),
         playbackStatus: String(snap.playbackStatus || 'unknown'),
@@ -467,6 +473,7 @@ export class EpisodeEngine {
       this.current.title = nextTitle
     }
     if (snap.isShorts) this.current.isShorts = true
+    if (typeof snap.isLive === 'boolean') this.current.isLive = snap.isLive
     if (snap.artist && !this.current.artist) this.current.artist = String(snap.artist).trim()
     if (Number.isFinite(snap.positionMs) && (snap.positionMs > 0 || (snap.positionMs === 0 && (snap.active || snap.durationMs > 0)))) {
       this.current.positionMs = snap.positionMs
@@ -817,25 +824,128 @@ export class EpisodeEngine {
    * Bypasses Whisper gibberish heuristics (since DOM captions are ground truth) while keeping
    * strict prompt-injection quarantine (`isSafeMemoryText`) and rolling-line deduplication.
    */
+  /**
+   * Track A: stores a 1-shot VOD pre-index (description, chapters, full transcript segments)
+   * collected inside the user's browser tab. Strictly spoiler-masked to `<= positionMs` on reads!
+   */
+  ingestVodIndex({ videoId = '', title = '', channel = '', description = '', chapters = [], segments = [], wallMs = Date.now() } = {}) {
+    if (!this.current) return false
+    const cleanDesc = isSafeMemoryText(description) ? String(description || '').trim().slice(0, 600) : ''
+    const cleanChapters = Array.isArray(chapters)
+      ? chapters
+          .filter(c => Number.isFinite(Number(c?.startMs)) && isSafeMemoryText(c?.title || ''))
+          .map(c => ({ startMs: Number(c.startMs), title: String(c.title).trim().slice(0, 80) }))
+          .slice(0, 40)
+      : []
+    const cleanSegments = Array.isArray(segments)
+      ? segments
+          .filter(s => Number.isFinite(Number(s?.startMs)) && String(s?.text || '').trim().length >= 2 && isSafeMemoryText(s.text))
+          .map(s => ({ startMs: Number(s.startMs), text: String(s.text).trim().slice(0, 180) }))
+          .slice(0, 240)
+      : []
+    this.vodIndex = {
+      videoId: String(videoId || this.current.videoId || ''),
+      title: String(title || this.current.title || ''),
+      channel: String(channel || this.current.artist || ''),
+      description: cleanDesc,
+      chapters: cleanChapters,
+      segments: cleanSegments,
+      indexedAtMs: wallMs,
+    }
+    if (cleanSegments.length) {
+      this.lastCaptionWallMs = Math.max(this.lastCaptionWallMs, wallMs)
+      this.ledger.appendEvent({
+        source: 'browser_dom',
+        observedAtMs: wallMs,
+        interpretedAtMs: wallMs,
+        appOrUrl: this.current.url || this.current.title || '',
+        eventType: 'vod_index_loaded',
+        summary: `VOD 전체 사전 인덱싱 완료 (챕터 ${cleanChapters.length}개 · 스크립트 ${cleanSegments.length}줄)`,
+        evidence: [`vod-${this.vodIndex.videoId || 'unknown'}`],
+        status: 'observed',
+      })
+    }
+    return cleanSegments.length > 0 || cleanChapters.length > 0 || Boolean(cleanDesc)
+  }
+
+  hasVodIndexCoverage() {
+    return Boolean(
+      this.current &&
+      !this.current.isLive &&
+      this.vodIndex &&
+      this.vodIndex.segments.length >= 5
+    )
+  }
+
+  formatVodIndexContext(question = '') {
+    if (!this.vodIndex) return ''
+    const q = String(question || '')
+    const allowSpoilers = /(전체\s*요약|전체\s*내용|결말|스포|뒷부분|끝부분|나중에|전체적으로|all\s*of\s*it|summary)/iu.test(q)
+    const curPosMs = Number(this.current?.positionMs || 0)
+    const ceilingMs = allowSpoilers ? Infinity : (curPosMs > 0 ? curPosMs + 5_000 : 10_000)
+
+    const blocks = []
+    if (this.vodIndex.description) {
+      blocks.push(`설명: ${this.vodIndex.description.slice(0, 220)}`)
+    }
+    const visChapters = this.vodIndex.chapters.filter(c => c.startMs <= ceilingMs)
+    if (visChapters.length) {
+      blocks.push(
+        '챕터:\n' +
+        visChapters.slice(-12).map(c => `- ${formatClock(c.startMs)} ${c.title}`).join('\n')
+      )
+    }
+    const visSegs = this.vodIndex.segments.filter(s => s.startMs <= ceilingMs)
+    if (visSegs.length) {
+      const picked = allowSpoilers
+        ? visSegs.slice(0, 24)
+        : visSegs.slice(-10)
+      const label = allowSpoilers
+        ? '전체 스크립트 발췌:'
+        : `스크립트 (스포일러 차단 · 현재 ${formatClock(curPosMs)}까지):`
+      blocks.push(
+        label + '\n' +
+        picked.map(s => `- ${formatClock(s.startMs)} ${s.text}`).join('\n')
+      )
+    }
+    if (!blocks.length) return ''
+    return `[VOD 사전 인덱스]\n${blocks.join('\n')}`
+  }
+
   ingestCaptionLine({ kind = 'caption', text = '', author = null, mediaPosMs = null, wallMs = Date.now() } = {}) {
     if (!this.current) return false
     const clean = String(text || '').replace(/\s+/gu, ' ').trim()
     if (clean.length < 2 || !isSafeMemoryText(clean)) return false
-    const formatted =
-      kind === 'chat'
-        ? `[라이브 채팅${author ? ` ${String(author).slice(0, 20)}` : ''}] ${clean}`
-        : clean
-    const recentTail = this.speechArchive.slice(-6)
-    if (recentTail.some(item => item.text === formatted || bigramDice(item.text, formatted) >= 0.88)) {
-      return false
-    }
     const atMs = Number.isFinite(wallMs) && wallMs > 0 ? wallMs : Date.now()
     const posMs = Number.isFinite(mediaPosMs) ? mediaPosMs : (this.current?.positionMs ?? null)
+
+    // Strictly isolate viewer live chat from factual `speechArchive` & `event_caption_burst`!
+    if (kind === 'chat') {
+      const chatEntry = {
+        atMs,
+        mediaPosMs: posMs,
+        author: author ? String(author).slice(0, 24) : '',
+        text: clean.slice(0, 140),
+      }
+      if (this.liveChatArchive.slice(-6).some(c => c.text === chatEntry.text)) {
+        return false
+      }
+      this.liveChatArchive.push(chatEntry)
+      if (this.liveChatArchive.length > 40) {
+        this.liveChatArchive.shift()
+      }
+      return true
+    }
+
+    const recentTail = this.speechArchive.slice(-6)
+    if (recentTail.some(item => item.text === clean || bigramDice(item.text, clean) >= 0.88)) {
+      return false
+    }
     const rec = {
       atMs,
       mediaPosMs: posMs,
       playbackGen: this.playbackGen,
-      text: formatted.slice(0, 180),
+      text: clean.slice(0, 180),
       prosody: [],
       source: kind,
     }
@@ -843,7 +953,7 @@ export class EpisodeEngine {
     if (this.speechArchive.length > 160) {
       this.speechArchive.shift()
     }
-    if (kind !== 'chat' && this.openingArchive.length < 3) {
+    if (this.openingArchive.length < 3) {
       this.openingArchive.push(rec)
     }
     if (kind === 'caption' || kind === 'asr') {
@@ -866,6 +976,11 @@ export class EpisodeEngine {
     if (!this.current) return { allow: false, reason: 'no_episode' }
     if (this.captureStale) return { allow: false, reason: 'capture_stale' }
     if (!this._isActivelyPlaying(nowMs)) return { allow: false, reason: 'playback_paused' }
+    // Track A: once a non-live VOD has full pre-indexed transcript coverage, skip periodic VLM polling
+    // (frames remain buffered in RAM for On-Demand Responder lookup via `Chat` / `inspect_past_frames`).
+    if (this.hasVodIndexCoverage()) {
+      return { allow: false, reason: 'vod_indexed_on_demand_only' }
+    }
     if (!allowConcurrentObserve) {
       if (this.inAnswerTurn) {
         this.noteDeferredObservation('in_answer_turn', nowMs)
@@ -1393,6 +1508,12 @@ export class EpisodeEngine {
     const taskBlock = this.ledger.formatRecentTaskMemory(3)
     if (taskBlock) {
       turnBlocks.push(`[이전 도구 실행 기억]\n${taskBlock}`)
+    }
+    if (this.vodIndex && media.targetSource !== 'desktop') {
+      const vodCtx = this.formatVodIndexContext(cleanQ)
+      if (vodCtx) {
+        turnBlocks.push(vodCtx)
+      }
     }
     turnBlocks.push(`사용자: ${cleanQ}`)
 

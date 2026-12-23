@@ -831,6 +831,7 @@ function handleWsIngestMedia(payload) {
     artist: payload.artist,
     videoId: payload.videoId,
     isShorts: Boolean(payload.isShorts),
+    isLive: Boolean(payload.isLive),
     durationMs: Number(payload.durationMs || 0),
     positionMs: Number(payload.positionMs || 0),
     playbackStatus: payload.playbackStatus || 'playing',
@@ -865,6 +866,24 @@ function handleWsIngestCaption(payload) {
     const tag = payload.kind === 'chat' ? 'caption' : (payload.kind === 'asr' ? 'speech' : 'caption')
     const prefix = payload.kind === 'chat' && payload.author ? `[${payload.author}] ` : ''
     pushFeed(tag, `${prefix}${payload.text}`)
+  }
+}
+
+function handleWsIngestVodIndex(payload) {
+  if (!payload) return
+  const ok = episode.ingestVodIndex({
+    videoId: payload.videoId || '',
+    title: payload.title || '',
+    channel: payload.channel || '',
+    description: payload.description || '',
+    chapters: payload.chapters || [],
+    segments: payload.segments || [],
+    wallMs: payload.wallMs || Date.now(),
+  })
+  if (ok) {
+    const segCnt = Array.isArray(payload.segments) ? payload.segments.length : 0
+    const chapCnt = Array.isArray(payload.chapters) ? payload.chapters.length : 0
+    pushFeed('beat', `VOD 사전 인덱싱 완료 (챕터 ${chapCnt} · 스크립트 ${segCnt}줄 · 주기적 이미지 호출 OFF)`)
   }
 }
 
@@ -2298,6 +2317,9 @@ async function init() {
   })
   await listen('ws-ingest-caption', ({ payload }) => {
     handleWsIngestCaption(payload)
+  })
+  await listen('ws-ingest-vod-index', ({ payload }) => {
+    handleWsIngestVodIndex(payload)
   })
   const initialBridge = await invoke('ws_ingest_status').catch(() => null)
   if (initialBridge) {

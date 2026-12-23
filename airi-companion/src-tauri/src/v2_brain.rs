@@ -894,15 +894,32 @@ pub fn parse_observe_and_react_output(
     };
     let candidate_json = if let (Some(l), Some(r)) = (unfenced.find('{'), unfenced.rfind('}')) {
         if r > l {
-            &unfenced[l..=r]
+            unfenced[l..=r].to_string()
         } else {
-            unfenced
+            unfenced.to_string()
+        }
+    } else if let Some(l) = unfenced.find('{') {
+        // Recover missing closing brace seen on local 9B models (e.g. `{"beat":"...","say":"...?"`)
+        let slice = unfenced[l..].trim_end();
+        if slice.ends_with('"') {
+            format!("{slice}}}")
+        } else {
+            format!("{slice}\"}}")
         }
     } else {
-        unfenced
+        unfenced.to_string()
     };
 
-    if let Ok(val) = serde_json::from_str::<Value>(candidate_json) {
+    let parsed_val = serde_json::from_str::<Value>(&candidate_json).ok().or_else(|| {
+        let trimmed_c = candidate_json.trim_end();
+        if trimmed_c.starts_with('{') && !trimmed_c.ends_with('}') {
+            serde_json::from_str::<Value>(&format!("{trimmed_c}}}")).ok()
+        } else {
+            None
+        }
+    });
+
+    if let Some(val) = parsed_val {
         let raw_beat = val.get("beat").and_then(Value::as_str).unwrap_or("");
         let beat = strip_chat_emojis(raw_beat)
             .lines()
@@ -3360,6 +3377,16 @@ mod tests {
         );
         assert!(b3.contains("벤치프레스"));
         assert_eq!(r3.action, "stay_silent");
+
+        // Recover JSON truncated right before closing `}` (observed on local Qwen3.5-9B!)
+        let (b4, r4) = parse_observe_and_react_output(
+            r#"{"beat":"YTN 뉴스 스튜디오 | 남성 앵커 | 하단 자막에 발언이 표시됨","say":"이 자막 내용, 꽤 강한 어조네.""#,
+            Some("stop"),
+            true,
+        );
+        assert!(b4.contains("YTN 뉴스"));
+        assert_eq!(r4.action, "speak");
+        assert!(r4.message.contains("강한 어조네"));
 
         // Prompt-cache prefix layout: stable timeline BEFORE image_url, volatile speech AFTER image_url!
         let (stable, volatile) = split_stable_and_volatile_context(Some(

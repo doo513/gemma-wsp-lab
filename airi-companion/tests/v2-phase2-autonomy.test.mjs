@@ -111,3 +111,55 @@ test('Phase 2 REQ-MEM-02: TaskMemory injects prior tool args and results into su
   assert.match(joined, /envoy 504 upstream timeout/)
   assert.match(joined, /route timeout 15s/)
 })
+
+test('Phase 3 live-chat isolation, Track A VOD 1-shot pre-index spoiler cursor, and periodic VLM polling bypass', () => {
+  const t0 = 5_000_000
+  const liveEng = new EpisodeEngine({ beatIntervalMs: 16_000, minEventBeatGapMs: 4_500, minEpisodeWarmupMs: 0 })
+  liveEng.syncMedia({ title: '[LIVE] YTN 실시간 뉴스', videoId: 'aZyD6EPl6KU', isLive: true, playbackStatus: 'playing' }, t0)
+  liveEng.ingestVisualTick({ lastEncodedMs: t0 + 5_000, captureStale: false, sceneCut: false }, t0 + 5_000)
+  liveEng.ingestBeat('스튜디오 | 앵커 | 오프닝 뉴스', { mediaPosMs: 5_000, newestFrameMs: t0 + 5_000, nowMs: t0 + 5_000 })
+  liveEng.ingestVisualTick({ lastEncodedMs: t0 + 11_000, captureStale: false, sceneCut: false }, t0 + 11_000)
+
+  // Viewer live chat MUST go into `liveChatArchive`, NOT `speechArchive` and NOT trigger `event_caption_burst`!
+  assert.equal(liveEng.ingestCaptionLine({ kind: 'chat', author: 'user1', text: '정치 얘기 도배1', wallMs: t0 + 9_000 }), true)
+  assert.equal(liveEng.ingestCaptionLine({ kind: 'chat', author: 'user2', text: '정치 얘기 도배2', wallMs: t0 + 10_000 }), true)
+  assert.equal(liveEng.liveChatArchive.length, 2)
+  assert.equal(liveEng.speechArchive.length, 0)
+  assert.equal(liveEng.unseenTranscriptCount, 0)
+  assert.equal(liveEng.shouldObserveBeat(t0 + 11_000, { allowConcurrentObserve: true }).allow, false)
+
+  // Track A VOD: full pre-index loaded once -> skips periodic VLM polling and masks future spoilers!
+  const vodEng = new EpisodeEngine({ minEpisodeWarmupMs: 0 })
+  vodEng.syncMedia({ title: '다큐 요약', videoId: 'vod123', isLive: false, positionMs: 30_000, durationMs: 300_000, playbackStatus: 'playing' }, t0)
+  vodEng.ingestVisualTick({ lastEncodedMs: t0 + 5_000, captureStale: false, sceneCut: true }, t0 + 5_000)
+  const indexed = vodEng.ingestVodIndex({
+    videoId: 'vod123',
+    description: '전반적인 사건 전개 설명',
+    chapters: [
+      { startMs: 0, title: '도입' },
+      { startMs: 180_000, title: '최종 반전 결말' },
+    ],
+    segments: [
+      { startMs: 5_000, text: '첫 번째 도입 문장입니다.' },
+      { startMs: 15_000, text: '두 번째 배경 설명입니다.' },
+      { startMs: 25_000, text: '세 번째 현재 진행 문장입니다.' },
+      { startMs: 120_000, text: '중반부 비밀이 드러납니다.' },
+      { startMs: 210_000, text: '스포일러: 범인은 집사였습니다.' },
+    ],
+    wallMs: t0 + 6_000,
+  })
+  assert.equal(indexed, true)
+  assert.equal(vodEng.hasVodIndexCoverage(), true)
+  assert.equal(vodEng.shouldObserveBeat(t0 + 20_000, { allowConcurrentObserve: true }).reason, 'vod_indexed_on_demand_only')
+
+  const normalTurn = vodEng.prepareUserTurn('지금까지 어떤 얘기야?', t0 + 20_000)
+  const normalTxt = normalTurn.messages.map(m => m.content).join('\n')
+  assert.match(normalTxt, /세 번째 현재 진행/)
+  assert.doesNotMatch(normalTxt, /범인은 집사/)
+  assert.doesNotMatch(normalTxt, /최종 반전 결말/)
+
+  const spoilerTurn = vodEng.prepareUserTurn('전체 요약해줘 결말까지', t0 + 21_000)
+  const spoilerTxt = spoilerTurn.messages.map(m => m.content).join('\n')
+  assert.match(spoilerTxt, /범인은 집사/)
+  assert.match(spoilerTxt, /최종 반전 결말/)
+})
