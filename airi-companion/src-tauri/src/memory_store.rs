@@ -463,7 +463,7 @@ impl MemoryStore {
         if should_write_disk {
             let store = self.clone();
             if let Ok(line) = serde_json::to_string(&clean) {
-                tokio::task::spawn_blocking(move || {
+                tauri::async_runtime::spawn_blocking(move || {
                     store.write_jsonl_line_sync(&base_dir, &session_id, &line);
                 });
             }
@@ -591,7 +591,7 @@ impl MemoryStore {
                     corrupt_skipped += 1;
                     continue;
                 };
-                let trimmed = line.trim();
+                let trimmed = line.trim().trim_start_matches('\u{feff}');
                 if trimmed.is_empty() {
                     continue;
                 }
@@ -614,7 +614,7 @@ impl MemoryStore {
 
         let mut state_card = fs::read_to_string(&state_p)
             .ok()
-            .and_then(|txt| serde_json::from_str::<StateCardSnapshot>(&txt).ok())
+            .and_then(|txt| serde_json::from_str::<StateCardSnapshot>(txt.trim_start_matches('\u{feff}')).ok())
             .unwrap_or_else(|| StateCardSnapshot {
                 session_id: pointer.clone(),
                 updated_at_ms: current_unix_ms(),
@@ -873,7 +873,7 @@ impl MemoryStore {
 }
 
 #[tauri::command]
-pub fn memory_append_event(
+pub async fn memory_append_event(
     store: State<'_, MemoryStore>,
     record: StoredEventRecord,
 ) -> Result<bool, String> {
@@ -1124,5 +1124,35 @@ mod tests {
         assert!(q_ms < 50, "query took {q_ms}ms");
         assert!(t0.elapsed().as_millis() < 500);
         let _ = fs::remove_file(&bad_file);
+    }
+
+    #[test]
+    fn append_event_async_never_panics_outside_tokio_runtime() {
+        let dir = temp_mem_dir("no_tokio");
+        let store = MemoryStore::new(dir.clone());
+        let cloned = store.clone();
+        let ok = std::thread::spawn(move || {
+            cloned.append_event_async(StoredEventRecord {
+                event_id: "evt-sync-thread".into(),
+                session_id: "ses-sync".into(),
+                source: "media".into(),
+                observed_at_ms: 1000,
+                interpreted_at_ms: None,
+                app_or_url: "https://www.youtube.com/watch?v=YnGtI2MlPB0".into(),
+                media_position_ms: Some(1000),
+                playback_gen: Some(1),
+                event_type: "media_beat".into(),
+                summary: "Tokio 런타임 밖 스레드에서 안전한 비동기 기록 테스트".into(),
+                uncertainty_note: None,
+                evidence: vec![],
+                status: "observed".into(),
+                superseded_by: None,
+            })
+        })
+        .join()
+        .expect("thread must not panic");
+        assert!(ok);
+        std::thread::sleep(Duration::from_millis(80));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
