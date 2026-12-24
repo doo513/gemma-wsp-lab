@@ -278,7 +278,7 @@ pub fn build_system_prompt_with_persona(
 
 /// Single source for model exposure, registry validation, catalog and typed dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Provider { Past, Zoom, Transcript, Web, Window, Propose, Memory, Catalog }
+pub enum Provider { Past, Zoom, Transcript, Web, Window, Propose, Memory, Catalog, Conversation, Notes }
 
 pub struct NativeFunction {
     pub provider: Provider,
@@ -290,6 +290,8 @@ pub struct NativeFunction {
 
 pub fn native_functions(media: bool, desktop: bool) -> Vec<NativeFunction> {
     vec![
+        NativeFunction {provider:Provider::Conversation,category:"memory",permission:"read_only",available:true,schema:json!({"type":"function","function":{"name":"search_conversation","description":"현재 대화에서 사용자나 AIRI가 이전에 말한 내용을 조회. 방송 발화와 구별한다.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":[]}}})},
+        NativeFunction {provider:Provider::Notes,category:"memory",permission:"read_only",available:true,schema:json!({"type":"function","function":{"name":"recall_memory","description":"대화 간에 유지하기로 사용자가 승인한 장기 메모를 읽는다.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":[]}}})},
         NativeFunction { provider:Provider::Past, category:"media", permission:"read_only", available:media, schema:json!({
             "type": "function",
             "function": {
@@ -323,7 +325,7 @@ pub fn native_functions(media: bool, desktop: bool) -> Vec<NativeFunction> {
             "type": "function",
             "function": {
                 "name": "search_transcript",
-                "description": "이전 영상 구간에서 나온 정확한 음성 대사·자막 원문을 키워드로 검색할 때 호출한다.",
+                "description": "현재 시청 회차의 발언 내용·음성·자막과 시각을 검색한다. 시각이 있으면 검색어 생략 가능.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -332,7 +334,7 @@ pub fn native_functions(media: bool, desktop: bool) -> Vec<NativeFunction> {
                             "description": "검색할 핵심 키워드 또는 주제"
                         }
                     },
-                    "required": ["query"]
+                    "required": []
                 }
             }
         }) },
@@ -662,7 +664,10 @@ mod tests {
         assert!(!frontier_caps.supports_audio);
         assert!(frontier_caps.supports_tools);
         let tools = build_agent_tools_schema(true, true);
-        assert_eq!(tools.len(), 8);
+        assert_eq!(tools.len(), 10);
+        for name in ["search_conversation","recall_memory"]{
+            assert!(tools.iter().any(|t|t["function"]["name"]==name));
+        }
         assert!(tools.iter().any(|t| t["function"]["name"] == "query_memory"));
         assert!(tools.iter().any(|t| t["function"]["name"] == "web_search"));
         assert!(tools.iter().any(|t| t["function"]["name"] == "list_tools"));
@@ -678,7 +683,7 @@ mod tests {
         assert!(body_frontier.get("repeat_penalty").is_none());
         assert!(body_frontier.get("reasoning_budget_tokens").is_none());
         assert!(body_frontier.get("chat_template_kwargs").is_none());
-        assert_eq!(body_frontier["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(body_frontier["tools"].as_array().unwrap(), &tools);
         assert_eq!(body_frontier["tool_choice"], "auto");
 
         // OpenAI GPT-6 Luna MUST use `max_completion_tokens` + `reasoning_effort: "none"` (never `max_tokens`)!
@@ -701,7 +706,7 @@ mod tests {
         assert!(body_luna.get("max_tokens").is_none());
         assert_eq!(body_luna["max_completion_tokens"], 420);
         assert_eq!(body_luna["reasoning_effort"], "none");
-        assert_eq!(body_luna["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(body_luna["tools"].as_array().unwrap(), &tools);
         for bg_mode in [PromptMode::VisualBeat, PromptMode::VideoChatter, PromptMode::DesktopHelpProposal] {
             let bg_body = build_chat_request_body(&luna_caps, &[], bg_mode, false);
             assert!(bg_body.get("stop").is_none(), "gpt-6-luna rejects `stop` with HTTP 400!");

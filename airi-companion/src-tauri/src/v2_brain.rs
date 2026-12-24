@@ -1334,6 +1334,7 @@ async fn execute_agent_tool_call(
     let mut proposed_action = None;
 
     let result_json = match provider {
+        Provider::Conversation | Provider::Notes => json!({"error":"새 대화 런타임에서만 조회할 수 있습니다."}),
         Provider::Past => {
             let ts_sec = args.get("timestamp_sec").and_then(Value::as_u64).unwrap_or(0);
             let sel = visual.frames_at_question(ts_sec, 2, view.cutoff_ms, view.position_ms);
@@ -1674,7 +1675,7 @@ pub async fn v2_chat_stream(
     let scope=scope.unwrap_or_default();
     let tool_view=ToolView{cutoff_ms:crate::app_audio::current_unix_ms(), position_ms:scope.position_ms,
         shared:!scope.media_key.is_empty() || attach_frame || audio_token.is_some()};
-    let mut job=runtime.dialogue(&scope,tool_view.shared,!desktop.permitted_targets().is_empty())?;
+    let mut job=runtime.dialogue(&scope,tool_view.shared,!desktop.permitted_targets().is_empty(),false)?;
     let frozen_memory=memory.read_view(&scope);
     let desktop_hwnd = target_desktop_hwnd.unwrap_or(0);
     let intent_label = intent_kind.clone().unwrap_or_else(|| "live_chat".into());
@@ -3629,7 +3630,7 @@ mod tests {
         let msg_parts = reqs[0].1["messages"][1]["content"].as_array().unwrap();
         assert_eq!(msg_parts[1]["type"], "image_url");
         assert!(msg_parts[1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
-        assert_eq!(reqs[0].1["tools"].as_array().unwrap().len(), 6);
+        assert_eq!(reqs[0].1["tools"].as_array().unwrap().len(), 8);
         let step2_parts = reqs[1].1["messages"][2]["content"].as_array().unwrap();
         assert_eq!(step2_parts[1]["type"], "image_url");
         assert!(step2_parts[1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));

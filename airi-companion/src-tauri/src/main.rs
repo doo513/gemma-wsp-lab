@@ -12,6 +12,7 @@ mod asr_router;
 mod desktop_observer;
 mod desktop_shell;
 mod memory_store;
+mod journal;
 mod model_adapter;
 mod os_sensing;
 mod persona;
@@ -1062,6 +1063,7 @@ fn main() {
             let config_dir = app.path().app_config_dir()?;
             #[cfg(feature = "runtime-benchmark")]
             let config_dir = config_dir.join(runtime_benchmark::profile(app.handle())?);
+            app.manage(journal::Journal::open(&config_dir)?);
             let settings_path = config_dir.join("settings.json");
             let history_path = config_dir.join("chat-history-v2.json");
             let personas_dir = config_dir.join("personas");
@@ -1128,6 +1130,8 @@ fn main() {
             action_controller::action_execute_approved,
             #[cfg(feature = "runtime-benchmark")]
             runtime_benchmark::benchmark_step,
+            journal::library,
+            agent::suggest_memory,
             agent::agent_reply,
             agent::watch_study,
             agent::agent_react,

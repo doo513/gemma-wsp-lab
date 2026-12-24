@@ -481,6 +481,7 @@ impl MemoryStore {
         let (base_dir, should_write_disk, session_id) = {
             let mut inner = self.inner.lock().unwrap();
             if !record.session_id.is_empty() && inner.active_session_id != record.session_id {
+                if inner.active_session_id.starts_with("chat-"){return false}
                 inner.active_session_id = record.session_id.clone();
             }
             if let Some(sup_by) = record.superseded_by.as_ref() {
@@ -564,6 +565,7 @@ impl MemoryStore {
         let (base,card,degraded)={
             let mut inner=self.inner.lock().unwrap();
             if inner.events.iter().any(|e|e.event_id==event.event_id && e.session_id==sid){return true}
+            if inner.active_session_id!=sid && inner.active_session_id.starts_with("chat-"){return false}
             if inner.active_session_id!=sid{
                 inner.active_session_id=sid.clone();
                 inner.events.clear();
@@ -684,6 +686,7 @@ impl MemoryStore {
         let (base_dir, should_write_disk, session_id) = {
             let mut inner = self.inner.lock().unwrap();
             inner.blocked_privacy_count += blocked;
+            if inner.active_session_id.starts_with("chat-") && inner.active_session_id!=card.session_id{return false}
             inner.active_session_id = card.session_id.clone();
             inner.state_card = card.clone();
             (
@@ -712,12 +715,36 @@ impl MemoryStore {
     }
 
     /// Loads the latest persisted session from disk, skipping any corrupted JSONL lines safely.
+    pub fn visible_log(&self)->Vec<StoredEventRecord>{
+        let inner=self.inner.lock().unwrap();
+        inner.events.iter().rev().take(MAX_RAM_EVENTS).cloned().collect()
+    }
+
+    pub fn activate(&self,sid:&str)->Result<Option<RestoredSessionPayload>,String>{
+        if sanitize_session_id(sid)!=sid{return Err("잘못된 대화 ID".into())}
+        let _guard=self.io_lock.lock().unwrap();
+        let base={
+            let mut inner=self.inner.lock().unwrap();
+            inner.events.clear();
+            inner.active_session_id=sid.to_string();
+            inner.state_card=StateCardSnapshot{session_id:sid.to_owned(),..Default::default()};
+            inner.disk_bytes=0;
+            inner.restored_from_disk=false;
+            inner.base_dir.clone()
+        };
+        Ok(self.restore_from(base,sid.to_string()))
+    }
+
     pub fn restore_latest(&self) -> Option<RestoredSessionPayload> {
         let _guard = self.io_lock.lock().unwrap();
         let base_dir = self.inner.lock().unwrap().base_dir.clone();
         let pointer = fs::read_to_string(Self::latest_pointer_path(&base_dir))
             .ok()
             .map(|s| sanitize_session_id(s.trim()))?;
+        self.restore_from(base_dir,pointer)
+    }
+
+    fn restore_from(&self,base_dir:PathBuf,pointer:String)->Option<RestoredSessionPayload>{
         let state_p = Self::state_path(&base_dir, &pointer);
         let events_p = Self::event_path(&base_dir, &pointer);
         let db_path=Self::database_path(&base_dir,&pointer);
@@ -821,39 +848,89 @@ impl MemoryStore {
     pub fn context_for_turn(&self,include_recent:bool)->String {
         let inner=self.inner.lock().unwrap();
         let facts:Vec<_>=inner.state_card.entries.iter().rev().take(8)
-            .map(|e|json!({"key":e.key,"value":e.value,"confidence":e.conf})).collect();
+            .map(|e|json!({"key":e.key,"value":e.value,"confidence":e.conf,"at":e.media_pos_ms.map(format_clock_ms)})).collect();
         let recent:Vec<_>=inner.events.iter().rev().filter(|e|include_recent && e.status!="superseded"
             && matches!(e.source.as_str(),"media"|"browser_dom"|"desktop_uia"))
             .take(4).map(|e|json!({"at":e.media_position_ms.map(format_clock_ms),"summary":e.summary})).collect();
-        let tasks:Vec<_>=inner.state_card.tasks.iter().rev().take(2)
-            .map(|t|json!({"goal":t.goal,"tool":t.tool,"args":t.args,"error":t.error})).collect();
+
         let observed:Vec<_>=inner.events.iter().filter(|e|e.event_type=="observation" &&
             e.status=="observed" && matches!(e.source.as_str(),"media"|"browser_dom")).collect();
         let anchors:Vec<_>=if observed.len()>=12{
-            [0,observed.len()/4,observed.len()/2,3*observed.len()/4].into_iter().map(|index|{
-                let e=observed[index];
-                json!({"at":e.media_position_ms.map(format_clock_ms),"summary":e.summary.chars().take(100).collect::<String>()})
-            }).collect()
+            let end=observed.last().and_then(|e|e.media_position_ms).unwrap_or(0);
+            [1,2,3].into_iter().filter_map(|part|observed.iter()
+                .min_by_key(|e|e.media_position_ms.unwrap_or(0).abs_diff(end*part/4)))
+                .map(|e|json!({"at":e.media_position_ms.map(format_clock_ms),"summary":e.summary.chars().take(100).collect::<String>()})).collect()
         }else{Vec::new()};
-        if facts.is_empty() && recent.is_empty() && tasks.is_empty() && anchors.is_empty(){return String::new()}
-        json!({"state":facts,"prior_records":recent,"prior_tasks":tasks,"timeline_anchors":anchors}).to_string()
+        if facts.is_empty() && recent.is_empty() && anchors.is_empty(){return String::new()}
+        json!({"state":facts,"prior_records":recent,"timeline_anchors":anchors}).to_string()
     }
 
     /// Immutable search view captured at question admission. No future events or other episodes.
     pub fn read_view(&self, scope:&crate::companion::Scope) -> Self {
         let mut copy = self.inner.lock().unwrap().clone();
         let visible=|pos:Option<u64>| !matches!((scope.position_ms,pos),(Some(now),Some(at)) if at>now);
+        let key=scope.storage_key();
+        let generation=|g:Option<u64>|scope.generation==0 || g==Some(scope.generation);
         copy.events.retain(|e|{
             if !scope.session.is_empty() && e.session_id!=scope.session {return false}
-            if !matches!(e.source.as_str(),"media"|"browser_dom") {return true}
-            !scope.media_key.is_empty() && e.app_or_url==scope.media_key && visible(e.media_position_ms)
+            if !matches!(e.source.as_str(),"media"|"browser_dom") {return scope.media_key.is_empty()&&e.source=="desktop_uia"}
+            !key.is_empty() && e.app_or_url==key && generation(e.playback_gen) && visible(e.media_position_ms)
         });
         if !scope.session.is_empty() && copy.state_card.session_id != scope.session {
             copy.state_card=StateCardSnapshot::default();
         }
-        let same= !scope.media_key.is_empty() && copy.state_card.media_key==scope.media_key;
-        copy.state_card.entries.retain(|e|e.namespace!="media" || (same && visible(e.media_pos_ms)));
+        let same= !key.is_empty() && copy.state_card.media_key==key;
+        copy.state_card.tasks.clear();
+        copy.state_card.entries.retain(|e|if e.namespace=="media" {same && generation(e.playback_gen) && visible(e.media_pos_ms)} else {e.namespace=="user"});
         Self {inner:Arc::new(Mutex::new(copy)),io_lock:Arc::new(Mutex::new(()))}
+    }
+
+    pub fn window_evidence(&self,range:(u64,u64))->Value{
+        json!({"requestedRangeMs":range,"speech":self.retrieve("speech","",Some(range),8),
+            "screenSummaries":self.retrieve("observation","",Some(range),4)})
+    }
+
+    // Query a frozen view. A bounded interval is authoritative, with terms
+    // used only to rank evidence. Unbounded queries can return no lexical hit.
+    pub fn retrieve(&self,kind:&str,q:&str,range:Option<(u64,u64)>,limit:usize)->Value{
+        let inner=self.inner.lock().unwrap();
+        let (tokens,bigrams)=extract_tokens_and_bigrams(q);
+        let eligible=|e:&&StoredEventRecord|{
+            let speech=matches!(e.event_type.as_str(),"asr"|"caption");
+            let ok=match kind {"speech"=>speech,"observation"=>e.event_type=="observation",_=>speech||matches!(e.event_type.as_str(),"observation"|"visual_interpretation")};
+            ok&&e.status!="superseded"&&e.media_position_ms.is_some()
+        };
+        let records:Vec<_>=inner.events.iter().filter(eligible).collect();
+        let mut candidates:Vec<_>=records.iter().copied().filter(|e|range.is_none_or(|(a,b)|e.media_position_ms.is_some_and(|t|t>=a&&t<=b))).collect();
+        // Rolling captions repeat increasingly complete versions of one line.
+        // Preserve originals in the log but avoid crowding a time window with prefixes.
+        if kind=="speech" && range.is_some() {
+            let mut lines:Vec<&StoredEventRecord>=Vec::new();
+            for e in candidates {
+                if lines.last().is_some_and(|p|p.event_type=="caption" && e.event_type=="caption" &&
+                    p.media_position_ms.unwrap().abs_diff(e.media_position_ms.unwrap())<=3500 &&
+                    e.summary.len()>p.summary.len() && e.summary.starts_with(&p.summary)){
+                    lines.pop();
+                }
+                lines.push(e)
+            }
+            candidates=lines;
+        }
+        let available=candidates.len();
+        if range.is_none()&&!q.trim().is_empty(){
+            let mut scored:Vec<_>=candidates.iter().enumerate().map(|(i,e)|(i,hybrid_score(&tokens,&bigrams,&e.summary,0.0))).filter(|v|v.1>0.).collect();
+            scored.sort_by(|a,b|b.1.total_cmp(&a.1));
+            let mut idx:Vec<_>=scored.iter().take(limit).map(|v|v.0).collect();
+            if let Some(&n)=idx.first(){if kind=="speech"{idx.insert(1,n.saturating_sub(1));idx.insert(2,n+1)}}
+            idx.truncate(limit);idx.sort_unstable();idx.dedup();
+            candidates=idx.into_iter().filter_map(|i|candidates.get(i).copied()).collect();
+        }else if candidates.len()>limit{
+            let last=candidates.len()-1;
+            candidates=(0..limit).map(|n|candidates[n*last/(limit-1).max(1)]).collect()
+        }
+        candidates.sort_by_key(|e|e.media_position_ms);
+        let rows:Vec<_>=candidates.into_iter().map(|e|json!({"id":e.event_id,"at":format_clock_ms(e.media_position_ms.unwrap()),"kind":e.event_type,"text":e.summary})).collect();
+        json!({"found":!rows.is_empty(),"status":if !rows.is_empty(){"ok"}else if records.is_empty(){"not_captured"}else if available==0{"empty_range"}else{"no_match"},"rangeMs":range,"evidence":rows})
     }
 
     /// Hybrid Korean 2-gram + normalized token search across RAM mirror (`EventRecord` + `StateCard`).

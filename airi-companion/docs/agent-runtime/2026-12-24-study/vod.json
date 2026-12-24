@@ -1,0 +1,52 @@
+{
+  "key": "vod-3LPJfIKxwWc@run-90cbb0d2-46f7-4bb6-9210-97488f673459",
+  "elapsed": 1861863,
+  "frames": [
+    1744,
+    1745
+  ],
+  "captions": [
+    1071,
+    2294
+  ],
+  "beats": 63,
+  "obs": 387,
+  "db": 387,
+  "matched": 387,
+  "with_image": 0,
+  "distinct": 0,
+  "backwards": 0,
+  "gapsMs": {
+    "n": 386,
+    "p50": 4500.0,
+    "p95": 4518,
+    "max": 55799
+  },
+  "latencyMs": {
+    "n": 387,
+    "p50": 1796,
+    "p95": 2120,
+    "max": 2818
+  },
+  "proposed": 0,
+  "requests": 0,
+  "returns": 0,
+  "finished": true,
+  "receivedDelta": 1,
+  "speech": {
+    "caption": 1225
+  },
+  "tools": {
+    "recall_memory": 3,
+    "query_memory": 5,
+    "search_transcript": 1
+  },
+  "questions": 7,
+  "wallMs": 1863001,
+  "ocrPositive": 0,
+  "unmatchedInDb": 0,
+  "uniqueText": 380,
+  "sourceCounts": {
+    "platform": 387
+  }
+}

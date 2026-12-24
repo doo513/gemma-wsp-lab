@@ -28,7 +28,7 @@ export class WatchStudy {
       return null
     }
     const mode=packet.isLive?'live':'vod'
-    const key=mode+'-'+packet.videoId
+    const key=mode+'-'+packet.videoId+(packet.runId?'@'+packet.runId:'')
     const run=this.runs.get(key) || {key,mode,elapsed:0,next:0,logged:-1,startedAt:packet.playerMs}
     this.runs.set(key,run)
     if (key===this.last?.key) {
@@ -50,13 +50,14 @@ export class WatchStudy {
         frames:state.extBridge.framesReceived,captions:state.extBridge.captionsReceived})
     }
     const next=questions[run.next]
-    if (!next || this.asked || state.busy || !state.connected || run.elapsed<next[0]*MINUTE) return
+    if (!next || this.asked || state.busy || state.switching || !state.connected || run.elapsed<next[0]*MINUTE) return
     this.asked=true
     try {
       const response=await ask(next[1])
       if (this.last?.key!==run.key) return
       report({key:run.key,stage:'question',minute:next[0],elapsedMs,positionMs:packet.playerMs,
         question:next[1],tools:response?.toolsUsed||[],failed:!response,firstMs:response?.firstMs,
+        plan:response?.plan,results:response?.toolSteps?.map(x=>({tool:x.tool,ok:!x.error&&x.found!==false})),
         frames:response?.attachedCount,readSeq:response?.readSeq,protocolRetry:response?.protocolRetry})
       run.next++
       if(run.next===questions.length){

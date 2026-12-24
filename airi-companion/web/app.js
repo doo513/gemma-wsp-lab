@@ -1,6 +1,7 @@
 'use strict'
 
 import { CompanionSession, WindowClock, insertFeedItem, formatClock, formatLabel } from './companion-session.mjs'
+import { createLibrary } from './library.mjs'
 import { WatchStudy } from './watch-study.mjs'
 import { responderProfile } from './desktop-shell.mjs'
 
@@ -528,7 +529,7 @@ function updateStatusUi() {
       if (extActive) {
         audioKindPill.textContent = state.extBridge?.captionActive
           ? 'DOM 자막 (0MB)'
-          : (state.extBridge?.asrActive ? 'ASR 폴백' : '자막 대기')
+          : (state.extBridge?.asrActive ? (episode.lastUtteranceAt && Date.now()-episode.lastUtteranceAt<12000?'전사 수신':'전사 대기 · 소리 확인') : '자막 대기')
       } else {
         const kindMap = { speech: '말소리', music: '음악', sfx: '효과음', silent: '무음' }
         audioKindPill.textContent = state.share?.audioActive ? (kindMap[episode.audioKind] || '수신 중') : '음소거'
@@ -549,7 +550,7 @@ function updateStatusUi() {
     if (statKf) {
       const mb = vt?.retainedImageBytes ? ` (${(vt.retainedImageBytes / (1024 * 1024)).toFixed(1)}MB)` : ''
       const beats = episode.beatLog.length ? ` · ${episode.beatLog.length}비트` : ''
-      statKf.textContent = `${extActive ? state.extBridge.framesReceived || 0 : vt?.keyframeCount ?? 0}장${mb}${beats} · ${episode.speechArchive.length}줄`
+      statKf.textContent = `${extActive ? Math.max(0,(state.extBridge.framesReceived||0)-(state.extBridge.frameBase||0)) : vt?.keyframeCount ?? 0}장${mb}${beats} · ${episode.speechArchive.length}줄`
     }
     const mot = vt?.motion
     const dimTag = vt?.cropWidth && vt?.cropHeight ? ` · ${vt.cropWidth}×${vt.cropHeight}` : ''
@@ -573,10 +574,61 @@ async function refreshDiagnostics() {
   } catch {}
 }
 
-async function persistHistory() {
-  try {
-    await invoke('save_chat_history', { messages: state.messages.slice(-80) })
-  } catch {}
+const library=createLibrary({invoke,episode,state,notify:toast,flush:()=>memoryWrites,
+  activate:async snapshot=>{
+    if(snapshot){
+      stopSpeech()
+      const media=episode.current
+      if(state.threadId){
+        state.drafts??=new Map()
+        state.drafts.set(state.threadId,$('#draft').value)
+      }
+      state.threadId=snapshot.id
+      state.feedItems=[]
+      state.toneFloorIndex=0
+      state.messages=snapshot.messages
+      state.attachment=null
+      $('#attachment-chip').hidden=true
+      $('#draft').value=state.drafts?.get(snapshot.id)||''
+      autoResizeDraft()
+      episode.resetAll()
+      episode.ledger.reset(snapshot.id)
+      if(snapshot.restored)episode.ledger.restoreSessionPayload(snapshot.restored)
+      if(media){
+        episode.syncMedia({...media})
+        if(state.extBridge){
+          state.extBridge.frameBase=state.extBridge.framesReceived||0
+          state.extBridge.ready=false
+          state.extBridge.readyAt=Date.now()+1000
+        }else logSource()
+        state.lastVisualTick=null
+      }
+      renderFeed()
+      const status=await invoke('memory_status')
+      updateMemoryBanner(status,snapshot.restored)
+      updateStatusUi()
+    }
+    renderAllMessages()
+    scheduleScrollToBottom(true)
+  },
+  async removeSession(){
+    if(state.busy||state.beatBusy||hasActiveVideoSource()||state.desktopWork)throw Error('공유와 응답을 종료한 뒤 세션 기억을 삭제하세요.')
+    const sid=episode.ledger.sessionId
+    await memoryWrites
+    await invoke('agent_cancel',{requestId:null,reset:true})
+    await invoke('memory_delete_session',{sessionId:sid})
+    await invoke('library',{op:'select',data:{id:sid}})
+    episode.ledger.reset(sid)
+    state.feedItems=[];renderFeed()
+    updateMemoryBanner(await invoke('memory_status'))
+  },
+  async exportSession(){const path=await invoke('memory_export_markdown');$('#lib-status').textContent='내보낸 위치 · '+String(path).slice(0,220)}
+})
+function persistHistory(){return library.save()}
+function logSource(){
+  if(!episode.current)return
+  episode.ledger.appendEvent({source:'media',eventType:'start',appOrUrl:episode.storageKey(),summary:episode.current.title,
+    mediaPositionMs:episode.current.positionMs,playbackGen:episode.playbackGen})
 }
 
 async function ensureLocalModel() {
@@ -640,7 +692,7 @@ async function ensureLocalModel() {
 // ---------------------------------------------------------------------------
 async function runSensingTick({ forceOs = false } = {}) {
   const share = state.share
-  if (!share || share.tickBusy || share.changingMode) return
+  if (state.switching || !share || share.tickBusy || share.changingMode) return
   const mode = share.mode
   share.tickBusy = true
   share.tickCount += 1
@@ -669,7 +721,7 @@ async function runSensingTick({ forceOs = false } = {}) {
           }).catch(() => null)
         : Promise.resolve(null),
     ])
-    if (state.share !== share || mode !== share.mode) return
+    if (state.switching||state.share !== share || mode !== share.mode) return
     if (share.live && visualTick?.windowLiveActive === false) {
       await setWindowLive(share,false)
       toast('창이 바뀌어 연속 화면 입력을 멈췄습니다.')
@@ -889,7 +941,7 @@ async function handleWsIngestStatus(payload) {
 }
 
 async function handleWsIngestMedia(payload) {
-  if (!payload) return
+  if (!payload || state.switching || !state.extBridge) return
   if (state.extBridge) {
     state.extBridge.site = payload.site
     state.extBridge.url = payload.url
@@ -904,6 +956,21 @@ async function handleWsIngestMedia(payload) {
     return
   }
   const nowMs = Date.now()
+  const ext=state.extBridge
+  if(ext.pendingId!==payload.videoId){
+    ext.pendingId=payload.videoId;ext.readyAt=nowMs+2200;ext.ready=false
+    ext.frameBase=ext.framesReceived||0
+    ext.previousTitle=episode.current?.title
+    ext.previousId=episode.current?.videoId
+    state.lastVisualTick=null
+    $('#live-preview-img').hidden=true
+    $('#preview-placeholder').hidden=false
+    state.feedItems=[];renderFeed()
+  }
+  if(!ext.ready && payload.title && nowMs>=ext.readyAt &&
+      (payload.title!==ext.previousTitle||payload.videoId===ext.previousId||nowMs-ext.readyAt>8000)){
+    ext.ready=true
+  }
   const syncRes = episode.syncMedia({
     title: payload.title,
     artist: payload.artist,
@@ -918,6 +985,7 @@ async function handleWsIngestMedia(payload) {
     stopSpeech()
 
     await invoke('agent_cancel',{requestId:null, reset:true}).catch(()=>{})
+    if(state.extBridge!==ext)return
     pushFeed('cut', `확장 미디어 전환 → ${episode.current?.title || payload.title}`)
   }
   if (payload.jump === 'rewind' || payload.jump === 'seek_forward') {
@@ -927,16 +995,21 @@ async function handleWsIngestMedia(payload) {
   } else if (payload.resumed) {
     pushFeed('cut', `재생 재개 → ${formatClock(payload.positionMs || 0)}`)
   }
+  if(ext.ready && ext.logged!==episode.current?.episodeId){
+    ext.logged=episode.current?.episodeId
+    logSource()
+  }
   if (study) {
     const active = !isRemoteEndpoint() && state.settings.beatObserverEnabled && state.connected
     if (!active) study.detach()
-    else void study.update(payload, state, q=>submitChat(q), reportStudy)
+    else void study.update({...payload,runId:episode.current?.episodeId}, state, q=>submitChat(q,true), reportStudy)
   }
   updateStatusUi()
 }
 
 function handleWsIngestCaption(payload) {
-  if (!payload || !payload.text) return
+  if (!payload || !payload.text || state.switching || !state.extBridge?.watchable || state.extBridge?.isAd ||
+      (payload.videoId && payload.videoId!==episode.current?.videoId)) return
   const added = episode.ingestCaptionLine({
     kind: payload.kind || 'caption',
     text: payload.text,
@@ -970,7 +1043,7 @@ function handleWsIngestVodIndex(payload) {
 }
 
 async function scheduleObservation() {
-  if (!state.connected || state.beatBusy || !state.settings.beatObserverEnabled ||
+  if (state.switching || (state.extBridge&&!state.extBridge.ready) || !state.connected || state.beatBusy || !state.settings.beatObserverEnabled ||
       (!canUseConcurrentObserve() && (state.busy || state.proactiveBusy))) return
   const sample = episode.takeObservation()
   if (!sample) return
@@ -983,6 +1056,7 @@ async function scheduleObservation() {
     if (!episode.commitObservation(sample,result)) return
     const label = { live:'라이브', platform:'플랫폼', requested:'요청 화면', window:'요청한 창 화면',
       window_info:'창 정보·전사', window_live:'창 라이브' }[result.input] || result.input
+    if(result.frameRequested)pushFeed('check',result.frameReturned?'관찰자 요청 · 화면 1장 수신':'관찰자 요청 · 화면 미수신',sample.positionMs)
     pushFeed('beat', label + ' · ' + result.summary,result.mediaPosMs??sample.positionMs)
     if (result.memory) updateMemoryBanner(result.memory)
     if (result.suggestion && sample.epoch===episode.epoch && state.settings.videoChatterEnabled &&
@@ -1012,7 +1086,7 @@ async function considerRemark(sample,result) {
     state.messages.push({role:'assistant',content:message,proactive:true})
     episode.commitTurn('',message)
     addMessageNode('assistant',message,{proactive:true,meta:'함께 보기'})
-    speakText(message)
+    if(episode.lastUtteranceAt && Date.now()-episode.lastUtteranceAt>3500 && Date.now()-sample.at<12000) speakText(message)
     void persistHistory()
   } catch (err) {
     if (!String(err).includes('__ABORTED__')) pushFeed('cut','제안 처리 실패 · '+String(err).slice(0,100))
@@ -1334,7 +1408,9 @@ async function stopWindowShare({ keepVisualReset = true } = {}) {
   updateStatusUi()
 }
 
-async function submitChat(overrideText = null) {
+async function submitChat(overrideText = null,automated=false) {
+  if(state.switching)return
+  if(state.extBridge&&(!state.extBridge.ready||!state.extBridge.watchable||state.extBridge.isAd)){toast('영상 전환 또는 광고가 끝날 때까지 기다려 주세요.');return}
   const input = $('#draft')
   const text = String(overrideText ?? input?.value ?? '').trim()
   if (!text) return
@@ -1367,7 +1443,9 @@ async function submitChat(overrideText = null) {
   state.lastFinishedMeta = null
   updateStatusUi()
 
-  state.messages.push({ role: 'user', content: text })
+  const origin=automated?'study':'chat'
+  state.messages.push({role:'user',content:text,origin,at:Date.now()})
+  void persistHistory()
   addMessageNode('user', text)
   const { bubble, body } = addMessageNode('assistant', '', { streaming: true })
 
@@ -1459,9 +1537,13 @@ async function submitChat(overrideText = null) {
         nowMs: Date.now(),
       })
     }
-    state.messages.push({ role: 'assistant', content: finalText })
+    const detail=JSON.stringify({회차:fin.run||'일반',관찰순번:fin.readSeq,조회범위ms:fin.range,승인기억수:fin.notesUsed,
+      첫선택:fin.plan||'직접 응대',사용토큰:fin.promptTokens,처리시간ms:ms,
+      도구:(fin.toolSteps||[]).map(s=>({이름:s.tool,조건:s.args,성공:!s.error&&s.found!==false,근거:s.references||s.evidence,결과:s.resultSummary}))},null,2)
+    state.messages.push({role:'assistant',content:finalText,origin,detail})
     speakText(finalText)
-    void persistHistory()
+    const latestUser=state.messages.findLast(m=>m.role==='user')
+    void persistHistory().then(()=>{if(!automated&&latestUser?.id)library.suggest(latestUser.id)})
     return fin
   } catch (err) {
     delete bubble.dataset.waiting
@@ -1729,7 +1811,7 @@ async function openSettingsModal() {
     `<label class="field">고정 사용자 메모 (최대 5줄)<textarea id="set-profile" rows="3">${escapeHtml((s.userProfile || []).join('\n'))}</textarea></label>` +
     '</div>' +
     '<div class="modal-actions">' +
-    '<button class="btn danger" data-action="clear-chat">대화 초기화</button>' +
+    '<button class="btn" data-lib="messages" data-action="clear-chat">대화 기록 관리</button>' +
     '<button class="btn" data-action="restart-server">재연결 / 재시작</button>' +
     '<button class="btn primary" data-action="save-settings">저장 및 적용</button>' +
     '</div></section></div>'
@@ -1788,21 +1870,6 @@ document.addEventListener('click', async e => {
       toast(`기억 기록 내보내기 완료: ${String(outPath || '기록.md').slice(-48)}`)
     } catch (err) {
       toast('내보내기 실패: ' + String(err))
-    }
-    return
-  }
-  if (btn.id === 'memory-delete-btn') {
-    try {
-
-    await invoke('agent_cancel',{requestId:null, reset:true}).catch(()=>{})
-      const removedSession = episode.ledger.sessionId
-      episode.resetAll()
-      await memoryWrites
-      await invoke('memory_delete_session', { sessionId: removedSession })
-      updateMemoryBanner({ eventCount: 0, stateEntryCount: 0, degradedRamOnly: false }, null)
-      toast('현재 기억 세션을 삭제했습니다.')
-    } catch (err) {
-      toast('세션 삭제 실패: ' + String(err))
     }
     return
   }
@@ -1985,17 +2052,7 @@ document.addEventListener('click', async e => {
     updateStatusUi()
     return
   }
-  if (action === 'clear-chat') {
-    state.messages = []
-    state.toneFloorIndex = 0
-    episode.resetAll()
-    await invoke('agent_cancel',{requestId:null, reset:true}).catch(()=>{})
-    renderAllMessages()
-    await persistHistory()
-    closeOverlay()
-    toast('대화 기록을 초기화했습니다.')
-    return
-  }
+  if(action==='clear-chat'){closeOverlay();return}
   if (action === 'copy-bridge-token') {
     const tok = state.bridgeToken || await invoke('get_bridge_token').catch(() => '')
     if (tok) {
@@ -2126,6 +2183,7 @@ document.addEventListener('change', e => {
 })
 
 document.addEventListener('keydown', e => {
+  if ($('#library').open)return
   if (e.key === 'Escape') {
     if (state.selectingCrop) {
       state.selectingCrop = false
@@ -2255,15 +2313,7 @@ async function init() {
       queueMemory('memory_save_state_card', { card })
     },
   })
-  const restoredMem = await invoke('memory_restore_latest').catch(() => null)
-  if (restoredMem) {
-    episode.ledger.restoreSessionPayload(restoredMem)
-  }
-  const memStatus = await invoke('memory_status').catch(() => null)
-  updateMemoryBanner(memStatus, restoredMem)
-  if (memStatus?.degradedRamOnly) {
-    toast(memStatus.lastError || '기억 저장소가 RAM 전용 모드로 동작 중입니다.')
-  }
+  await library.open()
 
   state.settings = await invoke('get_settings')
   if (await invoke('watch_study',{data:null})) {
@@ -2272,7 +2322,7 @@ async function init() {
     toast('장기 관찰 모드 · Chrome 확장에서 유튜브 탭을 연결하면 시작합니다.')
   }
 
-  state.messages = await invoke('load_chat_history').catch(() => [])
+
   renderAllMessages()
   renderFeed()
 

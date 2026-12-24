@@ -9,6 +9,7 @@ pub(super) struct Sources<'a> {
     pub desktop: &'a DesktopObserverState,
     pub scope: &'a Scope,
     pub memory: MemoryStore,
+    pub journal: &'a crate::journal::Journal,
     pub cutoff: u64,
 }
 
@@ -37,6 +38,11 @@ impl Sources<'_> {
         let mut out = Evidence::default();
         let q = args["query"].as_str().unwrap_or_default();
         out.data = match op {
+            Provider::Conversation => self.journal.past_chat(&self.scope.session, q, self.cutoff),
+            Provider::Notes => {
+                let notes = self.journal.notes(q);
+                json!({"found":!notes.is_empty(),"approved":notes})
+            }
             Provider::Zoom => {
                 if let Some(frame) =
                     current_image(self.scope, self.ws, self.visual, self.cutoff).await
@@ -59,6 +65,13 @@ impl Sources<'_> {
                         .media_position_ms
                         .is_some_and(|p| p.abs_diff(sec * 1000) <= 3000)
                     {
+                        if !self.scope.allows_frame(
+                            item.frame.media_position_ms,
+                            item.frame.at_ms,
+                            item.frame.playback_gen,
+                        ) {
+                            continue;
+                        }
                         out.frame(&item.frame);
                         if let Some(text) = ocr::read(&item.frame).await {
                             if let Some((label, _)) = out.images.last_mut() {
@@ -73,6 +86,31 @@ impl Sources<'_> {
                     json!({"seconds":sec,"frames":out.images.len()})
                 }
             }
+            Provider::Memory if self.scope.episode.starts_with("run-") => {
+                let range = self.scope.range().or_else(|| {
+                    let a = args["since_sec"].as_u64();
+                    let b = args["until_sec"].as_u64();
+                    (a.is_some() || b.is_some()).then(|| {
+                        (
+                            a.unwrap_or(0).saturating_mul(1000),
+                            b.map_or(u64::MAX, |v| v.saturating_mul(1000).saturating_add(999)),
+                        )
+                    })
+                });
+                let mut result = self.memory.retrieve("observation", q, range, 7);
+                if result["found"] == false && !q.is_empty() && range.is_none() {
+                    let speech = self.memory.retrieve("speech", q, range, 6);
+                    if speech["found"] == true {
+                        result = speech;
+                        result["fallback"] = json!("speech")
+                    }
+                }
+                if result["found"] == false && range.is_none() {
+                    result = self.memory.retrieve("observation", "", None, 6);
+                    result["fallback"] = json!("no lexical match; sampled timeline")
+                }
+                result
+            }
             Provider::Memory => self.memory.query_memory(
                 q,
                 args["source"].as_str(),
@@ -80,6 +118,14 @@ impl Sources<'_> {
                 args["until_sec"].as_i64(),
                 Some(5),
             ),
+            Provider::Transcript if self.scope.episode.starts_with("run-") => {
+                let mut result = self.memory.retrieve("speech", q, self.scope.range(), 10);
+                if result["found"] == false && self.scope.range().is_none() && !q.is_empty() {
+                    result["relatedSummariesOnly"] =
+                        self.memory.retrieve("observation", q, None, 4);
+                }
+                result
+            }
             Provider::Transcript => {
                 let rows: Vec<_> = self
                     .audio

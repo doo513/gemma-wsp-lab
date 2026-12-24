@@ -1,6 +1,16 @@
 # AIRI Companion
 
-## 0.2.0 · Local Agent
+## 0.3.2 · 대화와 기억
+
+- 채팅 상단 **＋ 새 대화**로 기존 기록을 남기고 빈 대화를 시작한다. 제목을 열면 최근 세션 목록과 이름 변경을 사용할 수 있다. 창 또는 Chrome 공유를 유지해도 새 회차로 구분한다.
+- **기억 · 기록 → 세션 메모리**에서 회차별 관찰, 자막, 자동 전사, 도구 결과를 확인한다. 전사는 근사 시간이며 인식 오류가 있을 수 있다. 원본 이미지와 음성은 이 로그에 남기지 않는다. 세션 SQLite 파일은 기존 보관 정책(최종 변경 후 7일, 파일당 20MB)을 사용한다. 화면에는 최근 최대 4,096건이 나타난다.
+- **장기 메모리**에서 직접 추가, 수정, 삭제, 후보 승인과 변경 기록을 관리한다. 대화 기록에서 직접 고른 후보나 선택 기능인 로컬 자동 추천은 승인 전에는 대화에 쓰지 않는다. 자동 추천은 기본 꺼짐이며 지원하는 로컬 두 슬롯 모델에서 일반 대화를 마치고 영상·작업 공유가 없을 때만 작동한다. 설정의 고정 메모는 별도다.
+- **대화 기록**에는 실제 문답과 자동 평가·먼저 한 말 구분, 응답별 관찰 순번, 도구 실행 요약과 근거가 있다. 새 대화에는 이전 대화 이력이 자동으로 넘어가지 않는다. 현재 스레드의 메시지 비우기, 세션 기록 삭제, 승인 메모 삭제는 독립적이다. 다른 영역에 인용된 텍스트가 함께 삭제되지는 않는다.
+- Windows 앱 데이터의 `com.local.airi-companion/library.sqlite3`에 대화와 장기 기억을 저장한다. 일반 SQLite 파일이므로 PC에 접근 가능한 사용자의 열람을 고려해야 한다. `memory/chat-*.sqlite3`는 세션 자료다. 예전 `chat-history-v2.json`은 첫 실행 때 이전 대화로 가져오고 원본은 그대로 둔다. 불확실한 예전 방송 기록은 새 회차에 병합하지 않는다.
+- [설계 배경](docs/agent-runtime/memory-and-response.ko.md) · [0.3.0 실제 장기 시험과 패치 검증](docs/agent-runtime/2026-12-24-study/README.md)
+- 일반 실행에는 자동 질문이 없다. 재평가할 때만 `airi-companion.exe --watch-study`로 실행하고 실제 확장과 연결한다. 영상·회차별 유효 시청 1·6·12·18·23·27·31분에 질문을 보낸다. `python scripts/analyze-watch-study.py --since <시작 Unix 밀리초> --out <로컬 결과 폴더>`로 자료를 읽는다. JSON 원본에는 관찰 및 평가 답변이 있으므로 공개 공유 전 확인한다.
+
+## Local Agent
 
 The shipped desktop app uses [the role-based runtime](src-tauri/src/agent/mod.rs) and [the platform session](web/companion-session.mjs). Live playback admits video samples. Ordinary videos provide timed metadata and captions. A current frame requires a matching one-use request from the app. Use the [0.2.0 extension](extension/README.md) with this build.
 

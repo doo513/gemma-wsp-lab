@@ -1,6 +1,6 @@
 [package]
 name = "airi-companion"
-version = "0.2.1"
+version = "0.3.2"
 description = "A lightweight AIRI-inspired local AI desktop companion"
 authors = ["AIRI Companion"]
 edition = "2021"

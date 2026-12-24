@@ -54,6 +54,18 @@ export function insertFeedItem(items, item) {
   if (items.length>48) items.shift()
 }
 
+// Parse numeric time notation only. The model chooses the evidence type.
+export function timeReferences(text) {
+  const found=[]
+  for(const match of String(text).matchAll(/(?:^|[^\d:])(?:(\d{1,3}):([0-5]\d)(?::([0-5]\d))?|(\d{1,3})\s*분\s*(\d{1,2})\s*초|(\d{1,5})\s*초)/gu)){
+    const [,a,b,c,m,s,t]=match
+    let value=a!=null?(c!=null? (+a*60 + +b)*60 + +c : +a*60 + +b):m!=null?+m*60 + +s:+t
+    if(t && found.length && value<60 && found[0]>=60000) value+=Math.floor(found[0]/60000)*60
+    if(value<=864000) found.push(value*1000)
+  }
+  return found.slice(0,2)
+}
+
 export class CompanionSession {
   constructor() {
     this.ledger = new EventLedger()
@@ -88,6 +100,8 @@ export class CompanionSession {
     this.history = []
     this.lastSample = null
     this.lastSpeech = 0
+    this.lastUtteranceAt = 0
+    this.lastImageRequest = null
     this.lastRemark = ''
   }
 
@@ -99,9 +113,9 @@ export class CompanionSession {
       (!id && meta.title && prev.title !== meta.title && meta.active)
     if (switched) {
       this.endShare()
-      this.current = { episodeId: 'source-' + this.epoch, startedAtMs: now, videoId: id,
+      this.current = { episodeId: 'run-' + crypto.randomUUID(), startedAtMs: now, videoId: id,
         title: clean(meta.title) || '공유 창', positionMs: 0, durationMs: 0, isLive: false }
-      this.ledger.resetMediaEpisode({mediaTitle:this.current.title, mediaKey:this.mediaKey()})
+      this.ledger.resetMediaEpisode({mediaTitle:this.current.title, mediaKey:this.storageKey()})
     }
     const m = this.current
     const prior = m.isLive
@@ -121,11 +135,15 @@ export class CompanionSession {
     return !m ? '' : m.videoId ? 'video:' + m.videoId : 'window:' + m.startedAtMs
   }
 
+  storageKey() {
+    return this.current ? this.mediaKey()+'#'+this.current.episodeId : ''
+  }
+
   runtimeScope() {
     const m=this.current
     return { session:this.ledger.sessionId, episode:m?.episodeId || '', mediaKey:this.mediaKey(),
       generation:this.playbackGen, live:Boolean(m?.isLive),
-      positionMs:m?.positionMs ?? null }
+      positionMs:m?.positionMs ?? null,startedMs:m?.startedAtMs || 0 }
   }
 
   notePlaybackJump(generation) {
@@ -158,8 +176,17 @@ export class CompanionSession {
   ingestCaptionLine(line) {
     if (!this.current || line.kind==='chat') return false
     const text = clean(line.text)
-    if (!text || text === this.speechArchive.at(-1)?.text) return false
-    this.speechArchive.push({text, startMs:line.mediaPosMs ?? this.current.positionMs})
+    const startMs=Math.max(0,Math.round(line.mediaPosMs ?? this.current.positionMs))
+    const prev=this.speechArchive.at(-1)
+    if (!text || (text===prev?.text && Math.abs(startMs-prev.startMs)<1200)) return false
+    const kind=line.kind==='asr'?'asr':'caption'
+    const at=line.wallMs || Date.now()
+    this.lastUtteranceAt=Date.now()
+    this.speechArchive.push({text,startMs,kind})
+    this.ledger.appendEvent({source:kind==='asr'?'media':'browser_dom',eventType:kind,
+      appOrUrl:this.storageKey(),mediaPositionMs:startMs,playbackGen:this.playbackGen,
+      observedAtMs:at,interpretedAtMs:Date.now(),summary:text,evidence:[kind+'-'+startMs],
+      status:kind==='asr'?'uncertain':'observed'})
     if (this.speechArchive.length>180) this.speechArchive.shift()
     return true
   }
@@ -177,7 +204,9 @@ export class CompanionSession {
     const script = this.index?.segments.filter(s => visible(s) && s.startMs >= pos - 30000).slice(-5) || []
     const spoken = this.speechArchive.filter(s => visible(s) && s.startMs >= pos-30000).slice(-4)
     const captions = [...new Set([...script,...spoken].map(s=>clean(s.text,150)))].slice(-5)
-    return { title:m.title, channel:m.artist, clock:formatClock(pos), chapter:clean(chapter?.title,120), captions }
+    return { title:m.title, channel:m.artist, clock:formatClock(pos), chapter:clean(chapter?.title,120), captions,
+      sources:captions.map(text=>{const line=[...script,...spoken].findLast(s=>clean(s.text,150)===text)
+        return [line?.kind||'caption',formatClock(line?.startMs)]}) }
   }
 
   // VOD admission is driven by actual platform changes. A moving clock cannot request JPEGs.
@@ -192,7 +221,9 @@ export class CompanionSession {
       if (!this.latestFrame || this.latestFrame <= (previous?.frame || 0) ||
           now - this.latestFrame > 8000 || elapsed < (this.sceneCut ? 1500 : 5500)) return null
     } else if (signature===previous?.signature || elapsed<4000 || now-m.startedAtMs<1000) return null
-    const sample={scope:this.runtimeScope(),platform,epoch:this.epoch,frame:this.latestFrame,at:now,signature,positionMs:m.positionMs}
+    const scope=this.runtimeScope()
+    scope.canRequestFrame=!this.lastImageRequest || now-this.lastImageRequest.at>12000
+    const sample={scope,platform,epoch:this.epoch,frame:this.latestFrame,at:now,signature,positionMs:m.positionMs}
     this.lastSample=sample
     this.sceneCut=false
     return sample
@@ -200,6 +231,7 @@ export class CompanionSession {
 
   commitObservation(sample, result) {
     if (!result || sample.epoch!==this.epoch || !this.current) return false
+    if(result.frameRequested)this.lastImageRequest={at:sample.at}
     const text=clean(result.summary)
     if (!text) return false
     const atMs=Date.now()
@@ -207,7 +239,7 @@ export class CompanionSession {
     const evidence=result.frameIds.map(n=>'frame-'+n)
     if (!evidence.length) evidence.push('platform-'+mediaPosMs)
     const record=this.ledger.appendEvent({persistedId:result.eventId,source:result.input==='platform'?'browser_dom':'media',
-      eventType:'observation',appOrUrl:sample.scope.mediaKey,summary:text,evidence,
+      eventType:'observation',appOrUrl:this.storageKey(),summary:text,evidence,
       observedAtMs:sample.at,interpretedAtMs:atMs,mediaPositionMs:mediaPosMs,playbackGen:this.playbackGen})
     if (!record) return false
     this.beatLog.push({atMs,mediaPosMs,text,frameIds:result.frameIds,input:result.input,seq:result.seq,playbackGen:this.playbackGen})
@@ -220,12 +252,12 @@ export class CompanionSession {
 
   prepareRuntimeTurn(text, fallback=[]) {
     this.lastUserTurnAtMs=Date.now()
-    const source=this.current ? this.history : fallback
+    const source=this.current ? this.history : fallback.filter(m=>!m.run&&!m.proactive)
     const history=source.slice(-8).filter(m=>['user','assistant'].includes(m.role)).map(m=>({
       role:m.role,content:clean(m.content,450)
     }))
     while (history.length && history[0].role!=='user') history.shift()
-    const scope=this.runtimeScope()
+    const scope={...this.runtimeScope(),timeRefs:timeReferences(text)}
     const desktop=this.desktop
     const work=desktop?.activeTarget ? {title:desktop.documentTitle,errors:desktop.errors?.map(e=>e.summary).slice(0,3)} : null
     return {scope,history,platform:this.platform(),work,cleanUserUtterance:text}
@@ -245,7 +277,7 @@ export class CompanionSession {
     if (inspected.length !== 1 || steps.length !== 1) return
     const ref = inspected[0].evidence
     this.ledger.appendEvent({
-      source:'media', eventType:'visual_interpretation', appOrUrl:this.mediaKey(),
+      source:'media', eventType:'visual_interpretation', appOrUrl:this.storageKey(),
       observedAtMs:ref.at, interpretedAtMs:Date.now(), mediaPositionMs:ref.mediaPosMs,
       playbackGen:this.playbackGen, status:'uncertain',
       summary:'[요청 화면의 모델 해석 · 미확인] ' + clean(answer,180),

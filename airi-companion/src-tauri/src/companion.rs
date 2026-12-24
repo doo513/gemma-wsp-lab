@@ -37,6 +37,34 @@ pub struct Scope {
     pub media_key: String,
     pub generation: u64,
     pub position_ms: Option<u64>,
+    pub started_ms: u64,
+    pub time_refs: Vec<u64>,
+    pub can_request_frame: bool,
+}
+
+impl Scope {
+    pub fn range(&self) -> Option<(u64, u64)> {
+        let a = *self.time_refs.first()?;
+        if let Some(&b) = self.time_refs.get(1) {
+            Some((a.min(b), a.max(b).saturating_add(999)))
+        } else {
+            Some((a.saturating_sub(3000), a.saturating_add(3999)))
+        }
+    }
+    pub fn allows_frame(&self, position: Option<u64>, captured: u64, gen: u64) -> bool {
+        captured >= self.started_ms
+            && (self.generation == 0 || self.generation == gen)
+            && self
+                .range()
+                .is_none_or(|(a, b)| position.is_some_and(|v| v >= a && v <= b))
+    }
+    pub fn storage_key(&self) -> String {
+        if self.episode.starts_with("run-") {
+            format!("{}#{}", self.media_key, self.episode)
+        } else {
+            self.media_key.clone()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -66,13 +94,20 @@ impl Runtime {
     pub fn clear(&self) {
         *self.0.lock().unwrap() = Active::default();
     }
-    pub fn dialogue(&self, scope: &Scope, media: bool, desktop: bool) -> Result<Job<'_>, String> {
+    pub fn dialogue(
+        &self,
+        scope: &Scope,
+        media: bool,
+        desktop: bool,
+        notes: bool,
+    ) -> Result<Job<'_>, String> {
         let mut registry = Registry::default();
         let mut providers = BTreeMap::new();
-        for f in native_functions(media, desktop)
-            .into_iter()
-            .filter(|f| f.available)
-        {
+        for f in native_functions(media, desktop).into_iter().filter(|f| {
+            f.available
+                && (f.provider != Provider::Notes || notes)
+                && (f.provider != Provider::Zoom || scope.time_refs.is_empty())
+        }) {
             let name = f.schema["function"]["name"]
                 .as_str()
                 .ok_or("잘못된 함수 정의")?
@@ -127,9 +162,16 @@ pub struct Job<'a> {
     pending: Option<u64>,
 }
 impl Job<'_> {
-    pub fn can_review(&self,schema:&Value)->bool{
-        matches!(schema["function"]["name"].as_str().and_then(|n|self.providers.get(n)),
-            Some(Provider::Memory|Provider::Transcript|Provider::Catalog))
+    pub fn can_review(&self, schema: &Value) -> bool {
+        matches!(
+            schema["function"]["name"]
+                .as_str()
+                .and_then(|n| self.providers.get(n)),
+            Some(Provider::Memory | Provider::Transcript | Provider::Catalog)
+        )
+    }
+    pub fn provider(&self, name: &str) -> Option<Provider> {
+        self.providers.get(name).copied()
     }
     pub fn slot(&self) -> u8 {
         self.turn.role().slot()

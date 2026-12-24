@@ -1,0 +1,8 @@
+﻿at,elapsedMs,minute,failed,firstMs,frames,tools,readSeq,protocolRetry,plan,results
+1798036609931,62955,1,False,7581,0,['recall_memory'],40,False,recall_memory,"[{'ok': False, 'tool': 'recall_memory'}]"
+1798036908284,361147,6,False,5914,0,"['recall_memory', 'query_memory']",248,False,recall_memory,"[{'ok': False, 'tool': 'recall_memory'}, {'ok': True, 'tool': 'query_memory'}]"
+1798037458341,722590,12,False,4010,0,['recall_memory'],453,False,recall_memory,"[{'ok': False, 'tool': 'recall_memory'}]"
+1798037826273,1081559,18,False,5932,0,['query_memory'],670,False,query_memory,"[{'ok': True, 'tool': 'query_memory'}]"
+1798038129316,1380289,23,False,5368,0,[],849,False,,[]
+1798038377987,1622650,27,False,8053,0,['recall_memory'],1007,False,recall_memory,"[{'ok': False, 'tool': 'recall_memory'}]"
+1798038624304,1860751,31,False,8955,0,"['query_memory', 'inspect_past_frames']",1156,False,query_memory,"[{'ok': True, 'tool': 'query_memory'}, {'ok': False, 'tool': 'inspect_past_frames'}]"

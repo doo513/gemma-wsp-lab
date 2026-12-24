@@ -1,0 +1,52 @@
+{
+  "key": "live-aZyD6EPl6KU@run-49a4f10c-be80-4593-b6f7-b9fb68532936",
+  "elapsed": 1860751,
+  "frames": [
+    0,
+    1707
+  ],
+  "captions": [
+    0,
+    1046
+  ],
+  "beats": 63,
+  "obs": 577,
+  "db": 577,
+  "matched": 577,
+  "with_image": 577,
+  "distinct": 571,
+  "backwards": 0,
+  "gapsMs": {
+    "n": 576,
+    "p50": 2702.0,
+    "p95": 6301,
+    "max": 182699
+  },
+  "latencyMs": {
+    "n": 577,
+    "p50": 2087,
+    "p95": 2599,
+    "max": 3800
+  },
+  "proposed": 0,
+  "requests": 0,
+  "returns": 0,
+  "finished": true,
+  "receivedDelta": 1707,
+  "speech": {
+    "asr": 594
+  },
+  "tools": {
+    "recall_memory": 4,
+    "query_memory": 3,
+    "inspect_past_frames": 1
+  },
+  "questions": 7,
+  "wallMs": 2075981,
+  "ocrPositive": 553,
+  "unmatchedInDb": 0,
+  "uniqueText": 555,
+  "sourceCounts": {
+    "live": 577
+  }
+}

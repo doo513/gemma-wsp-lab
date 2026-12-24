@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>AIRI Companion</title>
   <link rel="stylesheet" href="/airi-chat.css">
+  <link rel="stylesheet" href="/library.css">
 </head>
 <body>
   <div class="app-frame">
@@ -115,6 +116,11 @@
       </aside>
 
       <main class="chat-pane" aria-label="대화 영역">
+        <div class="thread-bar">
+          <button type="button" class="thread-select" data-lib="threads" title="대화 목록"><span aria-hidden="true">☰</span><strong id="thread-title">새 대화</strong><span>⌄</span></button>
+          <button type="button" class="btn sm" data-lib="session">기억 · 기록</button>
+          <button type="button" class="btn primary sm" data-lib="new">＋ 새 대화</button>
+        </div>
         <div class="connect-hint" id="connect-hint" hidden>
           <div>
             <strong id="connect-hint-title">모델이 연결되지 않았습니다</strong>
@@ -130,7 +136,7 @@
           </div>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" id="memory-export-btn" class="btn">기록.md</button>
-            <button type="button" id="memory-delete-btn" class="btn">삭제</button>
+            <button type="button" class="btn sm" data-lib="session">보기</button>
           </div>
         </div>
 
@@ -170,6 +176,7 @@
     </div>
   </div>
 
+  <dialog id="library" aria-label="대화와 기억"></dialog>
   <div id="overlay"></div>
   <input type="file" id="file" accept="image/jpeg,image/png,image/webp" hidden>
   <script type="module" src="/app.js"></script>

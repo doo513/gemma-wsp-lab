@@ -44,13 +44,19 @@ for path in (logs/'agent-metrics.previous.jsonl',logs/'agent-metrics.jsonl'):
         try: r=json.loads(raw)
         except ValueError: continue
         if r['at']>=args.since: metrics.append(r)
-history=read(base/'chat-history-v2.json')
+history=read(base/'chat-history-v2.json') if (base/'chat-history-v2.json').exists() else []
+library=base/'library.sqlite3'
+study_history=[]
+if library.exists():
+    with sqlite3.connect(library.as_uri()+'?mode=ro',uri=True) as db:
+        study_history=[dict(role=r,content=t,run=k,at=at) for r,t,k,at in db.execute(
+            "select role,body,run,at from messages where origin='study' and at>=? order by seq",(args.since,))]
 dbs=[p for p in (base/'memory').glob('*.sqlite3') if p.stat().st_mtime*1000>=args.since]
 events=[]
 for path in dbs:
     with sqlite3.connect(path.as_uri()+'?mode=ro',uri=True) as db:
         events.extend(json.loads(row[0]) for row in db.execute(
-            "select body from events where json_extract(body,'$.observedAtMs')>=? and json_extract(body,'$.eventType') in ('observation','visual_interpretation','tool_result') order by seq",(args.since,)))
+            "select body from events where json_extract(body,'$.observedAtMs')>=? and json_extract(body,'$.eventType') in ('observation','visual_interpretation','tool_result','asr','caption','start') order by seq",(args.since,)))
 events.sort(key=lambda e:e['observedAtMs'])
 groups={}
 current=None
@@ -64,22 +70,25 @@ for row in metrics:
 
 for key,group in groups.items():
     mode,vid=key.split('-',1)
-    if not all(c.isalnum() or c in '-_' for c in key): continue
+    if not all(c.isalnum() or c in '-_@' for c in key): continue
+    vid,_,run=vid.partition('@')
+    media_key='video:'+vid+('#'+run if run else '')
+    messages=[m for m in study_history if m['run']==run] if run else history
     report=args.out/(key+'.json')
     old={q['minute']:q for q in read(report)['qa']} if report.exists() else {}
     study=[dict(**r['data'],at=r['at']) for r in group if r.get('kind')=='watch_study']
     beats=[x for x in study if x['stage']=='watch']
     qa=[x for x in study if x['stage']=='question']
     for q in qa:
-        pairs=[b['content'] for a,b in zip(history,history[1:]) if a['role']=='user' and a['content']==q['question'] and b['role']=='assistant']
+        pairs=[b['content'] for a,b in zip(messages,messages[1:]) if a['role']=='user' and a['content']==q['question'] and b['role']=='assistant']
         q['answer']=old.get(q['minute'],{}).get('answer') or (pairs[-1] if pairs and not q['failed'] else None)
         q['receipts']=[e['summary'] for e in events if e['eventType']=='tool_result' and abs(e['observedAtMs']-q['at'])<2500 and any(e['summary'].startswith(t) for t in q['tools'])]
     # End the observation sample at the last player heartbeat. The response to
     # the final question may finish later and is reported independently.
     end=beats[-1]['at']
-    obs=[e for e in events if e.get('appOrUrl')=='video:'+vid and e['eventType']=='observation'
+    obs=[e for e in events if e.get('appOrUrl')==media_key and e['eventType']=='observation'
          and e['observedAtMs']>=beats[0]['at']-1500 and e.get('interpretedAtMs',0)<=end]
-    ids={(e['mediaPositionMs'],tuple(e['evidence'])) for e in obs}
+    speech=[e for e in events if e.get('appOrUrl')==media_key and e['eventType'] in {'asr','caption'} and beats[0]['at']-1500<=e['observedAtMs']<=end]
     req=[r for r in group if r.get('kind')=='frame_request']
     rows=[r for r in group if r.get('lane')==1 and r.get('event') and r['at']<=end]
     req=[r for r in req if r['at']<=end]
@@ -95,6 +104,9 @@ for key,group in groups.items():
     hits=sum(flags)
     s=dict(key=key,elapsed=beats[-1]['elapsedMs'],frames=[beats[0]['frames'],beats[-1]['frames']],captions=[beats[0]['captions'],beats[-1]['captions']],beats=len(beats),obs=len(rows),db=len(obs),matched=hits,with_image=sum(bool(r['frameIds']) for r in rows),distinct=len({i for r in rows for i in r['frameIds']}),backwards=sum(x<0 for x in changes(pos)),gapsMs=dist(gaps),latencyMs=dist(lat),proposed=sum(bool(r.get('visualProposed')) for r in rows),requests=len(req),returns=sum(bool(r.get('frameReturned')) for r in rows),finished=any(x['stage']=='complete' for x in study))
     s['receivedDelta']=s['frames'][1]-s['frames'][0]
+    s['speech']=dict(Counter(e['eventType'] for e in speech))
+    s['tools']=dict(Counter(t for q in qa for t in q['tools']))
+    s['questions']=len(qa)
     s['wallMs']=end-beats[0]['at']
     s['ocrPositive']=sum(bool(r.get('ocrChars')) for r in rows)
     s['unmatchedInDb']=sum(max(n,0) for n in remaining.values())
@@ -109,7 +121,8 @@ for key,group in groups.items():
     export('observations',[dict(r,dbMatch=flag) for r,flag in zip(rows,flags)],
            'at started event input mediaPosMs frameIds visualProposed frameRequested frameReturned ocrChars calls elapsedMs tokens cached dbMatch')
     export('beats',beats,'at elapsedMs positionMs frames captions')
-    export('questions',qa,'at elapsedMs minute failed firstMs frames tools readSeq protocolRetry')
+    export('questions',qa,'at elapsedMs minute failed firstMs frames tools readSeq protocolRetry plan results')
+    export('speech',speech,'observedAtMs mediaPositionMs eventType status playbackGen')
     print(json.dumps(s))
     if args.questions:
         for x in qa[-args.questions:]:
