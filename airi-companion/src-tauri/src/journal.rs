@@ -302,6 +302,9 @@ pub fn library(
 }
 
 #[cfg(test)]
+mod performance;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     fn temp_dir(label: &str) -> std::path::PathBuf {
