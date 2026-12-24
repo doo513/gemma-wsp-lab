@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "AIRI Companion Bridge",
-  "version": "0.2.0",
-  "description": "AIRI Companion · 라이브는 실시간 화면, 일반 영상은 플랫폼 정보와 요청한 한 장만 전달합니다.",
+  "version": "0.5.0",
+  "message_serialization": "structured_clone",
+  "description": "AIRI Companion · 라이브는 실시간 화면, 일반 영상은 주요 장면과 자막을 전달하거나 요청할 때만 화면을 확인합니다.",
   "permissions": [
     "activeTab",
     "tabs",
@@ -28,7 +29,7 @@
         "*://www.youtube.com/*",
         "*://m.youtube.com/*"
       ],
-      "js": ["content.js"],
+      "js": ["media-source.js", "frame-provider.js", "content.js"],
       "run_at": "document_idle"
     }
   ]

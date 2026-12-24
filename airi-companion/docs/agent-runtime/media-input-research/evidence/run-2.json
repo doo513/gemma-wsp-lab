@@ -1,0 +1,296 @@
+{
+  "os": "Windows-11-10.0.26300-SP0",
+  "sample": "1280x720 AVC baseline 30 fps, silent, headless",
+  "browsers": {
+    "firefox": {
+      "mediaStreamProcessor": "undefined",
+      "mse": "video_frame",
+      "decoded": 115,
+      "dropped": 0,
+      "paused": "video_frame",
+      "crossOrigin": "SecurityError",
+      "version": "151.0",
+      "direct": {
+        "totalUs": {
+          "n": 45,
+          "p50": 10000,
+          "p95": 14000
+        },
+        "acquireUs": {
+          "n": 45,
+          "p50": 2000,
+          "p95": 3000
+        },
+        "drawUs": {
+          "n": 45,
+          "p50": 5000,
+          "p95": 7000
+        },
+        "encodeUs": {
+          "n": 45,
+          "p50": 3000,
+          "p95": 4000
+        },
+        "binary": {
+          "n": 45,
+          "p50": 32419,
+          "p95": 33650
+        },
+        "legacy": {
+          "n": 45,
+          "p50": 43158,
+          "p95": 44798
+        }
+      },
+      "canvas": {
+        "totalUs": {
+          "n": 45,
+          "p50": 7000,
+          "p95": 10000
+        },
+        "acquireUs": {
+          "n": 45,
+          "p50": 0,
+          "p95": 0
+        },
+        "drawUs": {
+          "n": 45,
+          "p50": 5000,
+          "p95": 7000
+        },
+        "encodeUs": {
+          "n": 45,
+          "p50": 3000,
+          "p95": 4000
+        },
+        "binary": {
+          "n": 45,
+          "p50": 32317,
+          "p95": 33599
+        },
+        "legacy": {
+          "n": 45,
+          "p50": 43021,
+          "p95": 44733
+        }
+      },
+      "reductionPct": 24.88,
+      "videoFrameCount": 45,
+      "timestampDeltaMs": {
+        "n": 45,
+        "p50": 2000,
+        "p95": 3633
+      },
+      "selectedTimestampMismatches": 0,
+      "playerVsPresentationMs": {
+        "n": 45,
+        "p50": 10,
+        "p95": 25
+      },
+      "copyUs": {
+        "n": 45,
+        "p50": 5000,
+        "p95": 10000
+      },
+      "rawBytes": {
+        "n": 45,
+        "p50": 3686400,
+        "p95": 3686400
+      }
+    },
+    "msedge": {
+      "mediaStreamProcessor": "function",
+      "mse": "video_frame",
+      "decoded": 102,
+      "dropped": 0,
+      "streamFrame": 1280,
+      "paused": "video_frame",
+      "crossOrigin": "SecurityError",
+      "version": "159.0.4402.78",
+      "direct": {
+        "totalUs": {
+          "n": 45,
+          "p50": 6700,
+          "p95": 17300
+        },
+        "acquireUs": {
+          "n": 45,
+          "p50": 0,
+          "p95": 100
+        },
+        "drawUs": {
+          "n": 45,
+          "p50": 200,
+          "p95": 500
+        },
+        "encodeUs": {
+          "n": 45,
+          "p50": 6300,
+          "p95": 17100
+        },
+        "binary": {
+          "n": 45,
+          "p50": 28689,
+          "p95": 30307
+        },
+        "legacy": {
+          "n": 45,
+          "p50": 38183,
+          "p95": 40339
+        }
+      },
+      "canvas": {
+        "totalUs": {
+          "n": 45,
+          "p50": 6300,
+          "p95": 11200
+        },
+        "acquireUs": {
+          "n": 45,
+          "p50": 0,
+          "p95": 0
+        },
+        "drawUs": {
+          "n": 45,
+          "p50": 200,
+          "p95": 500
+        },
+        "encodeUs": {
+          "n": 45,
+          "p50": 5900,
+          "p95": 11000
+        },
+        "binary": {
+          "n": 45,
+          "p50": 28869,
+          "p95": 30252
+        },
+        "legacy": {
+          "n": 45,
+          "p50": 38426,
+          "p95": 40268
+        }
+      },
+      "reductionPct": 24.87,
+      "videoFrameCount": 45,
+      "timestampDeltaMs": {
+        "n": 45,
+        "p50": 0,
+        "p95": 0
+      },
+      "selectedTimestampMismatches": 0,
+      "playerVsPresentationMs": {
+        "n": 45,
+        "p50": 13,
+        "p95": 21
+      },
+      "copyUs": {
+        "n": 45,
+        "p50": 3000,
+        "p95": 3900
+      },
+      "rawBytes": {
+        "n": 45,
+        "p50": 1382400,
+        "p95": 1382400
+      }
+    },
+    "chrome": {
+      "mediaStreamProcessor": "function",
+      "mse": "video_frame",
+      "decoded": 99,
+      "dropped": 0,
+      "streamFrame": 1280,
+      "paused": "video_frame",
+      "crossOrigin": "SecurityError",
+      "version": "159.0.8154.113",
+      "direct": {
+        "totalUs": {
+          "n": 45,
+          "p50": 5400,
+          "p95": 19400
+        },
+        "acquireUs": {
+          "n": 45,
+          "p50": 0,
+          "p95": 100
+        },
+        "drawUs": {
+          "n": 45,
+          "p50": 200,
+          "p95": 400
+        },
+        "encodeUs": {
+          "n": 45,
+          "p50": 5200,
+          "p95": 18900
+        },
+        "binary": {
+          "n": 45,
+          "p50": 28690,
+          "p95": 30305
+        },
+        "legacy": {
+          "n": 45,
+          "p50": 38184,
+          "p95": 40337
+        }
+      },
+      "canvas": {
+        "totalUs": {
+          "n": 45,
+          "p50": 6000,
+          "p95": 15300
+        },
+        "acquireUs": {
+          "n": 45,
+          "p50": 0,
+          "p95": 0
+        },
+        "drawUs": {
+          "n": 45,
+          "p50": 200,
+          "p95": 400
+        },
+        "encodeUs": {
+          "n": 45,
+          "p50": 5800,
+          "p95": 15100
+        },
+        "binary": {
+          "n": 45,
+          "p50": 28869,
+          "p95": 30253
+        },
+        "legacy": {
+          "n": 45,
+          "p50": 38426,
+          "p95": 40269
+        }
+      },
+      "reductionPct": 24.87,
+      "videoFrameCount": 45,
+      "timestampDeltaMs": {
+        "n": 45,
+        "p50": 0,
+        "p95": 0
+      },
+      "selectedTimestampMismatches": 0,
+      "playerVsPresentationMs": {
+        "n": 45,
+        "p50": 14,
+        "p95": 15
+      },
+      "copyUs": {
+        "n": 45,
+        "p50": 2700,
+        "p95": 3900
+      },
+      "rawBytes": {
+        "n": 45,
+        "p50": 1382400,
+        "p95": 1382400
+      }
+    }
+  }
+}

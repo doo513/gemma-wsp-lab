@@ -1,0 +1,5 @@
+﻿at,elapsedMs,minute,failed,firstMs,domFirstMs,completeMs,passes,frames,tools,readSeq,protocolRetry,plan,results
+1798093482833,62925,1,False,1714,1719,12467,1,0,[],26,False,,[]
+1798093775366,362659,6,False,2012,2018,5017,1,0,[],157,False,,[]
+1798094134046,722426,12,False,3693,3704,3693,1,0,[],322,False,,[]
+1798094497550,1082016,18,False,7194,7205,7194,1,0,[],489,False,,[]

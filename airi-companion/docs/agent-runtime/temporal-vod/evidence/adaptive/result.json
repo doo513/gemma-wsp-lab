@@ -1,0 +1,255 @@
+{
+  "policy": "adaptive",
+  "events": [
+    {
+      "beats": [
+        {
+          "atMs": 1798090191512,
+          "evidenceTimesMs": [
+            42
+          ],
+          "frameIds": [
+            1
+          ],
+          "input": "scene",
+          "mediaPosMs": 42,
+          "playbackGen": 1,
+          "seq": 3,
+          "text": "파란색 칸에 2, 빨간색 칸에 1이 표시되어 있다."
+        },
+        {
+          "atMs": 1798090200094,
+          "evidenceTimesMs": [
+            9458
+          ],
+          "frameIds": [
+            2
+          ],
+          "input": "scene",
+          "mediaPosMs": 9458,
+          "playbackGen": 1,
+          "seq": 5,
+          "text": "파란색 칸에는 2, 빨간색 칸에는 3이 표시되어 있다."
+        },
+        {
+          "atMs": 1798090209270,
+          "evidenceTimesMs": [
+            18417
+          ],
+          "frameIds": [
+            3
+          ],
+          "input": "scene",
+          "mediaPosMs": 18417,
+          "playbackGen": 1,
+          "seq": 7,
+          "text": "파란색 상자에는 2, 빨간색 상자에는 3이 표시되어 있으며 하단에 'REVIEW'라는 글자가 있다."
+        },
+        {
+          "atMs": 1798090214416,
+          "evidenceTimesMs": [
+            20000
+          ],
+          "frameIds": [
+            4
+          ],
+          "input": "scene",
+          "mediaPosMs": 20000,
+          "playbackGen": 1,
+          "seq": 9,
+          "text": "파란색 상자에는 2, 빨간색 상자에는 3이 표시되어 있다."
+        },
+        {
+          "atMs": 1798090220029,
+          "evidenceTimesMs": [
+            29458
+          ],
+          "frameIds": [
+            5
+          ],
+          "input": "scene",
+          "mediaPosMs": 29458,
+          "playbackGen": 1,
+          "seq": 11,
+          "text": "파란색 칸에 4, 빨간색 칸에 3이 표시되어 있다."
+        }
+      ],
+      "binary": 5,
+      "bytes": 87468,
+      "captions": 0,
+      "frames": 5,
+      "kind": "timeline",
+      "positionMs": 41172
+    },
+    {
+      "cache": 0,
+      "elapsedMs": 5161,
+      "error": null,
+      "frames": 0,
+      "key": "sequence",
+      "kind": "answer",
+      "readSeq": 11,
+      "reply": "관찰 기록을 조회한 결과, 점수 변화는 다음과 같습니다.\n*   **00:00**: 파란색 칸에 2, 빨간색 칸에 1이 표시되었습니다.\n*   **00:09**: 파란색 칸에는 2, 빨간색 칸에는 3이 표시되었습니다.\n*   **00:18**: 파란색 상자에는 2, 빨간색 상자에는 3이 표시되었고 하단에 'REVIEW'라는 문구가 나타났습니다.\n*   **00:20**: 파란색 상자에는 2, 빨간색 상자에는 3이 표시되었습니다.\n*   **00:29**: 파란색 칸에 4, 빨간색 칸에 3이 표시되었습니다.",
+      "text": "저장된 관찰 기록을 직접 조회해서 양쪽 점수가 어떤 순서로 바뀌었는지, 중간에 잠깐 나타난 문구가 있었는지 시각과 함께 알려 줘. 기록이 없으면 확인할 수 없다고 해 줘.",
+      "tools": [
+        "query_memory"
+      ],
+      "receipts": [
+        {
+          "tool": "query_memory",
+          "found": true,
+          "args": {},
+          "times": [
+            "00:00",
+            "00:09",
+            "00:18",
+            "00:20",
+            "00:29"
+          ]
+        }
+      ]
+    }
+  ],
+  "observationMetrics": [
+    {
+      "at": 1798090191508,
+      "cached": 0,
+      "calls": 1,
+      "captureAgeMs": 97,
+      "elapsedMs": 3337,
+      "event": 3,
+      "evidenceTimesMs": [
+        42
+      ],
+      "frameAtMs": 1798090188073,
+      "frameIds": [
+        1
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 42,
+      "modelFrameAgeMs": 179,
+      "ocrChars": 10,
+      "sampleAgeMs": 3,
+      "started": 1798090188170,
+      "tokens": 566,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090200091,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 12,
+      "elapsedMs": 2588,
+      "event": 5,
+      "evidenceTimesMs": [
+        9458
+      ],
+      "frameAtMs": 1798090197490,
+      "frameIds": [
+        2
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 9458,
+      "modelFrameAgeMs": 60,
+      "ocrChars": 10,
+      "sampleAgeMs": 1,
+      "started": 1798090197502,
+      "tokens": 566,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090209267,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 15,
+      "elapsedMs": 2804,
+      "event": 7,
+      "evidenceTimesMs": [
+        18417
+      ],
+      "frameAtMs": 1798090206447,
+      "frameIds": [
+        3
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 18417,
+      "modelFrameAgeMs": 76,
+      "ocrChars": 19,
+      "sampleAgeMs": 1,
+      "started": 1798090206462,
+      "tokens": 568,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090214413,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 3790,
+      "elapsedMs": 2587,
+      "event": 9,
+      "evidenceTimesMs": [
+        20000
+      ],
+      "frameAtMs": 1798090208035,
+      "frameIds": [
+        4
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 20000,
+      "modelFrameAgeMs": 3849,
+      "ocrChars": 10,
+      "sampleAgeMs": 1,
+      "started": 1798090211825,
+      "tokens": 566,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090220026,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 14,
+      "elapsedMs": 2523,
+      "event": 11,
+      "evidenceTimesMs": [
+        29458
+      ],
+      "frameAtMs": 1798090217489,
+      "frameIds": [
+        5
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 29458,
+      "modelFrameAgeMs": 77,
+      "ocrChars": 10,
+      "sampleAgeMs": 2,
+      "started": 1798090217503,
+      "tokens": 566,
+      "visualDecision": false,
+      "visualProposed": false
+    }
+  ]
+}

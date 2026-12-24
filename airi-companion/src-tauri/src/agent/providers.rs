@@ -33,12 +33,154 @@ impl Evidence {
     }
 }
 
+// Keep misses distinct from a successful unfiltered timeline request.
+pub(crate) fn scoped_memory(memory: &MemoryStore, scope: &Scope, args: &Value) -> Value {
+    let q = args["query"].as_str().unwrap_or_default().trim();
+    let range = scope.range().or_else(|| {
+        let a = args["since_sec"].as_u64();
+        let b = args["until_sec"].as_u64();
+        (a.is_some() || b.is_some()).then(|| {
+            (
+                a.unwrap_or(0).saturating_mul(1000),
+                b.map_or(u64::MAX, |v| v.saturating_mul(1000).saturating_add(999)),
+            )
+        })
+    });
+    let mut result = memory.retrieve("observation", q, range, 7);
+    if result["found"] == false && result.get("error").is_none() && !q.is_empty() && range.is_none()
+    {
+        let speech = memory.retrieve("speech", q, None, 6);
+        if speech["found"] == true || speech.get("error").is_some() {
+            result = speech;
+            result["fallback"] = json!("speech");
+        } else {
+            result["speechStatus"] = speech["status"].clone();
+            if result["status"] == "no_match" {
+                result["hint"] = json!("현재 회차의 관찰 기록에 이 검색어와 일치한 항목이 없다. 필요한 경우 query를 생략해 시간을 기준으로 찾는다.");
+            }
+        }
+    }
+    result
+}
+
+fn requested_range(scope: &Scope, args: &Value) -> Option<(u64, u64)> {
+    scope.range().or_else(|| {
+        let a = args["since_sec"].as_u64();
+        let b = args["until_sec"].as_u64();
+        (a.is_some() || b.is_some()).then(|| {
+            (
+                a.unwrap_or(0).saturating_mul(1000),
+                b.map(|x| x.saturating_mul(1000).saturating_add(999))
+                    .unwrap_or(u64::MAX),
+            )
+        })
+    })
+}
+
 impl Sources<'_> {
+    pub fn context(&self) -> Value {
+        let ws = self.ws.status();
+        let active = ws.connected
+            && ws.watchable
+            && !ws.is_ad
+            && format!("video:{}", ws.video_id) == self.scope.media_key;
+        let page = if active
+            && !crate::memory_store::is_sensitive_memory_text("", &self.scope.page.to_string())
+        {
+            self.scope.page.clone()
+        } else {
+            Value::Null
+        };
+        let range = self.visual.stored_range(self.scope, self.cutoff);
+        json!({"found":!page.is_null()||range.is_some(),"page":page,"active":active,
+               "live":self.scope.live,"cursorMs":self.scope.position_ms,"generation":self.scope.generation,
+               "imageRangeMs":range,"imageCoverage":"sparse",
+               "audio":if active {json!({"track":ws.audio_track,"context":ws.audio_context,
+                  "pcmReceived":ws.pcm_packets,"queueDrops":ws.pcm_dropped,"asrErrors":ws.asr_failures,
+                  "asrActive":ws.asr_active,"asrLines":ws.asr_lines,"counterScope":"bridge"})}else{Value::Null},
+               "seekRequiresApproval":active&&!self.scope.live,
+               "evidence":[{"id":"page","kind":"metadata","atMs":self.scope.position_ms}]})
+    }
+
+    // A failed lexical search remains a miss. Offer independently tagged
+    // time samples rather than silently replacing it with a successful search.
+    pub fn candidates(&self, p: Provider, args: &Value) -> Vec<Value> {
+        let range = requested_range(self.scope, args);
+        let mut out = Vec::new();
+        for kind in ["speech", "observation"] {
+            if p == Provider::Transcript && kind != "speech" {
+                continue;
+            }
+            let rows = self.memory.retrieve(kind, "", range, 5);
+            for v in rows["evidence"].as_array().into_iter().flatten() {
+                let mut row = v.clone();
+                row["match"] = json!("time_sample_only");
+                out.push(row)
+            }
+        }
+        out
+    }
+
     pub async fn run(&self, op: Provider, args: &Value) -> Evidence {
         let mut out = Evidence::default();
         let q = args["query"].as_str().unwrap_or_default();
+        let range = requested_range(self.scope, args);
         out.data = match op {
-            Provider::Conversation => self.journal.past_chat(&self.scope.session, q, self.cutoff),
+            Provider::Context => self.context(),
+            Provider::Timeline | Provider::Entity => {
+                self.memory
+                    .explore(q, range, args["before"].as_u64(), op == Provider::Entity)
+            }
+            Provider::Segment | Provider::Compare => {
+                let end = self.scope.position_ms.unwrap_or_default();
+                let interval = range.unwrap_or((end.saturating_sub(30000), end));
+                let interval = (interval.0, interval.1.min(end));
+                let frames = self
+                    .visual
+                    .segment_frames(self.scope, interval, self.cutoff, 3);
+                let mut refs = Vec::new();
+                for f in &frames {
+                    out.frame(f);
+                    refs.push(json!({"id":format!("frame-{}",f.id),"kind":"frame","atMs":f.media_position_ms}));
+                }
+                let mut result = json!({"rangeMs":interval,"found":!refs.is_empty(),"frames":refs.len(),
+                    "evidence":refs,"status":if frames.len()>=2{"ok"}else if frames.is_empty(){"image_unavailable"}else{"partial"}});
+                if op == Provider::Segment {
+                    let raw = self.memory.window_evidence(interval);
+                    for source in ["speech", "screenSummaries"] {
+                        if let Some(v) = raw[source]["evidence"].as_array() {
+                            result["evidence"]
+                                .as_array_mut()
+                                .unwrap()
+                                .extend(v.iter().cloned());
+                        }
+                    }
+                    result["found"] = json!(!result["evidence"].as_array().unwrap().is_empty());
+                    if result["found"] == true && frames.is_empty() {
+                        result["status"] = json!("partial")
+                    }
+                }
+                if op == Provider::Compare && frames.len() < 2 {
+                    result["found"] = json!(false);
+                }
+                if frames.is_empty()
+                    && !self.scope.live
+                    && self.ws.status().connected
+                    && interval.0 <= interval.1
+                {
+                    result["reviewAtMs"] = json!(interval.0 + (interval.1 - interval.0) / 2);
+                }
+                result
+            }
+            Provider::Conversation => self.journal.past_chat(
+                &self.scope.session,
+                q,
+                self.scope
+                    .asked_at_ms
+                    .unwrap_or(self.cutoff)
+                    .min(self.cutoff)
+                    .saturating_sub(1),
+            ),
             Provider::Notes => {
                 let notes = self.journal.notes(q);
                 json!({"found":!notes.is_empty(),"approved":notes})
@@ -48,14 +190,21 @@ impl Sources<'_> {
                     current_image(self.scope, self.ws, self.visual, self.cutoff).await
                 {
                     out.frame(&frame);
+                    if let Some(region) = args["region"].as_str().filter(|s| *s != "full") {
+                        if let Some(detail) = ocr::crop(&frame, region).await {
+                            out.images
+                                .push((format!("원본 #{}의 {region} 확대", frame.id), detail))
+                        }
+                    }
                     let ocr = ocr::read(&frame).await;
-                    json!({"found":!out.images.is_empty(),"frame_id":frame.id,"time_ms":frame.media_position_ms,"captured_at":frame.at_ms,"ocr_candidates":ocr})
+                    json!({"found":!out.images.is_empty(),"frame_id":frame.id,"time_ms":frame.media_position_ms,"captured_at":frame.at_ms,"ocr_candidates":ocr,"evidence":[{"id":format!("frame-{}",frame.id),"kind":"frame","atMs":frame.media_position_ms}]})
                 } else {
-                    json!({"error":"요청한 현재 화면을 받지 못했습니다. 연결과 공유 상태를 확인하세요."})
+                    json!({"error":"요청한 현재 화면을 받지 못했습니다.","status":self.ws.status().last_frame_error.unwrap_or_else(||"unavailable".into())})
                 }
             }
             Provider::Past => {
                 let sec = args["timestamp_sec"].as_u64().unwrap_or_default();
+                let mut refs = Vec::new();
                 let frames =
                     self.visual
                         .frames_at_question(sec, 2, self.cutoff, self.scope.position_ms);
@@ -73,6 +222,7 @@ impl Sources<'_> {
                             continue;
                         }
                         out.frame(&item.frame);
+                        refs.push(json!({"id":format!("frame-{}",item.frame.id),"kind":"frame","atMs":item.frame.media_position_ms}));
                         if let Some(text) = ocr::read(&item.frame).await {
                             if let Some((label, _)) = out.images.last_mut() {
                                 label.push_str(&format!(" [OCR 참고 · 오류 가능] {text}"));
@@ -81,35 +231,14 @@ impl Sources<'_> {
                     }
                 }
                 if out.images.is_empty() {
-                    json!({"error":"해당 시점에 보관된 프레임이 없습니다. 이번 영상의 자막이나 관찰 기록을 확인하세요."})
+                    json!({"found":false,"status":"image_unavailable","storedRangeMs":self.visual.stored_range(self.scope,self.cutoff),
+                        "reviewAtMs":(!self.scope.live && self.ws.status().connected && self.scope.position_ms.is_some_and(|p|sec*1000<=p)).then_some(sec*1000)})
                 } else {
-                    json!({"seconds":sec,"frames":out.images.len()})
+                    json!({"found":true,"seconds":sec,"frames":out.images.len(),"evidence":refs})
                 }
             }
             Provider::Memory if self.scope.episode.starts_with("run-") => {
-                let range = self.scope.range().or_else(|| {
-                    let a = args["since_sec"].as_u64();
-                    let b = args["until_sec"].as_u64();
-                    (a.is_some() || b.is_some()).then(|| {
-                        (
-                            a.unwrap_or(0).saturating_mul(1000),
-                            b.map_or(u64::MAX, |v| v.saturating_mul(1000).saturating_add(999)),
-                        )
-                    })
-                });
-                let mut result = self.memory.retrieve("observation", q, range, 7);
-                if result["found"] == false && !q.is_empty() && range.is_none() {
-                    let speech = self.memory.retrieve("speech", q, range, 6);
-                    if speech["found"] == true {
-                        result = speech;
-                        result["fallback"] = json!("speech")
-                    }
-                }
-                if result["found"] == false && range.is_none() {
-                    result = self.memory.retrieve("observation", "", None, 6);
-                    result["fallback"] = json!("no lexical match; sampled timeline")
-                }
-                result
+                scoped_memory(&self.memory, self.scope, args)
             }
             Provider::Memory => self.memory.query_memory(
                 q,
@@ -119,10 +248,9 @@ impl Sources<'_> {
                 Some(5),
             ),
             Provider::Transcript if self.scope.episode.starts_with("run-") => {
-                let mut result = self.memory.retrieve("speech", q, self.scope.range(), 10);
-                if result["found"] == false && self.scope.range().is_none() && !q.is_empty() {
-                    result["relatedSummariesOnly"] =
-                        self.memory.retrieve("observation", q, None, 4);
+                let mut result = self.memory.retrieve("speech", q, range, 12);
+                if result["found"] == false {
+                    result["hint"]=json!("전사 검색 결과가 없다. 화면 요약을 발화로 인용하지 말고 필요하면 구간 또는 원문 조건을 바꾼다.");
                 }
                 result
             }
@@ -202,5 +330,78 @@ impl Sources<'_> {
             }
         };
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_executes_valid_calls_and_a_miss_is_not_a_timeline_match() {
+        let root = std::env::temp_dir().join(format!(
+            "airi-scoped-host-{}-{}",
+            std::process::id(),
+            current_unix_ms()
+        ));
+        let store = MemoryStore::new(root);
+        store.activate("check").unwrap();
+        let scope = Scope {
+            session: "check".into(),
+            media_key: "video:a".into(),
+            episode: "run-selected".into(),
+            generation: 1,
+            position_ms: Some(10000),
+            ..Default::default()
+        };
+        for (i, (kind, body)) in [
+            ("observation", "검은 화면 아래 시계가 표시된다"),
+            ("asr", "온도 17도"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let record=serde_json::from_value(json!({"eventId":format!("e{i}"),"sessionId":"check",
+              "appOrUrl":scope.storage_key(),"source":"media","playbackGen":1,"mediaPositionMs":2000+i*1000,
+              "observedAtMs":current_unix_ms(),"eventType":kind,"summary":body})).unwrap();
+            assert!(store.append_event(record));
+        }
+        let view = store.read_view(&scope);
+        let runtime = Runtime::default();
+        let mut job = runtime.dialogue(&scope, true, false, false).unwrap();
+        let prefix = scoped_memory(&view, &scope, &json!({"query":"시계 변화"}));
+        assert_eq!(prefix["evidence"][0]["id"], "e0");
+        let q = json!({"query":"물고기"});
+        assert_eq!(
+            job.begin("query_memory", q.clone()).unwrap(),
+            Provider::Memory
+        );
+        let miss = scoped_memory(&view, &scope, &q);
+        assert_eq!(miss["found"], false);
+        assert_eq!(miss["status"], "no_match");
+        assert!(miss["hint"].is_string());
+        assert_eq!(miss["evidence"], json!([]));
+        job.finish(miss).unwrap();
+        assert!(job.begin("query_memory", q).is_err());
+        assert!(job.begin("not_registered", json!({})).is_err());
+        let mut valid = runtime.dialogue(&scope, true, false, false).unwrap();
+        assert_eq!(
+            valid
+                .begin("search_transcript", json!({"query":"온도"}))
+                .unwrap(),
+            Provider::Transcript
+        );
+        let speech = view.retrieve("speech", "온도", None, 10);
+        assert_eq!(speech["evidence"][0]["id"], "e1");
+        valid.finish(speech).unwrap();
+        valid.answer("온도 17도").unwrap();
+        assert_eq!(
+            scoped_memory(&view, &scope, &json!({}))["evidence"][0]["id"],
+            "e0"
+        );
+        assert_eq!(
+            scoped_memory(&view, &scope, &json!({"query":"온도"}))["fallback"],
+            "speech"
+        );
     }
 }

@@ -15,6 +15,7 @@ from pathlib import Path
 ap = argparse.ArgumentParser()
 ap.add_argument('--since',type=int,required=True)
 ap.add_argument('--out',type=Path,required=True)
+ap.add_argument('--run',help='Only export this run ID, e.g. when reconnects fragment a watch')
 ap.add_argument('--tail',type=int,default=1)
 ap.add_argument('--questions',type=int,default=1)
 args = ap.parse_args()
@@ -51,7 +52,7 @@ if library.exists():
     with sqlite3.connect(library.as_uri()+'?mode=ro',uri=True) as db:
         study_history=[dict(role=r,content=t,run=k,at=at) for r,t,k,at in db.execute(
             "select role,body,run,at from messages where origin='study' and at>=? order by seq",(args.since,))]
-dbs=[p for p in (base/'memory').glob('*.sqlite3') if p.stat().st_mtime*1000>=args.since]
+dbs=[p for p in (base/'memory').glob('*.sqlite3') if p.stat().st_mtime*1000>=args.since or p.with_name(p.name+'-wal').exists()]
 events=[]
 for path in dbs:
     with sqlite3.connect(path.as_uri()+'?mode=ro',uri=True) as db:
@@ -66,12 +67,13 @@ for row in metrics:
         if d.get('stage')=='ready':current=None
         if d.get('stage')=='watch':current=d['key']
         if d.get('key') and d['key']!=current: continue
-    if current:groups.setdefault(current,[]).append(row)
+    if current and (not row.get('run') or current.endswith('@'+row['run'])):groups.setdefault(current,[]).append(row)
 
 for key,group in groups.items():
     mode,vid=key.split('-',1)
     if not all(c.isalnum() or c in '-_@' for c in key): continue
     vid,_,run=vid.partition('@')
+    if args.run and args.run!=run: continue
     media_key='video:'+vid+('#'+run if run else '')
     messages=[m for m in study_history if m['run']==run] if run else history
     report=args.out/(key+'.json')
@@ -87,7 +89,7 @@ for key,group in groups.items():
     # the final question may finish later and is reported independently.
     end=beats[-1]['at']
     obs=[e for e in events if e.get('appOrUrl')==media_key and e['eventType']=='observation'
-         and e['observedAtMs']>=beats[0]['at']-1500 and e.get('interpretedAtMs',0)<=end]
+         and (e.get('interpretedAtMs',0)>=beats[0]['at'] if run else e['observedAtMs']>=beats[0]['at']-1500) and e.get('interpretedAtMs',0)<=end]
     speech=[e for e in events if e.get('appOrUrl')==media_key and e['eventType'] in {'asr','caption'} and beats[0]['at']-1500<=e['observedAtMs']<=end]
     req=[r for r in group if r.get('kind')=='frame_request']
     rows=[r for r in group if r.get('lane')==1 and r.get('event') and r['at']<=end]
@@ -107,6 +109,23 @@ for key,group in groups.items():
     s['speech']=dict(Counter(e['eventType'] for e in speech))
     s['tools']=dict(Counter(t for q in qa for t in q['tools']))
     s['questions']=len(qa)
+    s['firstMs']=dist([x['firstMs'] for x in qa if x.get('firstMs') is not None])
+    s['domFirstMs']=dist([x['domFirstMs'] for x in qa if x.get('domFirstMs') is not None])
+    s['passes']=sum(x['passes'] for x in qa if x.get('passes')) or None
+    for q in qa:
+        entry=next((r for r in reversed(group) if r.get('lane')==0 and r.get('readSeq')==q.get('readSeq') and 0<=q['at']-r['at']<2500),None)
+        if entry:q['completeMs']=entry['elapsedMs']
+    s['completeMs']=dist([q['completeMs']for q in qa if 'completeMs' in q])
+    s['captureAgeMs']=dist([x['captureAgeMs'] for x in rows if x.get('captureAgeMs') is not None])
+    s['modelFrameAgeMs']=dist([x['modelFrameAgeMs'] for x in rows if x.get('modelFrameAgeMs') is not None])
+    for metric in ('binaryFrames','frameBytes','sceneSamples','asrLines','captionLines','chatLines'):
+        if all(isinstance(b.get(metric),int) for b in beats):
+            s[metric+'Delta']=beats[-1][metric]-beats[0][metric]
+    s['sceneObservations']=sum(r.get('input')=='scene' for r in rows)
+    s['pairedObservations']=sum(len(r.get('frameIds',[]))==2 for r in rows)
+    s['imageInputs']=sum(len(r.get('frameIds',[])) for r in rows)
+    s['observerCalls']=sum(x['calls'] for x in rows)
+    s['gateDecisions']=sum(bool(x.get('visualDecision')) for x in rows)
     s['wallMs']=end-beats[0]['at']
     s['ocrPositive']=sum(bool(r.get('ocrChars')) for r in rows)
     s['unmatchedInDb']=sum(max(n,0) for n in remaining.values())
@@ -119,9 +138,9 @@ for key,group in groups.items():
             w.writeheader()
             w.writerows(records)
     export('observations',[dict(r,dbMatch=flag) for r,flag in zip(rows,flags)],
-           'at started event input mediaPosMs frameIds visualProposed frameRequested frameReturned ocrChars calls elapsedMs tokens cached dbMatch')
-    export('beats',beats,'at elapsedMs positionMs frames captions')
-    export('questions',qa,'at elapsedMs minute failed firstMs frames tools readSeq protocolRetry plan results')
+           'at started event input mediaPosMs frameIds evidenceTimesMs visualDecision visualProposed frameRequested frameReturned fusedSummary sampleAgeMs captureAgeMs frameAtMs modelFrameAgeMs ocrChars calls elapsedMs tokens cached dbMatch')
+    export('beats',beats,'at elapsedMs positionMs frames captions captionLines asrLines chatLines binaryFrames frameBytes sceneSamples connectionSeq lastFrameInput bridgeVersion audioTrack audioContext pcmPackets pcmDropped asrFailures')
+    export('questions',qa,'at elapsedMs minute failed firstMs domFirstMs completeMs passes frames tools readSeq protocolRetry plan results verification reviewed')
     export('speech',speech,'observedAtMs mediaPositionMs eventType status playbackGen')
     print(json.dumps(s))
     if args.questions:

@@ -1,0 +1,165 @@
+{
+  "elapsed": 902105,
+  "frames": [
+    0,
+    648
+  ],
+  "captions": [
+    0,
+    6
+  ],
+  "beats": 31,
+  "obs": 215,
+  "db": 215,
+  "matched": 215,
+  "with_image": 215,
+  "distinct": 215,
+  "backwards": 0,
+  "gapsMs": {
+    "n": 214,
+    "p50": 4132.5,
+    "p95": 6010,
+    "max": 22394
+  },
+  "latencyMs": {
+    "n": 215,
+    "p50": 2685,
+    "p95": 3283,
+    "max": 5379
+  },
+  "proposed": 0,
+  "requests": 0,
+  "returns": 0,
+  "finished": false,
+  "receivedDelta": 648,
+  "speech": {
+    "caption": 3
+  },
+  "tools": {},
+  "questions": 3,
+  "firstMs": {
+    "n": 3,
+    "p50": 4368,
+    "p95": 4523,
+    "max": 4523
+  },
+  "domFirstMs": {
+    "n": 3,
+    "p50": 4377,
+    "p95": 4529,
+    "max": 4529
+  },
+  "passes": 3,
+  "completeMs": {
+    "n": 3,
+    "p50": 4523,
+    "p95": 5379,
+    "max": 5379
+  },
+  "captureAgeMs": {
+    "n": 215,
+    "p50": 404,
+    "p95": 3245,
+    "max": 4045
+  },
+  "modelFrameAgeMs": {
+    "n": 215,
+    "p50": 502,
+    "p95": 3262,
+    "max": 4067
+  },
+  "binaryFramesDelta": 648,
+  "frameBytesDelta": 32504198,
+  "sceneSamplesDelta": 0,
+  "asrLinesDelta": 0,
+  "captionLinesDelta": 3,
+  "chatLinesDelta": 3,
+  "sceneObservations": 0,
+  "pairedObservations": 0,
+  "imageInputs": 215,
+  "observerCalls": 215,
+  "gateDecisions": 0,
+  "wallMs": 941974,
+  "ocrPositive": 114,
+  "unmatchedInDb": 0,
+  "uniqueText": 158,
+  "sourceCounts": {
+    "live": 215
+  },
+  "wallSec": 941.974,
+  "observerSeconds": 569.416,
+  "promptTokens": 141728,
+  "cached": 59129,
+  "observerAgeAtCompletionMs": {
+    "count": 215,
+    "median": 3129,
+    "p95": 6007,
+    "maximum": 7676
+  },
+  "ageAtCompletionOver8s": 0,
+  "dialogueAll": {
+    "turns": 8,
+    "calls": 12,
+    "tokens": 20993,
+    "elapsed": {
+      "count": 8,
+      "median": 4581.5,
+      "p95": 10587,
+      "maximum": 10587
+    },
+    "domFirstMs": {
+      "count": 8,
+      "median": 4151.5,
+      "p95": 5304,
+      "maximum": 5304
+    },
+    "tools": {
+      "zoom_current_frame": 1,
+      "search_transcript": 1,
+      "inspect_past_frames": 1,
+      "query_memory": 1
+    }
+  },
+  "resources": {
+    "gpuMiB": {
+      "count": 180,
+      "median": 4968.0,
+      "p95": 4968.0,
+      "maximum": 4968.0
+    },
+    "gpuBusy": {
+      "count": 180,
+      "median": 54.0,
+      "p95": 98.0,
+      "maximum": 100.0
+    },
+    "gpuPowerW": {
+      "count": 180,
+      "median": 25.87,
+      "p95": 72.68,
+      "maximum": 78.06
+    },
+    "airiMiB": {
+      "count": 180,
+      "median": 58.0,
+      "p95": 64.0,
+      "maximum": 69.0
+    },
+    "llamaMiB": {
+      "count": 180,
+      "median": 1650.0,
+      "p95": 1680.0,
+      "maximum": 1779.0
+    },
+    "systemFreeMiB": {
+      "count": 180,
+      "median": 753.5,
+      "p95": 1095.0,
+      "maximum": 1510.0
+    },
+    "airiCpuS": 50.7,
+    "llamaCpuS": 521.64,
+    "durationSec": 908.7,
+    "coverage": 0.965
+  }
+}

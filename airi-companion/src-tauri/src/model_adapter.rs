@@ -278,7 +278,7 @@ pub fn build_system_prompt_with_persona(
 
 /// Single source for model exposure, registry validation, catalog and typed dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Provider { Past, Zoom, Transcript, Web, Window, Propose, Memory, Catalog, Conversation, Notes }
+pub enum Provider { Timeline, Entity, Context, Segment, Compare, Past, Zoom, Transcript, Web, Window, Propose, Memory, Catalog, Conversation, Notes }
 
 pub struct NativeFunction {
     pub provider: Provider,
@@ -288,8 +288,23 @@ pub struct NativeFunction {
     pub schema: Value,
 }
 
+fn media_read(provider:Provider, name:&str, description:&str, fields:Value, media:bool)->NativeFunction {
+    NativeFunction{provider,category:"media",permission:"read_only",available:media,
+        schema:json!({"type":"function","function":{"name":name,"description":description,
+            "parameters":{"type":"object","properties":fields,"required":[],"additionalProperties":false}}})}
+}
+
 pub fn native_functions(media: bool, desktop: bool) -> Vec<NativeFunction> {
+    let span=json!({"since_sec":{"type":"integer"},"until_sec":{"type":"integer"}});
+    let mut timeline=span.clone();
+    timeline["query"]=json!({"type":"string"});
+    timeline["before"]=json!({"type":"integer","description":"이전 결과의 nextBefore 커서"});
     vec![
+        media_read(Provider::Context,"get_media_context","현재 페이지, 제목·챕터·재생·자막·수집 상태 및 재확인 가능 범위를 확인한다.",json!({}),media),
+        media_read(Provider::Timeline,"get_event_timeline","시청 중 기록한 사건을 시간순으로 탐색한다. 단어로 사건과 이웃을 찾거나 빈 조건으로 최근 사건을 조회한다.",timeline.clone(),media),
+        media_read(Provider::Entity,"get_entity_history","화면 대상별 속성 변화와 원본 ID를 찾는다. query에 대상 또는 속성을 지정할 수 있다.",timeline.clone(),media),
+        media_read(Provider::Compare,"compare_frames","시청 중 보관된 첫·중간·마지막 이미지를 시간순으로 비교한다. 두 시각을 초로 지정할 수 있다.",span.clone(),media),
+        media_read(Provider::Segment,"reinspect_segment","과거 구간의 관찰·자막·보관된 원본을 함께 재확인한다. 재생 위치 이동은 별도로 승인해야 한다.",span.clone(),media),
         NativeFunction {provider:Provider::Conversation,category:"memory",permission:"read_only",available:true,schema:json!({"type":"function","function":{"name":"search_conversation","description":"현재 대화에서 사용자나 AIRI가 이전에 말한 내용을 조회. 방송 발화와 구별한다.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":[]}}})},
         NativeFunction {provider:Provider::Notes,category:"memory",permission:"read_only",available:true,schema:json!({"type":"function","function":{"name":"recall_memory","description":"대화 간에 유지하기로 사용자가 승인한 장기 메모를 읽는다.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":[]}}})},
         NativeFunction { provider:Provider::Past, category:"media", permission:"read_only", available:media, schema:json!({
@@ -302,7 +317,7 @@ pub fn native_functions(media: bool, desktop: bool) -> Vec<NativeFunction> {
                     "properties": {
                         "timestamp_sec": {
                             "type": "integer",
-                            "description": "확인할 영상 시점(초). 예: 00:50이면 50, 02:35이면 155."
+                            "description": "확인할 재생 시점(초). 예: 00:50이면 50, 02:35이면 155."
                         }
                     },
                     "required": ["timestamp_sec"]
@@ -312,11 +327,11 @@ pub fn native_functions(media: bool, desktop: bool) -> Vec<NativeFunction> {
         NativeFunction { provider:Provider::Zoom, category:"media", permission:"read_only", available:media, schema:json!({
             "type": "function",
             "function": {
-                "name": "zoom_current_frame",
+                  "name": "zoom_current_frame",
                 "description": "현재 공유한 화면 전체를 한 장 열어 직접 판독한다. 별도 영역 지정 없이 확대·시각 정보·화면 글자를 확인할 수 있다.",
                 "parameters": {
                     "type": "object",
-                    "properties": {},
+                    "properties": {"region":{"type":"string","enum":["full","top","bottom","left","right","center"]}},
                     "required": []
                 }
             }
@@ -331,8 +346,10 @@ pub fn native_functions(media: bool, desktop: bool) -> Vec<NativeFunction> {
                     "properties": {
                         "query": {
                             "type": "string",
-                            "description": "검색할 핵심 키워드 또는 주제"
-                        }
+                            "description": "원문에 등장한 단어. 특정 구간의 전사는 생략 가능"
+                        },
+                        "since_sec":{"type":"integer"},
+                        "until_sec":{"type":"integer"}
                     },
                     "required": []
                 }
@@ -448,7 +465,9 @@ pub fn native_functions(media: bool, desktop: bool) -> Vec<NativeFunction> {
 
 #[cfg(test)]
 pub fn build_agent_tools_schema(media: bool, desktop: bool) -> Vec<Value> {
-    native_functions(media,desktop).into_iter().filter(|f|f.available).map(|f|f.schema).collect()
+    // The old test-only v2 executor does not implement the episode tools.
+    native_functions(media,desktop).into_iter().filter(|f|f.available &&
+        !matches!(f.provider, Provider::Timeline|Provider::Entity|Provider::Segment|Provider::Compare|Provider::Context)).map(|f|f.schema).collect()
 }
 
 pub fn describe_tool_catalog(category: &str, media: bool, desktop: bool) -> Value {

@@ -1,0 +1,9 @@
+﻿offsetMs,origin,minute,readSeq,passes,passMs,images,tokens,cached,firstMs,domFirstMs,elapsedMs,uiMs,protocolRetry,tools,toolStates,evidenceCounts
+62979,study,1,34,1,[4363],0,1496,0,4368,4377,4368,4377,False,[],[],[]
+157888,chat,,98,2,"[673, 3092]",1,3354,985,1726,1760,3868,3903,False,['zoom_current_frame'],['returned'],[1]
+247019,chat,,142,2,"[865, 3049]",0,3746,985,3920,3926,3920,3926,False,['search_transcript'],['empty'],[0]
+377995,study,6,202,1,[5377],0,1995,985,2046,2067,5379,5401,False,[],[],[]
+405551,chat,,215,2,"[2843, 5580]",2,2943,0,5300,5304,8618,8630,False,['inspect_past_frames'],['returned'],[0]
+481108,chat,,256,2,"[1781, 8803]",0,3203,1522,3585,3589,10587,10593,False,['query_memory'],['returned'],[7]
+577640,chat,,303,1,[4638],0,2160,0,4640,4659,4640,4659,False,[],[],[]
+761974,study,12,369,1,[4521],0,2096,985,4523,4529,4523,4529,False,[],[],[]

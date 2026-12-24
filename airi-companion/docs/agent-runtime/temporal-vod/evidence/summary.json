@@ -1,0 +1,291 @@
+[
+  {
+    "case": "adaptive",
+    "positionMs": 41172,
+    "captions": 0,
+    "frames": 5,
+    "bytes": 87468,
+    "observations": 5,
+    "covered": 5,
+    "states": 5,
+    "delayMs": [
+      42,
+      458,
+      417,
+      0,
+      458
+    ],
+    "imageInputs": 5,
+    "observerCalls": 5,
+    "observerPromptTokens": 2832,
+    "observerTotalMs": 13839,
+    "processingTimePerPlaybackSecond": 0.336,
+    "observationP50Ms": 2588,
+    "frameAgeAtSubmitP50Ms": 77,
+    "frameAgeAtSubmitMaxMs": 3849,
+    "answerMs": 5161,
+    "tools": [
+      "query_memory"
+    ],
+    "receipts": [
+      {
+        "tool": "query_memory",
+        "found": true,
+        "args": {},
+        "times": [
+          "00:00",
+          "00:09",
+          "00:18",
+          "00:20",
+          "00:29"
+        ]
+      }
+    ]
+  },
+  {
+    "case": "control",
+    "positionMs": 41169,
+    "captions": 0,
+    "frames": 0,
+    "bytes": 0,
+    "observations": 1,
+    "covered": 0,
+    "states": 5,
+    "delayMs": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "imageInputs": 0,
+    "observerCalls": 1,
+    "observerPromptTokens": 385,
+    "observerTotalMs": 2923,
+    "processingTimePerPlaybackSecond": 0.071,
+    "observationP50Ms": 2923,
+    "frameAgeAtSubmitP50Ms": null,
+    "frameAgeAtSubmitMaxMs": null,
+    "answerMs": 3655,
+    "tools": [
+      "query_memory"
+    ],
+    "receipts": [
+      {
+        "tool": "query_memory",
+        "found": false,
+        "args": {
+          "query": "양쪽 점수 변화 및 중간 문구"
+        },
+        "times": []
+      }
+    ]
+  },
+  {
+    "case": "final",
+    "positionMs": 41164,
+    "captions": 0,
+    "frames": 5,
+    "bytes": 87463,
+    "observations": 5,
+    "covered": 5,
+    "states": 5,
+    "delayMs": [
+      42,
+      458,
+      333,
+      417,
+      375
+    ],
+    "imageInputs": 5,
+    "observerCalls": 5,
+    "observerPromptTokens": 2832,
+    "observerTotalMs": 13301,
+    "processingTimePerPlaybackSecond": 0.323,
+    "observationP50Ms": 2534,
+    "frameAgeAtSubmitP50Ms": 86,
+    "frameAgeAtSubmitMaxMs": 2029,
+    "answerMs": 4148,
+    "tools": [
+      "query_memory"
+    ],
+    "receipts": [
+      {
+        "tool": "query_memory",
+        "found": true,
+        "args": {},
+        "times": [
+          "00:00",
+          "00:09",
+          "00:18",
+          "00:20",
+          "00:29"
+        ]
+      }
+    ]
+  },
+  {
+    "case": "holdout",
+    "positionMs": 41167,
+    "captions": 0,
+    "frames": 5,
+    "bytes": 85630,
+    "observations": 5,
+    "covered": 5,
+    "states": 5,
+    "delayMs": [
+      42,
+      42,
+      42,
+      83,
+      42
+    ],
+    "imageInputs": 5,
+    "observerCalls": 5,
+    "observerPromptTokens": 2833,
+    "observerTotalMs": 13316,
+    "processingTimePerPlaybackSecond": 0.323,
+    "observationP50Ms": 2553,
+    "frameAgeAtSubmitP50Ms": 89,
+    "frameAgeAtSubmitMaxMs": 2670,
+    "answerMs": 3840,
+    "tools": [
+      "query_memory"
+    ],
+    "receipts": [
+      {
+        "tool": "query_memory",
+        "found": true,
+        "args": {},
+        "times": [
+          "00:00",
+          "00:11",
+          "00:21",
+          "00:22",
+          "00:32"
+        ]
+      }
+    ]
+  },
+  {
+    "case": "paired",
+    "positionMs": 41170,
+    "captions": 0,
+    "frames": 5,
+    "bytes": 87463,
+    "observations": 5,
+    "covered": 5,
+    "states": 5,
+    "delayMs": [
+      42,
+      417,
+      333,
+      458,
+      375
+    ],
+    "imageInputs": 9,
+    "observerCalls": 5,
+    "observerPromptTokens": 4098,
+    "observerTotalMs": 21256,
+    "processingTimePerPlaybackSecond": 0.516,
+    "observationP50Ms": 4018,
+    "frameAgeAtSubmitP50Ms": 75,
+    "frameAgeAtSubmitMaxMs": 3378,
+    "answerMs": 4759,
+    "tools": [
+      "query_memory"
+    ],
+    "receipts": [
+      {
+        "tool": "query_memory",
+        "found": false,
+        "args": {
+          "query": "점수 변화 및 문구"
+        },
+        "times": []
+      }
+    ]
+  },
+  {
+    "case": "shapes",
+    "positionMs": 41168,
+    "captions": 0,
+    "frames": 4,
+    "bytes": 21860,
+    "observations": 4,
+    "covered": 4,
+    "states": 4,
+    "delayMs": [
+      42,
+      458,
+      375,
+      292
+    ],
+    "imageInputs": 4,
+    "observerCalls": 4,
+    "observerPromptTokens": 2468,
+    "observerTotalMs": 6582,
+    "processingTimePerPlaybackSecond": 0.16,
+    "observationP50Ms": 1424.0,
+    "frameAgeAtSubmitP50Ms": 25.0,
+    "frameAgeAtSubmitMaxMs": 151,
+    "answerMs": 3344,
+    "tools": [
+      "query_memory"
+    ],
+    "receipts": [
+      {
+        "tool": "query_memory",
+        "found": true,
+        "args": {},
+        "times": [
+          "00:00",
+          "00:09",
+          "00:18",
+          "00:27"
+        ]
+      }
+    ]
+  },
+  {
+    "case": "shapes-first",
+    "positionMs": 41165,
+    "captions": 0,
+    "frames": 4,
+    "bytes": 21752,
+    "observations": 4,
+    "covered": 4,
+    "states": 4,
+    "delayMs": [
+      42,
+      0,
+      500,
+      417
+    ],
+    "imageInputs": 4,
+    "observerCalls": 4,
+    "observerPromptTokens": 2180,
+    "observerTotalMs": 6635,
+    "processingTimePerPlaybackSecond": 0.161,
+    "observationP50Ms": 1570.0,
+    "frameAgeAtSubmitP50Ms": 33.5,
+    "frameAgeAtSubmitMaxMs": 152,
+    "answerMs": 3954,
+    "tools": [
+      "query_memory"
+    ],
+    "receipts": [
+      {
+        "tool": "query_memory",
+        "found": true,
+        "args": {},
+        "times": [
+          "00:00",
+          "00:09",
+          "00:18",
+          "00:27"
+        ]
+      }
+    ]
+  }
+]

@@ -9,6 +9,7 @@
 //! - Non-blocking `spawn_blocking` background writes with serialized disk mutex separate from fast RAM reads
 //! - In-memory Korean 2-gram + normalized token inverted scoring for `< 5ms` `query_memory` tool calls
 
+mod archive;
 use crate::desktop_observer::is_sensitive_privacy_context;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -201,10 +202,25 @@ struct MemoryInner {
     restored_from_disk: bool,
 }
 
+type CachedDb = Mutex<Option<(PathBuf,rusqlite::Connection)>>;
+// Re-opened stores in the same process must release the same Windows file handle on deletion.
+fn connections(dir:&Path)->Arc<CachedDb>{
+    use std::sync::{LazyLock, Weak};
+    static POOL:LazyLock<Mutex<HashMap<PathBuf,Weak<CachedDb>>>>=LazyLock::new(Default::default);
+    let mut pool=POOL.lock().unwrap();
+    pool.retain(|_,v|v.strong_count()!=0);
+    if let Some(shared)=pool.get(dir).and_then(Weak::upgrade){return shared}
+    let shared=Arc::new(CachedDb::new(None));
+    pool.insert(dir.to_owned(),Arc::downgrade(&shared));
+    shared
+}
+
 #[derive(Clone)]
 pub struct MemoryStore {
     inner: Arc<Mutex<MemoryInner>>,
     io_lock: Arc<Mutex<()>>,
+    disk: Arc<CachedDb>,
+    bound: Option<archive::Bound>,
 }
 
 fn sanitize_session_id(raw: &str) -> String {
@@ -388,6 +404,7 @@ impl MemoryStore {
             degraded = true;
             last_error = Some(format!("메모리 폴더 생성 실패 (RAM 전용 모드): {err}"));
         }
+        let disk=connections(&base_dir);
         let store = Self {
             inner: Arc::new(Mutex::new(MemoryInner {
                 base_dir,
@@ -402,6 +419,7 @@ impl MemoryStore {
                 restored_from_disk: false,
             })),
             io_lock: Arc::new(Mutex::new(())),
+            disk,bound:None,
         };
         if !degraded {
             store.prune_expired_sessions();
@@ -552,8 +570,13 @@ impl MemoryStore {
 
     /// The observation lane is the only writer of its event and its state changes.
     /// Store both in one transaction; WebView only receives a projection for display.
-    pub fn record_observation(
-        &self, event: StoredEventRecord, changes: BTreeMap<String,String>, title: String,
+    #[cfg(test)]
+    pub fn record_observation(&self, event:StoredEventRecord, changes:BTreeMap<String,String>, title:String) -> bool {
+        self.record_with_evidence(event,changes,title,Value::Null)
+    }
+
+    pub fn record_with_evidence(
+        &self, event: StoredEventRecord, changes: BTreeMap<String,String>, title: String, mut provenance:Value,
     ) -> bool {
         let sid = sanitize_session_id(&event.session_id);
         if sid!=event.session_id || is_sensitive_memory_text(&event.app_or_url,&event.summary)
@@ -573,6 +596,17 @@ impl MemoryStore {
             let card=&mut inner.state_card;
             if card.session_id!=sid {
                 *card=StateCardSnapshot{session_id:sid.clone(),..Default::default()};
+            }
+            if let Some(attributes)=provenance["attributes"].as_array_mut() {
+                for item in attributes.iter_mut() {
+                    if let Some(prev)=card.entries.iter().find(|prev|prev.namespace=="media"
+                        && card.media_key==event.app_or_url && prev.playback_gen==event.playback_gen
+                        && prev.media_pos_ms<=event.media_position_ms && item["key"]==prev.key) {
+                        item["previous"]=json!(prev.value);
+                        item["previousId"]=json!(prev.event_id);
+                        item["changed"]=json!(item["value"]!=prev.value);
+                    }
+                }
             }
             let rewind=matches!((card.media_pos_ms,event.media_position_ms),(Some(a),Some(b)) if b<a);
             if card.media_key!=event.app_or_url || rewind{
@@ -599,7 +633,11 @@ impl MemoryStore {
             (inner.base_dir.clone(),checkpoint,inner.degraded_ram_only)
         };
         if !degraded {
-            let line=serde_json::to_string(&event).expect("serializable record");
+            let mut stored=json!(event);
+            if !provenance.is_null() && !is_sensitive_memory_text("",&provenance.to_string()) {
+                stored["provenance"]=provenance;
+            }
+            let line=stored.to_string();
             self.persist_locked(&base,&sid,Some(&line),card.as_deref());
         }
         true
@@ -613,14 +651,16 @@ impl MemoryStore {
     fn persist_locked(&self, base:&Path, sid:&str, event:Option<&str>, card:Option<&str>) {
         let path=Self::database_path(base,sid);
         let write=|| -> Result<u64,String> {
-            let mut db=rusqlite::Connection::open(&path).map_err(|e|e.to_string())?;
-            db.busy_timeout(Duration::from_secs(2)).map_err(|e|e.to_string())?;
-            db.execute_batch("CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, body TEXT NOT NULL);
-                              CREATE TABLE IF NOT EXISTS checkpoint(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);")
-                .map_err(|e|e.to_string())?;
+            let mut disk=self.disk.lock().unwrap();
+            let changed=disk.as_ref().is_none_or(|(p,_)|p!=&path);
+            if changed{
+                *disk=Some((path.clone(),archive::open(&path).map_err(|e|e.to_string())?))
+            }
+            let db=&mut disk.as_mut().unwrap().1;
             let tx=db.transaction().map_err(|e|e.to_string())?;
             if let Some(line)=event {
                 tx.execute("INSERT INTO events(body) VALUES(?1)",[line]).map_err(|e|e.to_string())?;
+                archive::index(&tx,tx.last_insert_rowid(),line).map_err(|e|e.to_string())?;
             }
             if let Some(body)=card {
                 tx.execute("INSERT OR REPLACE INTO checkpoint(id,body) VALUES(1,?1)",[body]).map_err(|e|e.to_string())?;
@@ -628,7 +668,9 @@ impl MemoryStore {
             let bytes:u64=tx.query_row("SELECT page_count*page_size FROM pragma_page_count(), pragma_page_size()",[],|row|row.get(0)).map_err(|e|e.to_string())?;
             if bytes>MAX_SESSION_BYTES { return Err("세션 메모리 상한 초과".into()); }
             tx.commit().map_err(|e|e.to_string())?;
-            fs::write(Self::latest_pointer_path(base),sid).map_err(|e|e.to_string())?;
+            if changed || !Self::latest_pointer_path(base).exists(){
+                fs::write(Self::latest_pointer_path(base),sid).map_err(|e|e.to_string())?;
+            }
             Ok(bytes)
         };
         match write(){
@@ -705,11 +747,14 @@ impl MemoryStore {
         if let Ok(body)=serde_json::to_string(card) { self.persist(base,sid,None,Some(&body)); }
     }
 
-    fn load_sqlite(path:&Path)->rusqlite::Result<(Vec<String>,Option<String>)> {
+    fn load_sqlite(&self,path:&Path)->rusqlite::Result<(Vec<String>,Option<String>)> {
         use rusqlite::OptionalExtension;
-        let db=rusqlite::Connection::open_with_flags(path,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let mut stmt=db.prepare("SELECT body FROM events ORDER BY seq")?;
-        let lines=stmt.query_map([],|row|row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut disk=self.disk.lock().unwrap();
+        if disk.as_ref().is_none_or(|(p,_)|p!=path){*disk=Some((path.to_path_buf(),archive::open(path)?))}
+        let db=&disk.as_ref().unwrap().1;
+        let mut stmt=db.prepare("SELECT body FROM (SELECT seq,body FROM events ORDER BY seq DESC LIMIT ?1) ORDER BY seq")?;
+        let keep=if path.file_stem().and_then(|v|v.to_str()).is_some_and(|s|s.starts_with("chat-")){256}else{MAX_RAM_EVENTS};
+        let lines=stmt.query_map([keep],|row|row.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         let card=db.query_row("SELECT body FROM checkpoint WHERE id=1",[],|row|row.get(0)).optional()?;
         Ok((lines,card))
     }
@@ -718,6 +763,15 @@ impl MemoryStore {
     pub fn visible_log(&self)->Vec<StoredEventRecord>{
         let inner=self.inner.lock().unwrap();
         inner.events.iter().rev().take(MAX_RAM_EVENTS).cloned().collect()
+    }
+
+    pub fn log_page(&self,before:i64,run:&str)->Result<Value,String>{
+        let _guard=self.io_lock.lock().unwrap();
+        let leaf={let inner=self.inner.lock().unwrap();Self::database_path(&inner.base_dir,&inner.active_session_id)};
+        if let Some((_,db))=self.disk.lock().unwrap().as_ref().filter(|(p,_)|p==&leaf){
+            return archive::page(db,before,run).map_err(|e|e.to_string())
+        }
+        Ok(json!({"events":self.visible_log().into_iter().filter(|e|run.is_empty()||e.app_or_url==run).take(80).collect::<Vec<_>>(),"runs":[],"next":null}))
     }
 
     pub fn activate(&self,sid:&str)->Result<Option<RestoredSessionPayload>,String>{
@@ -749,7 +803,7 @@ impl MemoryStore {
         let events_p = Self::event_path(&base_dir, &pointer);
         let db_path=Self::database_path(&base_dir,&pointer);
         let (lines,checkpoint)=if db_path.is_file(){
-            Self::load_sqlite(&db_path).unwrap_or_else(|e| {
+            self.load_sqlite(&db_path).unwrap_or_else(|e| {
                 self.mark_degraded(format!("기억 읽기 실패: {e}"));
                 (Vec::new(),None)
             })
@@ -855,7 +909,10 @@ impl MemoryStore {
 
         let observed:Vec<_>=inner.events.iter().filter(|e|e.event_type=="observation" &&
             e.status=="observed" && matches!(e.source.as_str(),"media"|"browser_dom")).collect();
-        let anchors:Vec<_>=if observed.len()>=12{
+        let anchors:Vec<_>=if self.bound.is_some(){
+            self.retrieve("observation","",None,5)["evidence"].as_array().into_iter().flatten().skip(1).take(3)
+              .map(|r|json!({"at":r["at"],"summary":r["text"].as_str().unwrap_or("").chars().take(100).collect::<String>()})).collect()
+        }else if observed.len()>=12{
             let end=observed.last().and_then(|e|e.media_position_ms).unwrap_or(0);
             [1,2,3].into_iter().filter_map(|part|observed.iter()
                 .min_by_key(|e|e.media_position_ms.unwrap_or(0).abs_diff(end*part/4)))
@@ -867,7 +924,27 @@ impl MemoryStore {
 
     /// Immutable search view captured at question admission. No future events or other episodes.
     pub fn read_view(&self, scope:&crate::companion::Scope) -> Self {
-        let mut copy = self.inner.lock().unwrap().clone();
+        let _guard=self.io_lock.lock().unwrap();
+        let bound=if scope.episode.starts_with("run-") && !scope.media_key.is_empty() && scope.generation>0 {
+            let disk=self.disk.lock().unwrap();
+            disk.as_ref().and_then(|(path,db)|{
+                let inner=self.inner.lock().unwrap();
+                if inner.active_session_id!=scope.session || inner.degraded_ram_only ||
+                   path!=&Self::database_path(&inner.base_dir,&scope.session){return None}
+                let seq=db.query_row("SELECT coalesce(max(seq),0) FROM events",[],|r|r.get(0)).ok()?;
+                Some(archive::Bound{key:scope.storage_key(),session:scope.session.clone(),generation:scope.generation,
+                    position:scope.position_ms.unwrap_or(i64::MAX as u64),seq})
+            })
+        }else{None};
+        let mut copy = {
+            let inner=self.inner.lock().unwrap();
+            if bound.is_some(){
+                MemoryInner{events:inner.events.iter().rev().filter(|e|e.event_type=="observation").take(12).cloned().collect::<Vec<_>>().into_iter().rev().collect(),
+                    base_dir:inner.base_dir.clone(),active_session_id:inner.active_session_id.clone(),
+                    state_card:inner.state_card.clone(),degraded_ram_only:false,corrupt_lines_skipped:0,
+                    blocked_privacy_count:0,last_error:None,disk_bytes:inner.disk_bytes,restored_from_disk:inner.restored_from_disk}
+            }else{inner.clone()}
+        };
         let visible=|pos:Option<u64>| !matches!((scope.position_ms,pos),(Some(now),Some(at)) if at>now);
         let key=scope.storage_key();
         let generation=|g:Option<u64>|scope.generation==0 || g==Some(scope.generation);
@@ -882,7 +959,19 @@ impl MemoryStore {
         let same= !key.is_empty() && copy.state_card.media_key==key;
         copy.state_card.tasks.clear();
         copy.state_card.entries.retain(|e|if e.namespace=="media" {same && generation(e.playback_gen) && visible(e.media_pos_ms)} else {e.namespace=="user"});
-        Self {inner:Arc::new(Mutex::new(copy)),io_lock:Arc::new(Mutex::new(()))}
+        Self {inner:Arc::new(Mutex::new(copy)),io_lock:self.io_lock.clone(),disk:self.disk.clone(),bound}
+    }
+
+    pub fn explore(&self, q:&str, range:Option<(u64,u64)>, before:Option<u64>, entities:bool)->Value {
+        if let Some(b)=&self.bound {
+            let disk=self.disk.lock().unwrap();
+            if let Some((_,db))=disk.as_ref().filter(|(p,_)|p.file_stem().and_then(|s|s.to_str())==Some(b.session.as_str())) {
+                return archive::explore(db,b,q,range,before,entities)
+                    .unwrap_or_else(|_|json!({"found":false,"error":"기록 탐색 실패"}))
+            }
+            return json!({"found":false,"status":"session_changed"})
+        }
+        self.retrieve("observation",q,range,8)
     }
 
     pub fn window_evidence(&self,range:(u64,u64))->Value{
@@ -893,6 +982,14 @@ impl MemoryStore {
     // Query a frozen view. A bounded interval is authoritative, with terms
     // used only to rank evidence. Unbounded queries can return no lexical hit.
     pub fn retrieve(&self,kind:&str,q:&str,range:Option<(u64,u64)>,limit:usize)->Value{
+        if let Some(b)=&self.bound{
+            let disk=self.disk.lock().unwrap();
+            if let Some((path,db))=disk.as_ref().filter(|(p,_)|p.file_stem().and_then(|p|p.to_str())==Some(b.session.as_str())){
+                let _=path;
+                return archive::read(db,b,kind,q,range,limit).unwrap_or_else(|_|json!({"found":false,"error":"기억 인덱스 조회 실패"}))
+            }
+            return json!({"found":false,"status":"session_changed"})
+        }
         let inner=self.inner.lock().unwrap();
         let (tokens,bigrams)=extract_tokens_and_bigrams(q);
         let eligible=|e:&&StoredEventRecord|{
@@ -1094,6 +1191,10 @@ impl MemoryStore {
             }
             (inner.base_dir.clone(), tid)
         };
+        {
+            let mut disk=self.disk.lock().unwrap();
+            if disk.as_ref().is_some_and(|(p,_)|p==&Self::database_path(&base_dir,&target_id)){*disk=None;}
+        }
         let ep = Self::event_path(&base_dir, &target_id);
         let sp = Self::state_path(&base_dir, &target_id);
         let lp = Self::latest_pointer_path(&base_dir);

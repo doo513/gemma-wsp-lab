@@ -527,6 +527,18 @@ impl InnerVisualState {
             }
         }
         if self.image_bytes > MAX_VOLATILE_BYTES {
+            // Retain a sparse historical spine plus recent change frames under
+            // the existing RAM ceiling. Consecutive cuts cannot evict all history.
+            let mut buckets=std::collections::BTreeSet::new();
+            let current=self.episode_id.clone();
+            for f in &mut self.frames {
+                if self.image_bytes<=MAX_VOLATILE_BYTES {break}
+                if f.data_url.is_none() || now_ms.saturating_sub(f.at_ms)<45000 { continue }
+                if f.episode_id==current && f.playback_gen==self.playback_gen && f.keyframe &&
+                    buckets.insert(f.media_position_ms.unwrap_or(f.at_ms)/5000) { continue }
+                self.image_bytes=self.image_bytes.saturating_sub(f.bytes);
+                f.data_url=None;
+            }
             // Pass 1: evict non-keyframe payloads first so keyframes survive longer
             for frame in &mut self.frames {
                 if self.image_bytes <= MAX_VOLATILE_BYTES {
@@ -745,6 +757,17 @@ impl VisualSensingState {
         now_ms: u64,
     ) -> (u64, Option<String>, bool) {
         self.sync_player_state(episode_id,position_ms,duration_ms,is_playing,now_ms,None)
+    }
+
+    // A live clock and a VOD cursor have different origins, even if the
+    // player and video ID have not changed. Invalidate old image evidence.
+    pub fn change_media_clock(&self, episode_id: &str) {
+        let mut state=self.inner.lock().unwrap();
+        if state.episode_id==episode_id {
+            state.playback_gen=state.playback_gen.saturating_add(1);
+            state.media_pos_anchor=None;
+            state.force_next_encode=true;
+        }
     }
 
     /// Adapters with a seek event distinguish buffering/stalls from intentional seeks.
@@ -1234,6 +1257,40 @@ impl VisualSensingState {
         self.frames_at_question(timestamp_sec,max_frames,u64::MAX,None)
     }
 
+    /// Only two IDs selected by the scheduler, in the active generation and
+    /// entirely before the observation boundary. Missing images stay missing.
+    pub fn observation_scenes(&self, ids:&[u64], cutoff:u64, position:u64) -> Vec<StoredKeyframe> {
+        if ids.is_empty() || ids.len()>2 {return Vec::new()}
+        let s=self.inner.lock().unwrap();
+        let mut frames:Vec<_>=s.frames.iter().rev().filter(|f| {
+            ids.contains(&f.id) && f.data_url.is_some() && f.episode_id==s.episode_id &&
+                f.playback_gen==s.playback_gen && f.at_ms<=cutoff && cutoff-f.at_ms<=14_000 &&
+                f.media_position_ms.is_some_and(|p|p<=position)
+        }).take(2).cloned().collect();
+        frames.reverse();
+        frames
+    }
+
+    pub fn segment_frames(&self,scope:&crate::companion::Scope,range:(u64,u64),cutoff:u64,limit:usize)->Vec<StoredKeyframe>{
+        let s=self.inner.lock().unwrap();
+        let selected:Vec<_>=s.frames.iter().filter(|f|{
+            f.data_url.is_some() && f.episode_id==s.episode_id && f.at_ms<=cutoff &&
+            f.media_position_ms.is_some_and(|ms|ms>=range.0 && ms<=range.1 && ms<=scope.position_ms.unwrap_or(u64::MAX)) &&
+            scope.allows_frame(f.media_position_ms,f.at_ms,f.playback_gen)
+        }).collect();
+        let n=selected.len().min(limit.min(4));
+        (0..n).map(|i|selected[if n==1{selected.len()-1}else{i*(selected.len()-1)/(n-1)}].clone()).collect()
+    }
+
+    pub fn stored_range(&self,scope:&crate::companion::Scope,cutoff:u64)->Option<(u64,u64)>{
+        let s=self.inner.lock().unwrap();
+        let mut times=s.frames.iter().filter(|f|f.data_url.is_some()&&f.episode_id==s.episode_id &&
+          f.at_ms>=scope.started_ms && f.at_ms<=cutoff && f.playback_gen==scope.generation)
+          .filter_map(|f|f.media_position_ms).filter(|&t| t<=scope.position_ms.unwrap_or(u64::MAX));
+        let first=times.next()?;
+        Some(times.fold((first,first),|(lo,hi),x|(lo.min(x),hi.max(x))))
+    }
+
     pub fn current_at_question(&self, cutoff:u64) -> Option<StoredKeyframe> {
         let s=self.inner.lock().unwrap();
         s.frames.iter().rev().find(|f| f.data_url.is_some() && f.at_ms<=cutoff
@@ -1247,7 +1304,7 @@ impl VisualSensingState {
         let all_valid: Vec<StoredKeyframe> = s
             .frames
             .iter()
-            .filter(|f| f.data_url.is_some() && f.at_ms<=cutoff && f.episode_id==s.episode_id
+            .filter(|f| f.data_url.is_some() && f.at_ms<=cutoff && f.episode_id==s.episode_id && f.playback_gen==s.playback_gen
                 && !matches!((position, f.media_position_ms),(Some(now),Some(p)) if p>now || target_ms>now))
             .cloned()
             .collect();
@@ -1335,6 +1392,7 @@ impl VisualSensingState {
     pub fn ingest_external_frame(
         &self,
         jpeg_base64: &str,
+        jpeg: Option<&[u8]>,
         width: u32,
         height: u32,
         media_pos_ms: Option<u64>,
@@ -1347,12 +1405,18 @@ impl VisualSensingState {
             .strip_prefix("data:image/jpeg;base64,")
             .or_else(|| jpeg_base64.trim().strip_prefix("data:image/jpg;base64,"))
             .unwrap_or_else(|| jpeg_base64.trim());
-        if raw_b64.is_empty() || raw_b64.len() > 2_800_000 {
-            return Err("외부 JPEG 페이로드 크기가 유효 범위를 벗어났습니다.".into());
-        }
-        let decoded = STANDARD
-            .decode(raw_b64)
-            .map_err(|e| format!("외부 JPEG base64 디코딩 실패: {e}"))?;
+        let decoded_text;
+        let decoded = if let Some(bytes) = jpeg {
+            if bytes.len() > 2_100_000 { return Err("외부 JPEG 크기 초과".into()) }
+            bytes
+        } else {
+            if raw_b64.is_empty() || raw_b64.len() > 2_800_000 {
+                return Err("외부 JPEG 페이로드 크기가 유효 범위를 벗어났습니다.".into());
+            }
+            decoded_text = STANDARD.decode(raw_b64)
+                .map_err(|e| format!("외부 JPEG base64 디코딩 실패: {e}"))?;
+            decoded_text.as_slice()
+        };
         let byte_len = decoded.len();
         let magic_ok = byte_len >= 4
             && decoded[0] == 0xFF
@@ -1371,7 +1435,7 @@ impl VisualSensingState {
             hash = hash.wrapping_mul(0x100000001b3);
         }
 
-        let data_url = format!("data:image/jpeg;base64,{raw_b64}");
+        // Native model and UI expect a data URL. Encode binary input once, after deduplication.
         let eff_wall = if wall_ms > 0 {
             wall_ms
         } else {
@@ -1418,6 +1482,9 @@ impl VisualSensingState {
         let resolved_media_pos = media_pos_ms.or_else(|| s.estimate_media_position_ms(eff_wall));
         let should_push = !is_exact_dup || eff_wall.saturating_sub(s.last_encoded_ms) >= PLAYING_REFRESH_INTERVAL_MS;
         if should_push {
+            let mut data_url = String::from("data:image/jpeg;base64,");
+            if jpeg.is_some() { STANDARD.encode_string(decoded, &mut data_url) }
+            else { data_url.push_str(raw_b64) }
             s.next_frame_id += 1;
             let frame_id = s.next_frame_id;
             let stored_bytes = data_url.len();

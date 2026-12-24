@@ -265,7 +265,8 @@ impl AsrRouterState {
                     inner.cloud_backoff_until_ms > end_ms
                 };
                 if !cloud_in_backoff {
-                    match transcribe_via_cloud_openai(client, settings, &chunk_to_transcribe).await {
+                    match transcribe_via_cloud_openai(client, settings, &chunk_to_transcribe).await
+                    {
                         Ok(res) => return Ok(res),
                         Err(err) if err.contains("401") || err.contains("429") => {
                             {
@@ -284,7 +285,9 @@ impl AsrRouterState {
                                     return Ok(local_res);
                                 }
                             }
-                            return Err(format!("{err} (5분간 클라우드 전사 대기 · local_lazy 전환 권장)"));
+                            return Err(format!(
+                                "{err} (5분간 클라우드 전사 대기 · local_lazy 전환 권장)"
+                            ));
                         }
                         Err(err) => return Err(err),
                     }
@@ -318,7 +321,7 @@ impl AsrRouterState {
                 let model_path = resolve_whisper_model_path(app)?;
                 let flag = Arc::new(AtomicBool::new(true));
                 let mut transcriber = Transcriber::new(model_path, flag.clone())?;
-                transcriber.set_language(Language::Ko);
+                transcriber.set_language(Language::Auto);
                 inner.local.running = Some(flag);
                 inner.local.transcriber = Some(Arc::new(Mutex::new(transcriber)));
                 inner.local.last_cursor = 0;
@@ -330,6 +333,7 @@ impl AsrRouterState {
             )
         };
 
+        let tr_ref = tr.clone();
         let samples_owned = samples.to_vec();
         let (lines, new_cursor) = tokio::task::spawn_blocking(move || {
             let mut guard = tr.lock().unwrap();
@@ -362,7 +366,18 @@ impl AsrRouterState {
         .await
         .map_err(|e| e.to_string())?;
 
-        self.0.lock().unwrap().local.last_cursor = new_cursor;
+        {
+            let mut inner = self.0.lock().unwrap();
+            if !inner
+                .local
+                .transcriber
+                .as_ref()
+                .is_some_and(|live| Arc::ptr_eq(live, &tr_ref))
+            {
+                return Ok(None);
+            }
+            inner.local.last_cursor = new_cursor;
+        }
         let clean = lines.trim().to_string();
         if clean.chars().count() >= 2 {
             Ok(Some(clean))
@@ -477,7 +492,10 @@ mod tests {
             router.evaluate_media_state(true, false, AsrFallbackMode::LocalLazy, 40_500),
             (true, true)
         );
-        assert!(router.note_caption(41_000), "note_caption must signal Active -> Off transition");
+        assert!(
+            router.note_caption(41_000),
+            "note_caption must signal Active -> Off transition"
+        );
         assert!(!router.is_active());
 
         // Mode::Off never activates

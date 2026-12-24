@@ -100,3 +100,27 @@ test('only actual inspected frames produce labeled visual recollections, never v
   assert.equal(event.mediaPositionMs,14500)
   assert.equal(session.ledger.stateCard.size,0)
 })
+
+test('transport can resume only the same selection, source, thread and playback generation',()=>{
+  const s=new CompanionSession()
+  const state={title:'example',shareId:'local-session',videoId:'web-one',chapter:'A',isLive:false,positionMs:2000}
+  s.syncMedia(state,1000)
+  const original=s.current.episodeId
+  s.commitTurn('question','answer')
+  s.ingestCaptionLine({text:'speech',mediaPosMs:1500})
+  s.detachBridge(state.shareId,2000)
+  assert.equal(s.current,null)
+  assert.equal(s.history.length,0)
+  const result=s.syncMedia({...state,positionMs:4000},4000)
+  assert.equal(result.switched,false)
+  assert.equal(s.current.episodeId,original)
+  assert.equal(s.history.length,2)
+  assert.equal(s.platform().chapter,'A')
+  assert.deepEqual(s.platform().captions,['speech'])
+  s.detachBridge(state.shareId,4500)
+  s.syncMedia({...state,videoId:'web-two'},4700)
+  assert.notEqual(s.current.episodeId,original)
+  assert.deepEqual(s.platform().captions,[])
+  s.detachBridge(state.shareId,4800)
+  assert.ok(s.syncMedia({...state,videoId:'web-two'},46000).switched)
+})

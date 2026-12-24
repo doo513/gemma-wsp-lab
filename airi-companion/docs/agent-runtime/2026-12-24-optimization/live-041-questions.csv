@@ -1,0 +1,5 @@
+﻿at,elapsedMs,minute,failed,firstMs,domFirstMs,completeMs,passes,frames,tools,readSeq,protocolRetry,plan,results
+1798074588833,62969,1,False,9756,9813,9756,1,0,[],28,False,,[]
+1798074892361,360249,6,False,946,977,6697,1,0,[],132,False,,[]
+1798075279498,722813,12,False,5080,5102,7455,2,0,['query_memory'],280,False,query_memory,"[{'ok': True, 'tool': 'query_memory'}]"
+1798075634698,1082239,18,False,2769,2776,2769,1,0,[],462,False,,[]

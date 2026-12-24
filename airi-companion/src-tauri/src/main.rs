@@ -1143,6 +1143,7 @@ fn main() {
             v2_brain::v2_action_verify_explain,
             v2_brain::v2_verify_image_pipeline,
             ws_ingest::ws_ingest_status,
+            ws_ingest::revisit_video_frame,
             ws_ingest::get_bridge_token,
             ws_ingest::rotate_bridge_token,
             memory_store::memory_append_event,

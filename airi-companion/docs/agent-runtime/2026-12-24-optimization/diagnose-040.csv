@@ -1,0 +1,36 @@
+test,condition,expected,observed,elapsed_ms
+compare,evidence,,"첫 주제는 건강보험 광고이고, 가장 최근 주제는 석간 신문 안내입니다.",1306
+ratio,evidence,,"청중의 3분의 2가 컴퓨터 과학(CS) 수업을 들어본 적이 없다는 사실에 대해, 강사는 이를 안심할 만한 일로 받아들이라고 말하고 있습니다.",906
+range,evidence,,"몸을 따뜻하게 유지하고, 목도리와 장갑 등을 착용하라는 부탁이 있었습니다.",500
+missing,evidence,,제시된 정보만으로는 최종 표결의 찬반 수를 알 수 없습니다.,418
+compare,bare,query_memory,list_tools,362
+compare,native,query_memory,answer,771
+compare,context,query_memory,list_tools,246
+compare,capabilities,query_memory,search_conversation,288
+timeline,bare,query_memory,search_conversation,282
+timeline,native,query_memory,query_memory,647
+timeline,context,query_memory,search_conversation,259
+timeline,capabilities,query_memory,zoom_current_frame,304
+now,bare,zoom_current_frame,zoom_current_frame,238
+now,native,zoom_current_frame,zoom_current_frame,290
+now,context,zoom_current_frame,zoom_current_frame,216
+now,capabilities,zoom_current_frame,zoom_current_frame,225
+past,bare,inspect_past_frames,inspect_past_frames,260
+past,native,inspect_past_frames,inspect_past_frames,435
+past,context,inspect_past_frames,inspect_past_frames,237
+quote,bare,search_transcript,search_transcript,245
+quote,native,search_transcript,search_transcript,588
+quote,context,search_transcript,search_transcript,248
+quote,capabilities,search_transcript,search_transcript,271
+discourse,bare,search_conversation,search_conversation,262
+discourse,native,search_conversation,search_conversation,465
+discourse,context,search_conversation,search_conversation,238
+discourse,capabilities,search_conversation,search_conversation,258
+negative,bare,answer,inspect_past_frames,431
+negative,native,answer,answer,176
+negative,context,answer,inspect_past_frames,439
+negative,capabilities,answer,answer,293
+summary,bare,query_memory,inspect_past_frames,326
+summary,native,query_memory,query_memory,438
+summary,context,query_memory,inspect_past_frames,264
+summary,capabilities,query_memory,search_conversation,263

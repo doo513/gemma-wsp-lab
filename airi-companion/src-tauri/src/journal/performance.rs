@@ -94,6 +94,7 @@ fn growing_thread_and_evidence() {
                 .clone()
         };
         let in_ram = first();
+        assert_eq!(in_ram, true);
         let disk = Connection::open(dir.join("memory").join(format!("{id}.sqlite3"))).unwrap();
         let disk_count: i64 = disk
             .query_row(
@@ -109,7 +110,33 @@ fn growing_thread_and_evidence() {
             "AIRI_PERF {}",
             json!({"name":"oldest_at_4097","on_disk":disk_count,"before_reopen":in_ram,"after_reopen":first()})
         );
+        assert_eq!(first(), true);
         probe("session_reopen", 4097, || media.activate(&id).unwrap());
+        for i in 4097..20000 {
+            assert!(media.append_event(row(i)));
+        }
+        assert!(!media.status().degraded_ram_only);
+        media.activate(&id).unwrap();
+        assert_eq!(first(), true);
+        let view = media.read_view(&scope);
+        assert_eq!(
+            view.retrieve("speech", "최초의 원문", None, 10)["evidence"][0]["id"],
+            "id-0"
+        );
+        assert_eq!(
+            view.retrieve("speech", "", Some((19999000, 19999999)), 10)["found"],
+            true
+        );
+        println!(
+            "AIRI_PERF {}",
+            json!({"name":"oldest_and_latest_at_20000","after_reopen":true,"rows":20000})
+        );
+        probe("speech_keyword", 20000, || {
+            view.retrieve("speech", "표현하는 방법", None, 10)
+        });
+        probe("speech_interval", 20000, || {
+            view.retrieve("speech", "", Some((0, 15999)), 10)
+        });
 
         // Only setup is batched. Call the actual journal and serialization path below.
         let mut last = 0;
@@ -121,8 +148,9 @@ fn growing_thread_and_evidence() {
                 .unwrap();
             last = n;
             let list = || {
-                let mut page = j.execute("list", &Value::Null).unwrap();
-                page["events"] = json!(media.visible_log());
+                let mut page = j.execute("list", &json!({"page":"session"})).unwrap();
+                page["events"] = media.log_page(i64::MAX, "").unwrap();
+                assert_eq!(page["events"]["events"].as_array().unwrap().len(), 80);
                 serde_json::to_vec(&page).unwrap()
             };
             let size = list().len();
@@ -132,14 +160,14 @@ fn growing_thread_and_evidence() {
                 drop(black_box(list()));
                 times.push(start.elapsed().as_micros());
             }
-            measurement("library_list_with_4096_events", n, times, size);
+            measurement("library_session_first_page_20000", n, times, size);
             probe("conversation_miss", n, || {
                 j.past_chat(&id, "absent", i64::MAX as u64)
             });
             probe("messages_only", n, || {
                 let db = j.0.lock().unwrap();
-                let items = Journal::messages(&db, &id, i64::MAX as u64).unwrap();
-                assert_eq!(items.len(), n);
+                let items = Journal::messages(&db, &id, i64::MAX).unwrap();
+                assert!(items.len() <= 81);
                 serde_json::to_vec(&items).unwrap()
             });
         }

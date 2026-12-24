@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { WatchStudy } from '../web/watch-study.mjs'
+import { WatchStudy, describeTools } from '../web/watch-study.mjs'
 import { CompanionSession } from '../web/companion-session.mjs'
 
 const status = { connected:true,client:'airi-chrome-mv3' }
@@ -43,4 +43,28 @@ test('native observation delivery mirrors the event without a second IPC write',
   assert.equal(s.ledger.events[0].eventId,'obs-039b35')
   assert.equal(s.ledger.stateCard.get('media.score').value,'2-0')
   assert.equal(writes,0)
+})
+
+test('tool labels distinguish rejected, empty, failed, returned and direct answers',()=>{
+  const label=step=>describeTools({toolSteps:[{tool:'search_transcript',...step}]})
+  assert.match(label({executed:false,error:'bad'}),/실행 거절/)
+  assert.match(label({found:false}),/결과 없음/)
+  assert.match(label({error:'unavailable'}),/실행 오류/)
+  assert.match(label({found:true}),/결과 수신/)
+  assert.equal(describeTools({toolSteps:[]}), '도구 미사용')
+})
+
+test('a clock uses its original anchor and stalls after a missing heartbeat, pause freezes it',()=>{
+  const s=new CompanionSession()
+  const video={videoId:'v',positionMs:4500,playbackRate:2,playbackStatus:'playing'}
+  s.syncMedia(video,1000)
+  s.refreshClock(1800)
+  assert.equal(s.current.positionMs,6100)
+  s.refreshClock(2000)
+  assert.equal(s.current.positionMs,6500)
+  s.refreshClock(12300)
+  assert.equal(s.current.positionMs,10900)
+  s.syncMedia({...video,positionMs:11100,playbackStatus:'paused'},12500)
+  s.refreshClock(13500)
+  assert.equal(s.current.positionMs,11100)
 })

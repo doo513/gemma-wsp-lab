@@ -1,5 +1,6 @@
 //! One session, two independent jobs. No text-based intent router or automatic VOD screenshots.
 mod dialogue;
+mod grounding;
 mod observer;
 mod ocr;
 mod providers;
@@ -42,6 +43,7 @@ pub fn watch_study(state: State<'_, AppState>, data: Option<Value>) -> bool {
         std::env::args_os().any(|s| s == "--watch-study") && !cfg!(feature = "runtime-benchmark");
     if enabled {
         if let Some(info) = data {
+            if info["stage"]=="field_option" {return std::env::args_os().any(|s|s=="--field-study")}
             trace(&state, json!({"kind":"watch_study","data":info}));
         }
     }
@@ -241,10 +243,17 @@ fn trace(state: &AppState, mut row: Value) {
 }
 
 async fn current_image(
-    scope: &Scope,
+    scope:&Scope,ws:&WsIngestState,visual:&VisualSensingState,cutoff:u64
+) -> Option<StoredKeyframe> {
+    image_for(scope,ws,visual,cutoff,"user").await
+}
+
+async fn image_for(
+        scope: &Scope,
     ws: &WsIngestState,
     visual: &VisualSensingState,
     cutoff: u64,
+    priority:&str,
 ) -> Option<StoredKeyframe> {
     if scope.media_key.is_empty() {
         return None;
@@ -253,7 +262,7 @@ async fn current_image(
     if status.connected
         && (!status.watchable
             || status.is_ad
-            || format!("video:{}", crate::ws_ingest::extract_video_id(&status.url))
+            || format!("video:{}", status.video_id)
                 != scope.media_key
             || status.is_live != scope.live)
     {
@@ -270,7 +279,7 @@ async fn current_image(
             .filter(|f| f.at_ms >= scope.started_ms && cutoff.saturating_sub(f.at_ms) < 8500);
     }
     if status.connected {
-        return ws.request_frame(&scope.media_key).await;
+        return ws.request_still(&scope.media_key,priority).await;
     }
     visual.demand_window_frame()
 }

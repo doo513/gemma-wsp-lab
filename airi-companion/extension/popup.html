@@ -17,18 +17,35 @@
       <input id="token-input" type="password" placeholder="64자리 브리지 토큰 붙여넣기" autocomplete="off" spellcheck="false">
     </label>
 
+    <label class="field">
+      <span>입력 방식</span>
+      <select id="mode">
+        <option value="auto">자동 감지</option>
+        <option value="vod">일반 영상</option>
+        <option value="live">라이브 · 재생 중 연속 화면</option>
+      </select>
+    </label>
+
     <label class="checkline">
-      <input id="audio-perm" type="checkbox" checked>
-      <span>무자막 라이브용 탭 오디오/DRM 폴백 허용</span>
+      <input id="adaptive-vod" type="checkbox" checked>
+      <span>일반 영상도 장면이 바뀌면 화면 보내기</span>
+    </label>
+    <label class="checkline">
+      <input id="audio-perm" type="checkbox">
+      <span>무자막 라이브의 탭 오디오 허용</span>
+    </label>
+    <label class="checkline">
+      <input id="crop-perm" type="checkbox">
+      <span>직접 읽을 수 없을 때 탭 영상 영역 캡처 허용</span>
     </label>
 
     <div class="actions">
-      <button id="connect-btn" class="btn primary" type="button">현재 유튜브 탭 연결</button>
+      <button id="connect-btn" class="btn primary" type="button">현재 탭 함께 보기</button>
       <button id="disconnect-btn" class="btn" type="button" hidden>연결 해제</button>
     </div>
 
     <div id="info-box" class="info">
-      일반 영상은 제목·챕터·자막을 우선 확인하고, 라이브만 연속 화면을 전송합니다.
+      일반 영상은 첫 장면과 변화를 확인합니다. 옵션을 끄면 요청할 때만 한 장을 보냅니다.
     </div>
   </main>
   <script src="popup.js"></script>

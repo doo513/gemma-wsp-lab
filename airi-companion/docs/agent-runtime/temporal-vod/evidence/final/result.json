@@ -1,0 +1,260 @@
+{
+  "policy": "adaptive",
+  "events": [
+    {
+      "beats": [
+        {
+          "atMs": 1798090717577,
+          "evidenceTimesMs": [
+            42
+          ],
+          "frameIds": [
+            1
+          ],
+          "input": "scene",
+          "mediaPosMs": 42,
+          "playbackGen": 1,
+          "seq": 3,
+          "text": "파란색 칸에 2, 빨간색 칸에 1이 표시되어 있다."
+        },
+        {
+          "atMs": 1798090726166,
+          "evidenceTimesMs": [
+            9458
+          ],
+          "frameIds": [
+            2
+          ],
+          "input": "scene",
+          "mediaPosMs": 9458,
+          "playbackGen": 1,
+          "seq": 5,
+          "text": "파란색 칸에는 2, 빨간색 칸에는 3이 표시되어 있다."
+        },
+        {
+          "atMs": 1798090735394,
+          "evidenceTimesMs": [
+            18333
+          ],
+          "frameIds": [
+            3
+          ],
+          "input": "scene",
+          "mediaPosMs": 18333,
+          "playbackGen": 1,
+          "seq": 7,
+          "text": "파란색 상자에는 2, 빨간색 상자에는 3이 표시되어 있으며 하단에 'REVIEW'라는 글자가 있다."
+        },
+        {
+          "atMs": 1798090738901,
+          "evidenceTimesMs": [
+            20417
+          ],
+          "frameIds": [
+            4
+          ],
+          "input": "scene",
+          "mediaPosMs": 20417,
+          "playbackGen": 1,
+          "seq": 9,
+          "text": "파란색 상자에는 2, 빨간색 상자에는 3이 표시되어 있다."
+        },
+        {
+          "atMs": 1798090746152,
+          "evidenceTimesMs": [
+            29375
+          ],
+          "frameIds": [
+            5
+          ],
+          "input": "scene",
+          "mediaPosMs": 29375,
+          "playbackGen": 1,
+          "seq": 11,
+          "text": "파란색 팀의 점수는 4점이고 빨간색 팀의 점수는 3점이다."
+        }
+      ],
+      "binary": 5,
+      "bytes": 87463,
+      "captions": 0,
+      "frames": 5,
+      "kind": "timeline",
+      "positionMs": 41164
+    },
+    {
+      "cache": 0,
+      "elapsedMs": 4148,
+      "error": null,
+      "frames": 0,
+      "key": "sequence",
+      "kind": "answer",
+      "readSeq": 11,
+      "reply": "관찰 기록에 따르면, 00:00에는 파란색 칸에 2, 빨간색 칸에 1이 표시되어 있었습니다. 이후 00:09에는 파란색 칸에 2, 빨간색 칸에 3이 표시되었고, 00:18에는 파란색 상자에는 2, 빨간색 상자에는 3이 표시되며 하단에 'REVIEW'라는 문구가 나타났습니다. 마지막으로 00:29에는 파란색 팀의 점수가 4점이고 빨간색 팀의 점수는 3점입니다.",
+      "text": "저장된 관찰 기록을 직접 조회해서 양쪽 점수가 어떤 순서로 바뀌었는지, 중간에 잠깐 나타난 문구가 있었는지 시각과 함께 알려 줘. 기록이 없으면 확인할 수 없다고 해 줘.",
+      "tools": [
+        "query_memory"
+      ],
+      "receipts": [
+        {
+          "tool": "query_memory",
+          "found": true,
+          "args": {},
+          "times": [
+            "00:00",
+            "00:09",
+            "00:18",
+            "00:20",
+            "00:29"
+          ]
+        }
+      ]
+    }
+  ],
+  "observationMetrics": [
+    {
+      "at": 1798090717574,
+      "cached": 0,
+      "calls": 1,
+      "captureAgeMs": 87,
+      "elapsedMs": 3216,
+      "event": 3,
+      "evidenceTimesMs": [
+        42
+      ],
+      "frameAtMs": 1798090714271,
+      "frameIds": [
+        1
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 42,
+      "modelFrameAgeMs": 173,
+      "ocrChars": 10,
+      "regionHint": null,
+      "sampleAgeMs": 4,
+      "started": 1798090714358,
+      "tokens": 566,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090726163,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 14,
+      "elapsedMs": 2460,
+      "event": 5,
+      "evidenceTimesMs": [
+        9458
+      ],
+      "frameAtMs": 1798090723688,
+      "frameIds": [
+        2
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 9458,
+      "modelFrameAgeMs": 58,
+      "ocrChars": 10,
+      "regionHint": null,
+      "sampleAgeMs": 2,
+      "started": 1798090723702,
+      "tokens": 566,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090735392,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 16,
+      "elapsedMs": 2816,
+      "event": 7,
+      "evidenceTimesMs": [
+        18333
+      ],
+      "frameAtMs": 1798090732560,
+      "frameIds": [
+        3
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 18333,
+      "modelFrameAgeMs": 71,
+      "ocrChars": 19,
+      "regionHint": null,
+      "sampleAgeMs": 3,
+      "started": 1798090732576,
+      "tokens": 568,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090738898,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 1978,
+      "elapsedMs": 2275,
+      "event": 9,
+      "evidenceTimesMs": [
+        20417
+      ],
+      "frameAtMs": 1798090734645,
+      "frameIds": [
+        4
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 20417,
+      "modelFrameAgeMs": 2029,
+      "ocrChars": 10,
+      "regionHint": null,
+      "sampleAgeMs": 1,
+      "started": 1798090736623,
+      "tokens": 566,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090746150,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 13,
+      "elapsedMs": 2534,
+      "event": 11,
+      "evidenceTimesMs": [
+        29375
+      ],
+      "frameAtMs": 1798090743602,
+      "frameIds": [
+        5
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 29375,
+      "modelFrameAgeMs": 86,
+      "ocrChars": 10,
+      "regionHint": null,
+      "sampleAgeMs": 2,
+      "started": 1798090743615,
+      "tokens": 566,
+      "visualDecision": false,
+      "visualProposed": false
+    }
+  ]
+}

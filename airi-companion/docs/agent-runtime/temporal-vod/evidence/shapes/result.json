@@ -1,0 +1,236 @@
+{
+  "policy": "adaptive",
+  "events": [
+    {
+      "beats": [
+        {
+          "atMs": 1798090659224,
+          "evidenceTimesMs": [
+            42
+          ],
+          "frameIds": [
+            1
+          ],
+          "input": "scene",
+          "mediaPosMs": 42,
+          "playbackGen": 1,
+          "seq": 3,
+          "text": "화면에는 단색 배경 위에 빨간색 사각형이 왼쪽 중단에 표시되어 있다."
+        },
+        {
+          "atMs": 1798090667548,
+          "evidenceTimesMs": [
+            9458
+          ],
+          "frameIds": [
+            2
+          ],
+          "input": "scene",
+          "mediaPosMs": 9458,
+          "playbackGen": 1,
+          "seq": 5,
+          "text": "화면 중앙에 녹색 사각형이 표시되어 있다."
+        },
+        {
+          "atMs": 1798090676524,
+          "evidenceTimesMs": [
+            18375
+          ],
+          "frameIds": [
+            3
+          ],
+          "input": "scene",
+          "mediaPosMs": 18375,
+          "playbackGen": 1,
+          "seq": 7,
+          "text": "화면 오른쪽 상단에 파란색 사각형이 보인다."
+        },
+        {
+          "atMs": 1798090685317,
+          "evidenceTimesMs": [
+            27292
+          ],
+          "frameIds": [
+            4
+          ],
+          "input": "scene",
+          "mediaPosMs": 27292,
+          "playbackGen": 1,
+          "seq": 9,
+          "text": "화면에는 단색 배경 위에 왼쪽 하단에 빨간색 사각형이 표시되어 있다."
+        }
+      ],
+      "binary": 4,
+      "bytes": 21860,
+      "captions": 0,
+      "frames": 4,
+      "kind": "timeline",
+      "positionMs": 41168
+    },
+    {
+      "cache": 0,
+      "elapsedMs": 3344,
+      "error": null,
+      "frames": 0,
+      "key": "sequence",
+      "kind": "answer",
+      "readSeq": 9,
+      "reply": "도형의 색과 위치 변화는 다음과 같습니다.\n*   **00:00**: 빨간색 사각형이 왼쪽 중단에 표시되었습니다.\n*   **00:09**: 녹색 사각형이 화면 중앙에 표시되었습니다.\n*   **00:18**: 파란색 사각형이 화면 오른쪽 상단에 보였습니다.\n*   **00:27**: 빨간색 사각형이 왼쪽 하단에 표시되었습니다.",
+      "text": "저장된 관찰 기록을 직접 조회해서 도형의 색과 위치가 시간 순서대로 어떻게 변했는지 시각과 함께 알려 줘. 확인하지 못한 부분은 구분해 줘.",
+      "tools": [
+        "query_memory"
+      ],
+      "receipts": [
+        {
+          "tool": "query_memory",
+          "found": true,
+          "args": {},
+          "times": [
+            "00:00",
+            "00:09",
+            "00:18",
+            "00:27"
+          ]
+        }
+      ]
+    }
+  ],
+  "observationMetrics": [
+    {
+      "at": 1798090659221,
+      "cached": 0,
+      "calls": 1,
+      "captureAgeMs": 99,
+      "elapsedMs": 2399,
+      "event": 3,
+      "evidenceTimesMs": [
+        42
+      ],
+      "frameAtMs": 1798090656722,
+      "frameIds": [
+        1
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 42,
+      "modelFrameAgeMs": 151,
+      "ocrChars": 0,
+      "regionHint": [
+        18,
+        48,
+        19,
+        30
+      ],
+      "sampleAgeMs": 4,
+      "started": 1798090656821,
+      "tokens": 617,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090667545,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 12,
+      "elapsedMs": 1394,
+      "event": 5,
+      "evidenceTimesMs": [
+        9458
+      ],
+      "frameAtMs": 1798090666138,
+      "frameIds": [
+        2
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 9458,
+      "modelFrameAgeMs": 23,
+      "ocrChars": 0,
+      "regionHint": [
+        50,
+        48,
+        17,
+        30
+      ],
+      "sampleAgeMs": 1,
+      "started": 1798090666150,
+      "tokens": 617,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090676522,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 14,
+      "elapsedMs": 1454,
+      "event": 7,
+      "evidenceTimesMs": [
+        18375
+      ],
+      "frameAtMs": 1798090675053,
+      "frameIds": [
+        3
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 18375,
+      "modelFrameAgeMs": 27,
+      "ocrChars": 0,
+      "regionHint": [
+        82,
+        23,
+        19,
+        33
+      ],
+      "sampleAgeMs": 1,
+      "started": 1798090675067,
+      "tokens": 617,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090685314,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 11,
+      "elapsedMs": 1335,
+      "event": 9,
+      "evidenceTimesMs": [
+        27292
+      ],
+      "frameAtMs": 1798090683968,
+      "frameIds": [
+        4
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 27292,
+      "modelFrameAgeMs": 22,
+      "ocrChars": 0,
+      "regionHint": [
+        18,
+        78,
+        19,
+        30
+      ],
+      "sampleAgeMs": 1,
+      "started": 1798090683979,
+      "tokens": 617,
+      "visualDecision": false,
+      "visualProposed": false
+    }
+  ]
+}

@@ -1,0 +1,313 @@
+{
+  "0.3.0-live": {
+    "elapsedMs": 722590,
+    "wallMs": 914965,
+    "counts": {
+      "observations": 226,
+      "calls": 226,
+      "promptTokens": 156000,
+      "observationSeconds": 467.644,
+      "frames": 682
+    },
+    "perMinute": {
+      "observations": 18.77,
+      "calls": 18.77,
+      "promptTokens": 12953.4,
+      "observationSeconds": 38.83,
+      "frames": 56.63
+    },
+    "dbMatch": 226,
+    "images": 226,
+    "source": {
+      "live": 226
+    },
+    "captions": {
+      "asr": 224
+    },
+    "motionBackwards": 0,
+    "elapsedMsObserver": {
+      "n": 226,
+      "median": 2022.5,
+      "p95": 2570,
+      "max": 3800
+    },
+    "cached": 50472,
+    "modelFrameAge": null,
+    "cacheRatio": 0.324,
+    "firstMs": {
+      "n": 3,
+      "median": 5914,
+      "p95": 7581,
+      "max": 7581
+    },
+    "completeMs": null,
+    "domFirstMs": null,
+    "receiptDetails": [
+      {
+        "minute": 1,
+        "failed": "False",
+        "tools": [
+          "recall_memory"
+        ]
+      },
+      {
+        "minute": 6,
+        "failed": "False",
+        "tools": [
+          "recall_memory",
+          "query_memory"
+        ]
+      },
+      {
+        "minute": 12,
+        "failed": "False",
+        "tools": [
+          "recall_memory"
+        ]
+      }
+    ],
+    "frameBytes": null,
+    "binaryFrames": null,
+    "sceneSamples": null,
+    "observerRequests": 0,
+    "observerReturns": 0
+  },
+  "0.3.0-vod": {
+    "elapsedMs": 722500,
+    "wallMs": 723000,
+    "counts": {
+      "observations": 136,
+      "calls": 136,
+      "promptTokens": 60063,
+      "observationSeconds": 243.907,
+      "frames": 0
+    },
+    "perMinute": {
+      "observations": 11.29,
+      "calls": 11.29,
+      "promptTokens": 4987.93,
+      "observationSeconds": 20.26,
+      "frames": 0.0
+    },
+    "dbMatch": 136,
+    "images": 0,
+    "source": {
+      "platform": 136
+    },
+    "captions": {
+      "caption": 404
+    },
+    "motionBackwards": 0,
+    "elapsedMsObserver": {
+      "n": 136,
+      "median": 1773.0,
+      "p95": 2085,
+      "max": 2612
+    },
+    "cached": 38569,
+    "modelFrameAge": null,
+    "cacheRatio": 0.642,
+    "firstMs": {
+      "n": 3,
+      "median": 3681,
+      "p95": 3935,
+      "max": 3935
+    },
+    "completeMs": null,
+    "domFirstMs": null,
+    "receiptDetails": [
+      {
+        "minute": 1,
+        "failed": "False",
+        "tools": [
+          "recall_memory"
+        ]
+      },
+      {
+        "minute": 6,
+        "failed": "False",
+        "tools": [
+          "recall_memory",
+          "query_memory"
+        ]
+      },
+      {
+        "minute": 12,
+        "failed": "False",
+        "tools": [
+          "search_transcript",
+          "query_memory"
+        ]
+      }
+    ],
+    "frameBytes": null,
+    "binaryFrames": null,
+    "sceneSamples": null,
+    "observerRequests": 0,
+    "observerReturns": 0
+  },
+  "0.6.0-live": {
+    "elapsedMs": 722142,
+    "wallMs": 761971,
+    "counts": {
+      "observations": 183,
+      "calls": 183,
+      "promptTokens": 121306,
+      "observationSeconds": 478.174,
+      "frames": 603
+    },
+    "perMinute": {
+      "observations": 15.2,
+      "calls": 15.2,
+      "promptTokens": 10078.85,
+      "observationSeconds": 39.73,
+      "frames": 50.1
+    },
+    "dbMatch": 183,
+    "images": 183,
+    "source": {
+      "live": 183
+    },
+    "captions": {
+      "caption": 3
+    },
+    "motionBackwards": 0,
+    "elapsedMsObserver": {
+      "n": 183,
+      "median": 2635,
+      "p95": 3332,
+      "max": 5379
+    },
+    "cached": 50259,
+    "modelFrameAge": {
+      "n": 183,
+      "median": 289,
+      "p95": 2373,
+      "max": 4067
+    },
+    "cacheRatio": 0.414,
+    "firstMs": {
+      "n": 3,
+      "median": 4368,
+      "p95": 4523,
+      "max": 4523
+    },
+    "completeMs": {
+      "n": 3,
+      "median": 4523,
+      "p95": 5379,
+      "max": 5379
+    },
+    "domFirstMs": {
+      "n": 3,
+      "median": 4377,
+      "p95": 4529,
+      "max": 4529
+    },
+    "receiptDetails": [
+      {
+        "minute": 1,
+        "failed": "False",
+        "tools": []
+      },
+      {
+        "minute": 6,
+        "failed": "False",
+        "tools": []
+      },
+      {
+        "minute": 12,
+        "failed": "False",
+        "tools": []
+      }
+    ],
+    "frameBytes": 30557336,
+    "binaryFrames": 603,
+    "sceneSamples": 0,
+    "observerRequests": 0,
+    "observerReturns": 0
+  },
+  "0.6.0-vod": {
+    "elapsedMs": 722426,
+    "wallMs": 724998,
+    "counts": {
+      "observations": 160,
+      "calls": 164,
+      "promptTokens": 98273,
+      "observationSeconds": 488.519,
+      "frames": 238
+    },
+    "perMinute": {
+      "observations": 13.29,
+      "calls": 13.62,
+      "promptTokens": 8161.92,
+      "observationSeconds": 40.57,
+      "frames": 19.77
+    },
+    "dbMatch": 160,
+    "images": 167,
+    "source": {
+      "scene": 137,
+      "platform": 19,
+      "requested": 4
+    },
+    "captions": {
+      "caption": 214
+    },
+    "motionBackwards": 0,
+    "elapsedMsObserver": {
+      "n": 160,
+      "median": 2907.5,
+      "p95": 4706,
+      "max": 6535
+    },
+    "cached": 41495,
+    "modelFrameAge": {
+      "n": 141,
+      "median": 1557,
+      "p95": 3914,
+      "max": 6056
+    },
+    "cacheRatio": 0.422,
+    "firstMs": {
+      "n": 3,
+      "median": 2012,
+      "p95": 3693,
+      "max": 3693
+    },
+    "completeMs": {
+      "n": 3,
+      "median": 5017,
+      "p95": 12467,
+      "max": 12467
+    },
+    "domFirstMs": {
+      "n": 3,
+      "median": 2018,
+      "p95": 3704,
+      "max": 3704
+    },
+    "receiptDetails": [
+      {
+        "minute": 1,
+        "failed": "False",
+        "tools": []
+      },
+      {
+        "minute": 6,
+        "failed": "False",
+        "tools": []
+      },
+      {
+        "minute": 12,
+        "failed": "False",
+        "tools": []
+      }
+    ],
+    "frameBytes": 7567298,
+    "binaryFrames": 238,
+    "sceneSamples": 181,
+    "observerRequests": 4,
+    "observerReturns": 4
+  }
+}

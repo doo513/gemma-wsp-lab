@@ -11,8 +11,33 @@ const questions = [
   [31, '저장된 관찰 기록을 조회하고, 시작·중반·현재의 흐름과 앞서 확인한 화면을 시간순으로 요약해 줘. 확인 불가한 구간은 명시해 줘.'],
 ]
 
+const fieldQuestions=[
+  questions[0],
+  [2.5,'현재 화면을 원본 한 장으로 직접 확인해서 보이는 글자와 장면을 설명해 줘.'],
+  [4.5,'직전 1분간 들린 발화나 표시 자막을 검색해 시각과 요지를 알려 줘. 없으면 화면 묘사와 구분해 줘.'],
+  questions[1],
+  [7.5,'이번 시청의 02:28~02:38 원본 화면과 저장 기록을 재확인해 어떤 변화가 있었는지 알려 줘. 근거가 없는 부분은 밝혀 줘.'],
+  [9.5,'이번 대화에서 내가 맨 처음 물어본 질문과 네 답을 대화 기록에서 찾아 한 문장으로 요약해 줘.'],
+  [10.5,'시작 부분과 중반의 주요 사건을 관찰 기록으로 확인하고 당시의 자막이나 전사와 비교해 줘. 근거 시각과 빠진 부분도 알려 줘.'],
+  questions[2],
+]
+export function toolOutcome(step) {
+  if (step.executed===false) return 'rejected'
+  if (step.error) return 'failed'
+  if (step.found===false) return 'empty'
+  return 'returned'
+}
+
+export function describeTools(response) {
+  const steps=response?.toolSteps || []
+  if (!steps.length) return response?.toolsUsed?.length ? '도구 '+response.toolsUsed.join(', ') : '도구 미사용'
+  const labels={rejected:'실행 거절',failed:'실행 오류',empty:'결과 없음',returned:'결과 수신'}
+  return steps.map(step=>step.tool+' · '+labels[toolOutcome(step)]).join(', ')
+}
+
 export class WatchStudy {
-  constructor() {
+  constructor(field=false) {
+    this.questions=field?fieldQuestions:questions
     this.runs = new Map()
     this.last = null
     this.asked = false
@@ -22,7 +47,7 @@ export class WatchStudy {
 
   tick(packet, time, status) {
     if (!status?.connected || status.client !== 'airi-chrome-mv3' ||
-        !packet.videoId || packet.site !== 'youtube' || packet.playbackStatus !== 'playing' ||
+        !packet.videoId || !['youtube','web'].includes(packet.site) || packet.playbackStatus !== 'playing' ||
         packet.isAd || !packet.watchable || packet.seeked || !Number.isFinite(packet.playerMs)) {
       this.detach()
       return null
@@ -47,9 +72,14 @@ export class WatchStudy {
     if (Math.floor(run.elapsed/30000)>run.logged) {
       run.logged=Math.floor(run.elapsed/30000)
       report({key:run.key,stage:'watch',elapsedMs,positionMs:packet.playerMs,
-        frames:state.extBridge.framesReceived,captions:state.extBridge.captionsReceived})
+        bridgeVersion:state.extBridge.bridgeVersion,frames:state.extBridge.framesReceived,captions:state.extBridge.captionsReceived,
+        captionLines:state.extBridge.captionLines,asrLines:state.extBridge.asrLines,
+        chatLines:state.extBridge.chatLines,audioTrack:state.extBridge.audioTrack,audioContext:state.extBridge.audioContext,
+        pcmPackets:state.extBridge.pcmPackets,pcmDropped:state.extBridge.pcmDropped,asrFailures:state.extBridge.asrFailures,connectionSeq:state.extBridge.connectionSeq,
+        sceneSamples:state.extBridge.sceneSamples,binaryFrames:state.extBridge.binaryFrames,frameBytes:state.extBridge.framePayloadBytes,
+        lastFrameInput:state.extBridge.lastFrameInput})
     }
-    const next=questions[run.next]
+    const next=this.questions[run.next]
     if (!next || this.asked || state.busy || state.switching || !state.connected || run.elapsed<next[0]*MINUTE) return
     this.asked=true
     try {
@@ -57,10 +87,11 @@ export class WatchStudy {
       if (this.last?.key!==run.key) return
       report({key:run.key,stage:'question',minute:next[0],elapsedMs,positionMs:packet.playerMs,
         question:next[1],tools:response?.toolsUsed||[],failed:!response,firstMs:response?.firstMs,
-        plan:response?.plan,results:response?.toolSteps?.map(x=>({tool:x.tool,ok:!x.error&&x.found!==false})),
-        frames:response?.attachedCount,readSeq:response?.readSeq,protocolRetry:response?.protocolRetry})
+        passes:response?.passes,domFirstMs:response?.domFirstMs,plan:response?.plan,results:response?.toolSteps?.map(x=>({tool:x.tool,ok:!x.error&&x.found!==false&&x.executed!==false,
+          executed:x.executed!==false,outcome:toolOutcome(x)})),
+        frames:response?.attachedCount,readSeq:response?.readSeq,verification:response?.verification?.status,reviewed:response?.reviewed,protocolRetry:response?.protocolRetry})
       run.next++
-      if(run.next===questions.length){
+      if(run.next===this.questions.length){
         run.done=true
         report({key:run.key,stage:'complete',elapsedMs})
       }

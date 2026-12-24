@@ -1,4 +1,4 @@
-param([switch]$TestOnly, [switch]$Dev, [switch]$Acceptance, [switch]$Benchmark, [switch]$PerformanceProbe)
+param([switch]$TestOnly, [switch]$BrowserProbe, [switch]$Dev, [switch]$Acceptance, [switch]$Benchmark, [switch]$PerformanceProbe)
 $ErrorActionPreference = 'Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
@@ -40,6 +40,8 @@ try {
         $configPath = Join-Path $env:CARGO_TARGET_DIR 'runtime-benchmark.conf.json'
         Set-Content -LiteralPath $configPath -Encoding utf8 -Value '{"identifier":"com.local.airi-companion.runtimebench","app":{"windows":[{"title":"AIRI runtime benchmark","width":1060,"height":700,"visible":false}]}}'
         & ./node_modules/.bin/tauri.cmd build --target x86_64-pc-windows-msvc --no-bundle --features runtime-benchmark --config $configPath
+    } elseif ($BrowserProbe) {
+        cargo test --manifest-path src-tauri/Cargo.toml --locked --release --target x86_64-pc-windows-msvc browser_media_bridge -- --ignored --nocapture --test-threads=1
     } elseif ($PerformanceProbe) {
         cargo test --manifest-path src-tauri/Cargo.toml --locked --release --target x86_64-pc-windows-msvc journal::performance:: -- --ignored --nocapture --test-threads=1
     } elseif ($TestOnly) {
@@ -60,7 +62,7 @@ try {
     } elseif ($Acceptance) {
         $release = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release'
         Copy-Item -LiteralPath (Join-Path $release 'airi-companion.exe') -Destination (Join-Path $release 'airi-companion-acceptance.exe') -Force
-    } elseif (!$TestOnly -and !$Dev) {
+    } elseif (!$TestOnly -and !$Dev -and !$BrowserProbe -and !$PerformanceProbe) {
         $config = Get-Content -Raw -Encoding utf8 'src-tauri/tauri.conf.json' | ConvertFrom-Json
         $installer = "$($config.productName)_$($config.version)_x64-setup.exe"
         $bundle = 'x86_64-pc-windows-msvc/release/bundle/nsis'

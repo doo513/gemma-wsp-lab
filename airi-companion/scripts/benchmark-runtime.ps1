@@ -4,6 +4,7 @@ param(
   [string]$Projector,
   [int]$Port=18091,
   [switch]$Build,
+  [switch]$Evidence,
   [switch]$YouTube
 )
 $ErrorActionPreference='Stop'
@@ -31,7 +32,7 @@ Write-Output "Benchmark $dir"
   asrFallbackMode='off'; auditReplayEnabled=(!$YouTube)
 } | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $dir 'settings.json')
 $results=Join-Path $dir 'results.jsonl'
-$phases = if ($YouTube) { @('youtube','youtube_restore') } else { @('observe','restore') }
+$phases = if ($Evidence) { @('evidence') } elseif ($YouTube) { @('youtube','youtube_restore') } else { @('observe','restore') }
 foreach ($phase in $phases) {
   $env:AIRI_BENCH_PHASE=$phase
   $p=Start-Process -FilePath $exe -WindowStyle Hidden -PassThru

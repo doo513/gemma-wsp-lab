@@ -1,0 +1,255 @@
+{
+  "policy": "adaptive",
+  "events": [
+    {
+      "beats": [
+        {
+          "atMs": 1798090269303,
+          "evidenceTimesMs": [
+            42
+          ],
+          "frameIds": [
+            1
+          ],
+          "input": "scene",
+          "mediaPosMs": 42,
+          "playbackGen": 1,
+          "seq": 3,
+          "text": "파란색과 빨간색 팀의 점수는 각각 7점이다."
+        },
+        {
+          "atMs": 1798090279157,
+          "evidenceTimesMs": [
+            11042
+          ],
+          "frameIds": [
+            2
+          ],
+          "input": "scene",
+          "mediaPosMs": 11042,
+          "playbackGen": 1,
+          "seq": 5,
+          "text": "파란색 칸에 9, 빨간색 칸에 7이 표시되어 있다."
+        },
+        {
+          "atMs": 1798090289033,
+          "evidenceTimesMs": [
+            21042
+          ],
+          "frameIds": [
+            3
+          ],
+          "input": "scene",
+          "mediaPosMs": 21042,
+          "playbackGen": 1,
+          "seq": 7,
+          "text": "현재 점수는 블루 9점, 레드 7점이며 'TIME OUT' 상태이다."
+        },
+        {
+          "atMs": 1798090292922,
+          "evidenceTimesMs": [
+            22583
+          ],
+          "frameIds": [
+            4
+          ],
+          "input": "scene",
+          "mediaPosMs": 22583,
+          "playbackGen": 1,
+          "seq": 9,
+          "text": "파란색 칸에 9, 빨간색 칸에 7이 표시되어 있다."
+        },
+        {
+          "atMs": 1798090300148,
+          "evidenceTimesMs": [
+            32042
+          ],
+          "frameIds": [
+            5
+          ],
+          "input": "scene",
+          "mediaPosMs": 32042,
+          "playbackGen": 1,
+          "seq": 11,
+          "text": "파란색 칸에는 9, 빨간색 칸에는 10이 표시되어 있다."
+        }
+      ],
+      "binary": 5,
+      "bytes": 85630,
+      "captions": 0,
+      "frames": 5,
+      "kind": "timeline",
+      "positionMs": 41167
+    },
+    {
+      "cache": 0,
+      "elapsedMs": 3840,
+      "error": null,
+      "frames": 0,
+      "key": "sequence",
+      "kind": "answer",
+      "readSeq": 11,
+      "reply": "관찰 기록에 따르면, 파란색과 빨간색 팀의 점수는 [00:00]에 각각 7점으로 시작했습니다. 이후 [00:11]에는 파란색이 9점, 빨간색이 7점으로 표시되었고, [00:21]에는 블루 9점, 레드 7점이며 'TIME OUT' 상태라는 문구가 나타났습니다. 마지막으로 [00:32]에는 파란색 칸에 9점, 빨간색 칸에 10점이 표시되었습니다.",
+      "text": "저장된 관찰 기록을 직접 조회해서 양쪽 점수가 어떤 순서로 바뀌었는지, 중간에 잠깐 나타난 문구가 있었는지 시각과 함께 알려 줘. 기록이 없으면 확인할 수 없다고 해 줘.",
+      "tools": [
+        "query_memory"
+      ],
+      "receipts": [
+        {
+          "tool": "query_memory",
+          "found": true,
+          "args": {},
+          "times": [
+            "00:00",
+            "00:11",
+            "00:21",
+            "00:22",
+            "00:32"
+          ]
+        }
+      ]
+    }
+  ],
+  "observationMetrics": [
+    {
+      "at": 1798090269286,
+      "cached": 0,
+      "calls": 1,
+      "captureAgeMs": 119,
+      "elapsedMs": 3581,
+      "event": 3,
+      "evidenceTimesMs": [
+        42
+      ],
+      "frameAtMs": 1798090265585,
+      "frameIds": [
+        1
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 42,
+      "modelFrameAgeMs": 240,
+      "ocrChars": 10,
+      "sampleAgeMs": 7,
+      "started": 1798090265704,
+      "tokens": 566,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090279155,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 16,
+      "elapsedMs": 2554,
+      "event": 5,
+      "evidenceTimesMs": [
+        11042
+      ],
+      "frameAtMs": 1798090276584,
+      "frameIds": [
+        2
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 11042,
+      "modelFrameAgeMs": 89,
+      "ocrChars": 10,
+      "sampleAgeMs": 3,
+      "started": 1798090276600,
+      "tokens": 566,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090289030,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 14,
+      "elapsedMs": 2438,
+      "event": 7,
+      "evidenceTimesMs": [
+        21042
+      ],
+      "frameAtMs": 1798090286577,
+      "frameIds": [
+        3
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 21042,
+      "modelFrameAgeMs": 72,
+      "ocrChars": 21,
+      "sampleAgeMs": 2,
+      "started": 1798090286591,
+      "tokens": 569,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090292920,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 2612,
+      "elapsedMs": 2190,
+      "event": 9,
+      "evidenceTimesMs": [
+        22583
+      ],
+      "frameAtMs": 1798090288117,
+      "frameIds": [
+        4
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 22583,
+      "modelFrameAgeMs": 2670,
+      "ocrChars": 10,
+      "sampleAgeMs": 1,
+      "started": 1798090290729,
+      "tokens": 566,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798090300145,
+      "cached": 252,
+      "calls": 1,
+      "captureAgeMs": 15,
+      "elapsedMs": 2553,
+      "event": 11,
+      "evidenceTimesMs": [
+        32042
+      ],
+      "frameAtMs": 1798090297577,
+      "frameIds": [
+        5
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 32042,
+      "modelFrameAgeMs": 77,
+      "ocrChars": 10,
+      "sampleAgeMs": 2,
+      "started": 1798090297592,
+      "tokens": 566,
+      "visualDecision": false,
+      "visualProposed": false
+    }
+  ]
+}

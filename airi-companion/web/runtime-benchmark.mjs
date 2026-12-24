@@ -48,7 +48,7 @@ export async function exercise({ invoke, state, episode, flush }) {
     const fin=state.lastFinishedMeta
     await flush()
     await log('answer',{key,text,started:start,elapsedMs:Date.now()-start,reply:state.messages.at(-1)?.content,
-      readSeq:fin?.readSeq,tools:fin?.toolsUsed,steps:fin?.toolSteps,frames:fin?.attachedCount,cache:fin?.promptCachedTokens,
+      readSeq:fin?.readSeq,tools:fin?.toolsUsed,steps:fin?.toolSteps,verification:fin?.verification,frames:fin?.attachedCount,cache:fin?.promptCachedTokens,
       error:fin?null:document.querySelector('#messages')?.innerText?.slice(-180)})
   }
   const observed = async (key,n) => {
@@ -61,8 +61,59 @@ export async function exercise({ invoke, state, episode, flush }) {
     await log('startup',{phase,restored:episode.ledger.sessionStatus,events:episode.ledger.events.length,
       tasks:episode.ledger.tasks.length,card:episode.ledger.exportStateCardSnapshot(),memory:await invoke('memory_status')})
     await waitFor(()=>state.connected,'model',160000)
+    if (phase==='temporal' || phase==='temporal-shapes') {
+      // The real unpacked MV3 extension drives the bridge. Do not inject a
+      // sample, a caption, or ground truth into the observation prompt.
+      await log('player_ready',{phase})
+      await waitFor(()=>state.extBridge?.connected && episode.current?.videoId,'extension',80000)
+      await waitFor(()=>episode.current?.playbackStatus==='paused' &&
+        episode.current.positionMs>=39000,'playback',110000)
+      await waitFor(()=>!state.beatBusy,'observer drain',45000)
+      await flush()
+      const st=await invoke('ws_ingest_status')
+      await log('timeline',{frames:st.framesReceived,binary:st.binaryFrames,bytes:st.framePayloadBytes,
+        captions:st.captionLines,positionMs:st.positionMs,beats:episode.beatLog,run:episode.current.episodeId})
+      await ask('sequence',phase==='temporal-shapes'
+        ? '저장된 관찰 기록을 직접 조회해서 도형의 색과 위치가 시간 순서대로 어떻게 변했는지 시각과 함께 알려 줘. 확인하지 못한 부분은 구분해 줘.'
+        : '저장된 관찰 기록을 직접 조회해서 양쪽 점수가 어떤 순서로 바뀌었는지, 중간에 잠깐 나타난 문구가 있었는지 시각과 함께 알려 줘. 기록이 없으면 확인할 수 없다고 해 줘.')
+      await log('complete',{phase,memory:await invoke('memory_status')})
+      return
+    }
     await cmd('connect')
     await waitFor(()=>state.extBridge?.connected,'bridge',8000)
+    if (phase==='evidence'){
+      await media(1000)
+      await waitFor(()=>episode.current?.isLive,'live source')
+      await delay(2500)
+      await media(3600)
+      await waitFor(()=>state.extBridge?.ready,'ready handshake')
+      const c=document.createElement('canvas')
+      c.width=820;c.height=460
+      const g=c.getContext('2d')
+      for(const [n,pattern] of [[1,[0,0]],[2,[0,1]],[3,[1,0]],[4,[1,1]]]){
+        g.fillStyle='#292831';g.fillRect(0,0,820,460)
+        for(let i=0;i<2;i++) {
+          const x=235+i*350
+          g.fillStyle='#080a0b';g.fillRect(x-46,249,92,72)
+          g.beginPath();g.arc(x,196,71,0,Math.PI*2)
+          g.fillStyle=pattern[i]?'#fff4a0':'#393c3e';g.fill()
+          g.strokeStyle='#bbbec2';g.lineWidth=4;g.stroke()
+        }
+        await media(n*5000)
+        await send({type:'video_frame',width:820,height:460,mediaPosMs:n*5000,wallMs:Date.now(),sceneCut:true,jpegBase64:c.toDataURL('image/jpeg',.91)})
+        await observed('sample'+n,n)
+      }
+      await send({type:'caption_or_chat',kind:'caption',text:'등록 인원 중 3분의 2는 수업을 처음 듣습니다.',wallMs:Date.now()})
+      await delay(200)
+      await ask('now','현재 원본 화면에서 보이는 두 물체의 왼쪽과 오른쪽 상태를 확인해 줘.')
+      await ask('sequence','저장된 영상 기록을 조회해 장면 상태가 바뀐 순서를 근거 시각과 함께 말해 줘.')
+      await ask('ratio','조금 전 수강생 비율이 얼마였어?')
+      await ask('compound','저장된 시각별 장면의 변화와 자막에 나온 수강생의 비율을 각각 조회해서 알려 줘.')
+      await ask('conversation','이번 대화의 첫 번째 질문과 답변을 대화 기록에서 직접 검색해 줘.')
+      await ask('no','화면을 보거나 조회하지 말고 인사만 해 줘.')
+      await log('complete',{phase})
+      return
+    }
     if (phase === 'youtube' || phase === 'youtube_restore') {
       await log('player_ready',{phase})
       let lastPos=0, seen=0, stop=false, previous=null, live=false, delivered=0, lastCaption=''

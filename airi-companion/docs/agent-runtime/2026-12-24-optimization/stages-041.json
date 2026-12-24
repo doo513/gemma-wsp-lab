@@ -1,0 +1,65 @@
+{
+  "build": "0.4.1",
+  "vod": {
+    "wallMs": 95669,
+    "watchRecords": 86,
+    "runs": 86,
+    "distinctPositionCount": 30,
+    "lastPositionMs": 84976,
+    "maxConfirmedMs": 0,
+    "medianNewRunIntervalMs": 1011,
+    "observations": 1,
+    "visualDecisions": 1,
+    "requests": 0,
+    "framesDelta": 0
+  },
+  "liveDialogue": [
+    {
+      "minute": 1,
+      "modelRequestMs": [
+        9743
+      ],
+      "backendMs": 9756,
+      "domFirstMs": 9813,
+      "uiCompleteMs": 9813,
+      "tools": [],
+      "referenceCount": 0
+    },
+    {
+      "minute": 6,
+      "modelRequestMs": [
+        6693
+      ],
+      "backendMs": 6697,
+      "domFirstMs": 977,
+      "uiCompleteMs": 6733,
+      "tools": [],
+      "referenceCount": 0
+    },
+    {
+      "minute": 12,
+      "modelRequestMs": [
+        3087,
+        4334
+      ],
+      "backendMs": 7455,
+      "domFirstMs": 5102,
+      "uiCompleteMs": 7505,
+      "tools": [
+        "query_memory"
+      ],
+      "referenceCount": 7
+    },
+    {
+      "minute": 18,
+      "modelRequestMs": [
+        2768
+      ],
+      "backendMs": 2769,
+      "domFirstMs": 2776,
+      "uiCompleteMs": 2776,
+      "tools": [],
+      "referenceCount": 0
+    }
+  ]
+}

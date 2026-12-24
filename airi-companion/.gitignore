@@ -7,3 +7,4 @@ __pycache__/
 /web/public/mediapipe/
 /web/vendor/
 /src-tauri/models/
+/src-tauri/.cargo/config.toml

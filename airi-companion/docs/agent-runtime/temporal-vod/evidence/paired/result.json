@@ -1,0 +1,267 @@
+{
+  "policy": "paired",
+  "events": [
+    {
+      "beats": [
+        {
+          "atMs": 1798089968683,
+          "evidenceTimesMs": [
+            42
+          ],
+          "frameIds": [
+            1
+          ],
+          "input": "scene",
+          "mediaPosMs": 42,
+          "playbackGen": 1,
+          "seq": 3,
+          "text": "파란색은 2점, 빨간색은 1점으로 점수가 표시되어 있다."
+        },
+        {
+          "atMs": 1798089976668,
+          "evidenceTimesMs": [
+            42,
+            9417
+          ],
+          "frameIds": [
+            1,
+            2
+          ],
+          "input": "scene",
+          "mediaPosMs": 9417,
+          "playbackGen": 1,
+          "seq": 5,
+          "text": "파란색은 2점, 빨간색은 3점으로 점수가 표시되어 있다."
+        },
+        {
+          "atMs": 1798089986834,
+          "evidenceTimesMs": [
+            9417,
+            18333
+          ],
+          "frameIds": [
+            2,
+            3
+          ],
+          "input": "scene",
+          "mediaPosMs": 18333,
+          "playbackGen": 1,
+          "seq": 7,
+          "text": "파란색은 2점, 빨간색은 3점으로 점수가 표시되어 있으며 화면 하단에 'REVIEW'라는 글자가 있다."
+        },
+        {
+          "atMs": 1798089991448,
+          "evidenceTimesMs": [
+            18333,
+            20458
+          ],
+          "frameIds": [
+            3,
+            4
+          ],
+          "input": "scene",
+          "mediaPosMs": 20458,
+          "playbackGen": 1,
+          "seq": 9,
+          "text": "파란색은 2점, 빨간색은 3점으로 점수가 표시되어 있으며 화면 하단에 'REVIEW'라는 글자가 있다."
+        },
+        {
+          "atMs": 1798089997018,
+          "evidenceTimesMs": [
+            20458,
+            29375
+          ],
+          "frameIds": [
+            4,
+            5
+          ],
+          "input": "scene",
+          "mediaPosMs": 29375,
+          "playbackGen": 1,
+          "seq": 11,
+          "text": "파란색은 4점, 빨간색은 3점으로 점수가 표시되어 있으며 화면 하단에 'REVIEW'라는 글자가 있다."
+        }
+      ],
+      "binary": 5,
+      "bytes": 87463,
+      "captions": 0,
+      "frames": 5,
+      "kind": "timeline",
+      "positionMs": 41170
+    },
+    {
+      "cache": 0,
+      "elapsedMs": 4759,
+      "error": null,
+      "frames": 0,
+      "key": "sequence",
+      "kind": "answer",
+      "readSeq": 11,
+      "reply": "저장된 관찰 기록에서 양쪽 점수의 순서 변화나 중간에 나타난 문구에 대한 구체적인 정보는 찾을 수 없습니다.",
+      "text": "저장된 관찰 기록을 직접 조회해서 양쪽 점수가 어떤 순서로 바뀌었는지, 중간에 잠깐 나타난 문구가 있었는지 시각과 함께 알려 줘. 기록이 없으면 확인할 수 없다고 해 줘.",
+      "tools": [
+        "query_memory"
+      ],
+      "receipts": [
+        {
+          "tool": "query_memory",
+          "found": false,
+          "args": {
+            "query": "점수 변화 및 문구"
+          },
+          "times": []
+        }
+      ]
+    }
+  ],
+  "observationMetrics": [
+    {
+      "at": 1798089968679,
+      "cached": 0,
+      "calls": 1,
+      "captureAgeMs": 177,
+      "elapsedMs": 4819,
+      "event": 3,
+      "evidenceTimesMs": [
+        42
+      ],
+      "frameAtMs": 1798089963682,
+      "frameIds": [
+        1
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 42,
+      "modelFrameAgeMs": 281,
+      "ocrChars": 10,
+      "sampleAgeMs": 3,
+      "started": 1798089963859,
+      "tokens": 571,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798089976665,
+      "cached": 257,
+      "calls": 1,
+      "captureAgeMs": 13,
+      "elapsedMs": 3595,
+      "event": 5,
+      "evidenceTimesMs": [
+        42,
+        9417
+      ],
+      "frameAtMs": 1798089973056,
+      "frameIds": [
+        1,
+        2
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 9417,
+      "modelFrameAgeMs": 63,
+      "ocrChars": 10,
+      "sampleAgeMs": 1,
+      "started": 1798089973069,
+      "tokens": 846,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798089986832,
+      "cached": 257,
+      "calls": 1,
+      "captureAgeMs": 15,
+      "elapsedMs": 4839,
+      "event": 7,
+      "evidenceTimesMs": [
+        9417,
+        18333
+      ],
+      "frameAtMs": 1798089981977,
+      "frameIds": [
+        2,
+        3
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 18333,
+      "modelFrameAgeMs": 72,
+      "ocrChars": 19,
+      "sampleAgeMs": 2,
+      "started": 1798089981992,
+      "tokens": 884,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798089991445,
+      "cached": 257,
+      "calls": 1,
+      "captureAgeMs": 3329,
+      "elapsedMs": 4018,
+      "event": 9,
+      "evidenceTimesMs": [
+        18333,
+        20458
+      ],
+      "frameAtMs": 1798089984098,
+      "frameIds": [
+        3,
+        4
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 20458,
+      "modelFrameAgeMs": 3378,
+      "ocrChars": 10,
+      "sampleAgeMs": 2,
+      "started": 1798089987427,
+      "tokens": 893,
+      "visualDecision": false,
+      "visualProposed": false
+    },
+    {
+      "at": 1798089997015,
+      "cached": 257,
+      "calls": 1,
+      "captureAgeMs": 10,
+      "elapsedMs": 3985,
+      "event": 11,
+      "evidenceTimesMs": [
+        20458,
+        29375
+      ],
+      "frameAtMs": 1798089993019,
+      "frameIds": [
+        4,
+        5
+      ],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "scene",
+      "lane": 1,
+      "mediaPosMs": 29375,
+      "modelFrameAgeMs": 75,
+      "ocrChars": 10,
+      "sampleAgeMs": 1,
+      "started": 1798089993029,
+      "tokens": 904,
+      "visualDecision": false,
+      "visualProposed": false
+    }
+  ]
+}

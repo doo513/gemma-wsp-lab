@@ -23,13 +23,15 @@ impl Journal {
         std::fs::create_dir_all(dir).ok();
         let mut db = Connection::open(dir.join("library.sqlite3"))?;
         db.busy_timeout(std::time::Duration::from_secs(2))?;
-        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;
+        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
         CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY,title TEXT,updated INTEGER,active INTEGER);
         CREATE UNIQUE INDEX IF NOT EXISTS active_thread ON threads(active) WHERE active=1;
         CREATE TABLE IF NOT EXISTS messages(seq INTEGER PRIMARY KEY,thread TEXT REFERENCES threads(id) ON DELETE CASCADE,mid TEXT UNIQUE,at INTEGER,role TEXT,body TEXT,origin TEXT,run TEXT,detail TEXT);
         CREATE INDEX IF NOT EXISTS by_thread ON messages(thread,seq);
         CREATE TABLE IF NOT EXISTS memories(id INTEGER PRIMARY KEY AUTOINCREMENT,body TEXT UNIQUE,at INTEGER,origin TEXT,approved INTEGER,version INTEGER DEFAULT 1);
         CREATE TABLE IF NOT EXISTS note_links(mid INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE, message_id TEXT REFERENCES messages(mid) ON DELETE SET NULL);
+        CREATE INDEX IF NOT EXISTS recent_threads ON threads(updated DESC,id);
+        CREATE INDEX IF NOT EXISTS approved_memories ON memories(approved,at DESC,id DESC);
         CREATE TABLE IF NOT EXISTS memory_log(seq INTEGER PRIMARY KEY,mid INTEGER,op TEXT,at INTEGER);
         ")?;
         let count: i64 = db.query_row("SELECT count(*) FROM threads", [], |r| r.get(0))?;
@@ -56,6 +58,20 @@ impl Journal {
             Self::create(&tx)?;
             tx.commit()?;
         }
+        // External-content FTS indexes text only, never the large tool payloads.
+        let tx = db.transaction()?;
+        let version: i32 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        tx.execute_batch("CREATE VIRTUAL TABLE IF NOT EXISTS chat_fts USING fts5(body,content='messages',content_rowid='seq',tokenize='trigram');
+            CREATE TRIGGER IF NOT EXISTS chat_added AFTER INSERT ON messages BEGIN
+            INSERT INTO chat_fts(rowid,body) VALUES(new.seq,new.body); END;
+            CREATE TRIGGER IF NOT EXISTS chat_removed AFTER DELETE ON messages BEGIN
+            INSERT INTO chat_fts(chat_fts,rowid,body) VALUES('delete',old.seq,old.body); END;")?;
+        if version == 0 {
+            tx.execute_batch(
+                "INSERT INTO chat_fts(chat_fts) VALUES('rebuild');PRAGMA user_version=1;",
+            )?
+        }
+        tx.commit()?;
         Ok(Self(Mutex::new(db)))
     }
     fn create(db: &Connection) -> rusqlite::Result<()> {
@@ -68,51 +84,84 @@ impl Journal {
     }
     pub fn notes(&self, query: &str) -> Vec<String> {
         let db = self.0.lock().unwrap();
-        let Ok(mut stmt) =
-            db.prepare("SELECT body FROM memories WHERE approved=1 ORDER BY at DESC,id DESC")
-        else {
+        let lower = query.to_lowercase();
+        let terms: Vec<_> = lower
+            .split_whitespace()
+            .filter(|w| w.chars().count() > 1)
+            .take(12)
+            .collect();
+        let mut stmt=match db.prepare_cached("SELECT body FROM memories WHERE approved=1
+            ORDER BY (SELECT count(*) FROM json_each(?1) WHERE instr(lower(memories.body),value)>0) DESC, at DESC,id DESC LIMIT 5"){
+            Ok(s)=>s,Err(_)=>return vec![]
+        };
+        let Ok(rows) = stmt.query_map([json!(terms).to_string()], |r| r.get::<_, String>(0)) else {
             return vec![];
         };
-        let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) else {
-            return vec![];
-        };
-        let q = query.to_lowercase();
-        let mut v: Vec<_> = rows.flatten().filter(|s| safe(s)).collect();
-        v.sort_by_key(|s| {
-            std::cmp::Reverse(
-                q.split_whitespace()
-                    .filter(|w| w.chars().count() > 1 && s.to_lowercase().contains(w))
-                    .count(),
-            )
-        });
-        v.into_iter().take(5).map(|s| clipped(&s, 140)).collect()
+        rows.flatten()
+            .filter(|s| safe(s))
+            .map(|v| clipped(&v, 140))
+            .collect()
     }
     pub fn past_chat(&self, id: &str, query: &str, cutoff: u64) -> Value {
         let db = self.0.lock().unwrap();
-        let data = Self::messages(&db, id, cutoff).unwrap_or_default();
-        let q = query.trim().to_lowercase();
-        let mut found: Vec<_> = data
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(_, m)| {
-                let body = m["content"].as_str().unwrap_or("").to_lowercase();
-                q.is_empty() || q.split_whitespace().any(|w| body.contains(w))
-            })
-            .take(4)
-            .map(|(i, _)| i)
-            .flat_map(|i| i.saturating_sub(1)..=(i + 1).min(data.len() - 1))
-            .collect();
-        found.sort();
-        found.dedup();
-        let hits:Vec<_>=found.iter().map(|&i|json!({"id":data[i]["id"],"role":data[i]["role"],"at":data[i]["at"],"text":clipped(data[i]["content"].as_str().unwrap_or(""),180)})).collect();
-        json!({"found":!hits.is_empty(),"messages":hits,"kind":"conversation"})
+        let read = || -> rusqlite::Result<Vec<Value>> {
+            let lower = query.to_lowercase();
+            let terms: Vec<_> = lower.split_whitespace().take(8).collect();
+            let needle = terms
+                .iter()
+                .map(|w| format!("\"{}\"", w.replace('"', "\"\"")))
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            let (condition, value) = if terms.is_empty() {
+                ("?3='' ", String::new())
+            } else if terms.iter().any(|w| w.chars().count() < 3) {
+                (
+                    "EXISTS(SELECT 1 FROM json_each(?3) WHERE instr(lower(body),value)>0)",
+                    json!(terms).to_string(),
+                )
+            } else {
+                (
+                    "seq IN(SELECT rowid FROM chat_fts WHERE chat_fts MATCH ?3)",
+                    needle,
+                )
+            };
+            let sql=format!("WITH matches AS (SELECT seq FROM messages WHERE thread=?1 AND at<=?2 AND {condition} ORDER BY seq DESC LIMIT 4),
+              nearby AS (SELECT seq FROM matches UNION SELECT (SELECT max(m.seq) FROM messages m WHERE thread=?1 AND m.seq<x.seq AND m.at<=?2) FROM matches x
+               UNION SELECT (SELECT min(m.seq) FROM messages m WHERE thread=?1 AND m.seq>x.seq AND m.at<=?2) FROM matches x)
+              SELECT mid,role,at,substr(body,1,220) FROM messages WHERE seq IN nearby AND thread=?1 AND at<=?2 ORDER BY seq");
+            let mut stmt = db.prepare_cached(&sql)?;
+            let rows=stmt.query_map(params![id,cutoff.min(i64::MAX as u64),value],|r|
+                Ok(json!({"id":r.get::<_,String>(0)?,"role":r.get::<_,String>(1)?,"at":r.get::<_,u64>(2)?,"text":r.get::<_,String>(3)?})))?;
+            rows.collect()
+        };
+        match read() {
+            Ok(hits) => {
+                // Always identify which exchange actually opened this thread,
+                // separate from matches and neighbours of the search term.
+                let opening=(||->rusqlite::Result<Vec<Value>>{
+                    let mut q=db.prepare_cached("SELECT mid,role,at,substr(body,1,220) FROM messages
+                        WHERE thread=?1 AND at<=?2 AND role IN ('user','assistant') AND origin!='proactive'
+                        ORDER BY seq LIMIT 2")?;
+                    let rows=q.query_map(params![id,cutoff.min(i64::MAX as u64)],|r|
+                        Ok(json!({"id":r.get::<_,String>(0)?,"role":r.get::<_,String>(1)?,"at":r.get::<_,u64>(2)?,"text":r.get::<_,String>(3)?,"ordinal":"opening"})))?;
+                    rows.collect()
+                })().unwrap_or_default();
+                let matched=!hits.is_empty();
+                let mut all=opening;
+                for v in hits {
+                    if !all.iter().any(|s|s["id"]==v["id"]){all.push(v)}
+                }
+                json!({"found":!all.is_empty(),"matched":matched,"messages":all,"kind":"conversation",
+                  "status":if matched{"ok"}else if all.is_empty(){"no_match"}else{"partial"}})
+            },
+            Err(_) => json!({"found":false,"error":"대화 조회 실패"}),
+        }
     }
-    fn messages(db: &Connection, id: &str, until: u64) -> rusqlite::Result<Vec<Value>> {
-        let mut stmt=db.prepare("SELECT mid,at,role,body,origin,run,detail FROM messages WHERE thread=? AND at<=? ORDER BY seq")?;
-        let rows=stmt.query_map(params![id,until],|r|{
+    fn messages(db: &Connection, id: &str, before: i64) -> rusqlite::Result<Vec<Value>> {
+        let mut stmt=db.prepare_cached("SELECT mid,at,role,body,origin,run,detail!='',seq FROM messages WHERE thread=?1 AND seq<?2 ORDER BY seq DESC LIMIT 81")?;
+        let rows=stmt.query_map(params![id,before],|r|{
             let origin:String=r.get(4)?;
-            Ok(json!({"id":r.get::<_,String>(0)?,"at":r.get::<_,u64>(1)?,"role":r.get::<_,String>(2)?,"content":r.get::<_,String>(3)?,"proactive":origin=="proactive","origin":origin,"run":r.get::<_,String>(5)?,"detail":r.get::<_,String>(6)?}))
+            Ok(json!({"id":r.get::<_,String>(0)?,"at":r.get::<_,u64>(1)?,"role":r.get::<_,String>(2)?,"content":r.get::<_,String>(3)?,"proactive":origin=="proactive","origin":origin,"run":r.get::<_,String>(5)?,"hasDetail":r.get::<_,bool>(6)?,"cursor":r.get::<_,i64>(7)?}))
         })?;
         rows.collect()
     }
@@ -252,23 +301,59 @@ impl Journal {
                         )?;
                     }
                 }
+                "detail" if current == id => {
+                    return tx.query_row(
+                        "SELECT detail FROM messages WHERE thread=? AND mid=?",
+                        params![id, data["message"].as_str().unwrap_or("")],
+                        |r| Ok(json!(r.get::<_, String>(0)?)),
+                    );
+                }
                 "open" | "list" => {}
                 _ => return Err(rusqlite::Error::InvalidQuery),
             }
             let active: String =
                 tx.query_row("SELECT id FROM threads WHERE active=1", [], |r| r.get(0))?;
-            let mut a=tx.prepare("SELECT id,title,updated,(SELECT count(*) FROM messages WHERE thread=threads.id) FROM threads ORDER BY updated DESC,rowid DESC")?;
-            let threads=a.query_map([],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"updated":r.get::<_,u64>(2)?,"count":r.get::<_,i64>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            let mut b = tx.prepare(
-                "SELECT id,body,at,origin,approved,version FROM memories ORDER BY at DESC,id DESC",
-            )?;
-            let notes=b.query_map([],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"text":r.get::<_,String>(1)?,"at":r.get::<_,u64>(2)?,"origin":r.get::<_,String>(3)?,"approved":r.get::<_,bool>(4)?,"version":r.get::<_,u32>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            let mut c =
-                tx.prepare("SELECT mid,op,at FROM memory_log ORDER BY seq DESC LIMIT 100")?;
-            let log=c.query_map([],|r|Ok(json!({"mid":r.get::<_,i64>(0)?,"op":r.get::<_,String>(1)?,"at":r.get::<_,u64>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(
-                json!({"id":active,"threads":threads,"notes":notes,"log":log,"messages":Self::messages(&tx,&active,i64::MAX as u64)?}),
-            )
+            let page = data["page"].as_str().unwrap_or("threads");
+            let before = data["before"].as_i64().unwrap_or(i64::MAX);
+            let title: String =
+                tx.query_row("SELECT title FROM threads WHERE id=?", [&active], |r| {
+                    r.get(0)
+                })?;
+            let mut out = json!({"id":active,"title":title,"next":null});
+            if matches!(op, "select" | "new" | "open") || (op == "list" && page == "messages") {
+                let mut items = Self::messages(&tx, &active, before)?;
+                if items.len() > 80 {
+                    items.truncate(80);
+                    out["next"] = items[79]["cursor"].clone();
+                }
+                items.reverse();
+                out["messages"] = json!(items);
+            } else if op == "list" && page == "threads" {
+                let mut a=tx.prepare("SELECT id,title,updated,(SELECT count(*) FROM messages WHERE thread=threads.id) FROM threads ORDER BY updated DESC,id LIMIT 81 OFFSET ?")?;
+                let offset = data["offset"].as_u64().unwrap_or(0);
+                let mut threads=a.query_map([offset],|r|Ok(json!({"id":r.get::<_,String>(0)?,"title":r.get::<_,String>(1)?,"updated":r.get::<_,u64>(2)?,"count":r.get::<_,i64>(3)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                if threads.len() > 80 {
+                    threads.pop();
+                    out["next"] = json!(offset + 80)
+                }
+                out["threads"] = json!(threads);
+            }
+            if (op == "list" && page == "notes")
+                || matches!(op, "note" | "candidate" | "edit" | "clear")
+            {
+                let offset = data["offset"].as_u64().unwrap_or(0);
+                let mut b=tx.prepare("SELECT id,body,at,origin,approved,version FROM memories ORDER BY at DESC,id DESC LIMIT 81 OFFSET ?")?;
+                let mut notes=b.query_map([offset],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"text":r.get::<_,String>(1)?,"at":r.get::<_,u64>(2)?,"origin":r.get::<_,String>(3)?,"approved":r.get::<_,bool>(4)?,"version":r.get::<_,u32>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                if notes.len() > 80 {
+                    notes.pop();
+                    out["next"] = json!(offset + 80)
+                }
+                out["notes"] = json!(notes);
+                let mut c =
+                    tx.prepare("SELECT mid,op,at FROM memory_log ORDER BY seq DESC LIMIT 100")?;
+                out["log"]=json!(c.query_map([],|r|Ok(json!({"mid":r.get::<_,i64>(0)?,"op":r.get::<_,String>(1)?,"at":r.get::<_,u64>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?);
+            }
+            Ok(out)
         };
         let result = task().map_err(|e| {
             if matches!(e, rusqlite::Error::InvalidQuery) {
@@ -295,8 +380,14 @@ pub fn library(
         let restored = memory.activate(sid)?;
         out["restored"] = json!(restored);
     }
-    if op == "list" {
-        out["events"] = json!(memory.visible_log())
+    if op == "list" && data["page"] == "session" {
+        let p = memory.log_page(
+            data["before"].as_i64().unwrap_or(i64::MAX),
+            data["filter"].as_str().unwrap_or(""),
+        )?;
+        for k in ["events", "runs", "next"] {
+            out[k] = p[k].clone()
+        }
     }
     Ok(out)
 }
@@ -344,7 +435,16 @@ mod tests {
         assert_eq!(j.execute("open", &json!({})).unwrap()["id"], second["id"]);
         let h = j.execute("select", &json!({"id":first})).unwrap();
         assert_eq!(h["messages"].as_array().unwrap().len(), 2);
-        assert_eq!(h["messages"][1]["detail"], "도구 결과");
+        assert_eq!(h["messages"][1]["hasDetail"], true);
+        assert_eq!(
+            j.execute("detail", &json!({"id":first,"message":"a1"}))
+                .unwrap(),
+            "도구 결과"
+        );
+        assert_eq!(
+            j.past_chat(first.as_str().unwrap(), "첫 응답", i64::MAX as u64)["found"],
+            true
+        );
         j.execute("edit", &json!({"mid":id,"text":"짧게"})).unwrap();
         assert_eq!(j.notes(""), vec!["짧게"]);
         j.execute("forget", &json!({"mid":id})).unwrap();

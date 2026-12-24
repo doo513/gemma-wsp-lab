@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "airi-companion"
-version = "0.3.2"
+version = "0.7.0"
 dependencies = [
  "airi-agent-runtime",
  "base64 0.22.1",

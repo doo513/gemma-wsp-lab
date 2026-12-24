@@ -1,0 +1,6 @@
+test ws_ingest::browser_test::browser_media_bridge ... AIRI fixture connected 151.0.7922.34
+AIRI_VOD {"captionLines":2,"frame":{"acquireUs":200,"binary":true,"bytes":28577,"drawUs":800,"encodeUs":43700,"ingressAgeMs":48,"playerMs":2033,"provider":"video_frame","rvfc":true},"frames":1}
+AIRI stream playing inf
+AIRI_LIVE {"frame":{"acquireUs":0,"binary":true,"bytes":2456,"drawUs":3400,"encodeUs":3800,"ingressAgeMs":9,"playerMs":1080,"provider":"video_frame","rvfc":true},"frames":2}
+AIRI fixture complete
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 92 filtered out; finished in 16.94s

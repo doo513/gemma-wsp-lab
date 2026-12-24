@@ -2,7 +2,7 @@
 
 import { CompanionSession, WindowClock, insertFeedItem, formatClock, formatLabel } from './companion-session.mjs'
 import { createLibrary } from './library.mjs'
-import { WatchStudy } from './watch-study.mjs'
+import { WatchStudy, describeTools, toolOutcome } from './watch-study.mjs'
 import { responderProfile } from './desktop-shell.mjs'
 
 const $ = sel => document.querySelector(sel)
@@ -66,7 +66,7 @@ const state = {
 const episode = new CompanionSession()
 let study = null
 function reportStudy(data) {
-  if (data.stage==='complete') toast('31분 관찰 및 중간 질문이 끝났습니다.')
+  if (data.stage==='complete') toast('관찰 평가 문항을 모두 마쳤습니다.')
   void invoke('watch_study',{data}).catch(e=>toast(String(e)))
 }
 // Serialize event, correction, checkpoint and delete operations across the IPC boundary.
@@ -322,7 +322,7 @@ function renderAllMessages() {
     box.innerHTML =
       '<div class="welcome-empty">' +
       '<h2>AIRI Companion 준비됨</h2>' +
-      '<p>유튜브 확장을 연결하면 <strong>라이브는 실시간 화면</strong>을, 일반 영상은 <strong>제목·챕터·자막</strong>을 먼저 확인합니다. 필요한 순간에만 원본 화면을 한 장 요청합니다.</p>' +
+      '<p>브라우저에서 영상 탭을 연결하면 <strong>라이브는 실시간 화면</strong>을, 일반 영상은 <strong>주요 장면과 자막</strong>을 함께 봅니다. 확장에서 장면 관찰을 끄면 화면은 요청할 때만 확인합니다.</p>' +
       '<button type="button" class="btn primary" data-action="open-share">함께 볼 창 선택하기</button>' +
       '</div>'
     return
@@ -394,30 +394,33 @@ function updateStatusUi() {
   const livePill = $('#preview-live-pill')
   const quickChips = $('#quick-chips')
   const extActive = Boolean(state.extBridge?.connected)
+  const awaiting = extActive && !state.extBridge.isAd && (!state.extBridge.watchable || !state.extBridge.ready)
+  const paused = extActive && !awaiting && state.extBridge.paused
   const active = Boolean(state.share || extActive)
   const workActive = Boolean(state.desktopWork?.target)
   if (shareBtn) shareBtn.classList.toggle('active', active)
   if (shareLabel) {
     shareLabel.textContent = extActive
-      ? (state.extBridge?.isAd ? '확장 · 광고 차단' : state.extBridge.isLive ? '라이브 관찰 중' : '플랫폼 정보 수신')
+      ? (state.extBridge.isAd ? '확장 · 광고 차단' : awaiting ? '영상 입력 대기' : paused ? '일시정지' : state.extBridge.isLive ? '라이브 관찰 중' : '플랫폼 정보 수신')
       : (state.share ? (state.share.live ? '창 라이브 관찰' : '창 · 요청 시 화면') : '영상 공유')
   }
   if (workBtn) workBtn.classList.toggle('active', workActive)
   if (workLabel) workLabel.textContent = workActive ? '작업 관찰 중' : '작업 창'
   if (livePill) {
     livePill.hidden = !active
-    livePill.querySelector('strong').textContent = extActive ? (state.extBridge.isLive ? 'LIVE' : 'VOD') : state.share?.live ? '창 LIVE' : '창'
+    livePill.querySelector('strong').textContent = extActive ? (state.extBridge.isAd ? 'AD' : awaiting ? '대기' : paused ? '정지' : state.extBridge.isLive ? 'LIVE' : 'VOD') : state.share?.live ? '창 LIVE' : '창'
   }
   const placeholder = $('#preview-placeholder')
   if (placeholder) {
     const vod = extActive && !state.extBridge.isLive
-    if (vod) {
+    const scenes = vod && state.extBridge.adaptiveVod
+    if (vod || awaiting || state.extBridge?.isAd) {
       $('#live-preview-img').hidden = true
       placeholder.hidden = false
     }
-    placeholder.querySelector('strong').textContent = vod ? '플랫폼 정보로 관찰 중' :
+    placeholder.querySelector('strong').textContent = state.extBridge?.isAd ? '광고 중 관찰 중단' : awaiting ? '영상 입력 대기' : paused ? '일시정지' : scenes ? '주요 장면과 자막 관찰 중' : vod ? '플랫폼 정보로 관찰 중' :
       state.share?.live || state.extBridge?.isLive ? '라이브 화면 수신 대기' : active ? '화면 요청 대기' : '함께 볼 창을 선택해 주세요'
-    placeholder.querySelector('.hint').textContent = vod ? '일반 영상은 필요할 때만 화면을 한 장 받습니다.' : '라이브만 실시간 화면을 사용합니다.'
+    placeholder.querySelector('.hint').textContent = scenes ? '첫 화면과 바뀐 장면을 확인합니다.' : vod ? '일반 영상은 필요할 때만 화면을 한 장 받습니다.' : '라이브만 실시간 화면을 사용합니다.'
     placeholder.querySelector('button').hidden = active
   }
   if (quickChips) quickChips.hidden = !active && !workActive
@@ -522,13 +525,13 @@ function updateStatusUi() {
   } else {
     if (fmtBadge) {
       fmtBadge.textContent = extActive
-        ? (state.extBridge?.isAd ? '광고 차단' : (ep?.isLive ? '라이브 · 실시간 화면' : '일반 영상 · 플랫폼 우선'))
+        ? (state.extBridge?.isAd ? '광고 차단' : (ep?.isLive ? '라이브 · 실시간 화면' : (state.extBridge?.adaptiveVod?'일반 영상 · 주요 장면':'일반 영상 · 플랫폼 우선')))
         : (state.share?.live ? '실시간 화면' : state.manualCropActive ? '고정 영역' : formatLabel())
     }
     if (audioKindPill) {
       if (extActive) {
         audioKindPill.textContent = state.extBridge?.captionActive
-          ? 'DOM 자막 (0MB)'
+          ? '자막 수신'
           : (state.extBridge?.asrActive ? (episode.lastUtteranceAt && Date.now()-episode.lastUtteranceAt<12000?'전사 수신':'전사 대기 · 소리 확인') : '자막 대기')
       } else {
         const kindMap = { speech: '말소리', music: '음악', sfx: '효과음', silent: '무음' }
@@ -555,7 +558,10 @@ function updateStatusUi() {
     const mot = vt?.motion
     const dimTag = vt?.cropWidth && vt?.cropHeight ? ` · ${vt.cropWidth}×${vt.cropHeight}` : ''
     if (statMotion) {
-      if (extActive && !state.extBridge.isLive) statMotion.textContent = '요청 시 한 장'
+      const frame=state.extBridge?.lastFrameInput
+      statMotion.title=frame ? [frame.provider,frame.binary?'JPEG 바이너리':'JPEG Base64',
+        frame.rvfc?'표시 프레임 시각':'플레이어 시각',frame.ingressAgeMs+'ms 후 수신'].join(' · ') : ''
+      if (extActive && !state.extBridge.isLive) statMotion.textContent = state.extBridge.adaptiveVod?'장면 변화 감지':'요청 시 한 장'
       else if (mot?.kind === 'cut') statMotion.textContent = `컷 전환${dimTag}`
       else if (mot?.kind === 'motion') statMotion.textContent = `움직임${dimTag}`
       else if (mot?.kind === 'still') statMotion.textContent = `정지${dimTag}`
@@ -578,7 +584,7 @@ const library=createLibrary({invoke,episode,state,notify:toast,flush:()=>memoryW
   activate:async snapshot=>{
     if(snapshot){
       stopSpeech()
-      const media=episode.current
+      const media=episode.current && {...episode.current,playbackGen:episode.playbackGen}
       if(state.threadId){
         state.drafts??=new Map()
         state.drafts.set(state.threadId,$('#draft').value)
@@ -867,6 +873,7 @@ async function runExtensionBridgeTick() {
   if (!ext || !ext.connected || ext.tickBusy) return
   ext.tickBusy = true
   try {
+    if (!ext.isAd&&ext.watchable)episode.refreshClock()
     if (!ext.isLive) {
       if (!ext.isAd && ext.watchable) void scheduleObservation()
       updateStatusUi()
@@ -894,7 +901,7 @@ async function runExtensionBridgeTick() {
       }
       if (!ext.isAd && ext.watchable) {
         const vRes = episode.ingestVisualTick(visualTick, nowMs)
-        if (vRes.sceneCut) pushFeed('cut', '확장 장면 전환 (100% 크롭)')
+        if (vRes.sceneCut) pushFeed('cut', '브라우저 영상 장면 전환')
       }
     }
     updateStatusUi()
@@ -906,9 +913,17 @@ async function runExtensionBridgeTick() {
 }
 
 async function handleWsIngestStatus(payload) {
-  if (!payload) return
+  if (!payload || payload.connectionSeq < (state.bridgeStatus?.connectionSeq || 0)) return
   state.bridgeStatus = payload
   if (payload.connected) {
+    if (state.extBridge && payload.connectionSeq && payload.connectionSeq !== state.extBridge.connectionSeq) {
+      study?.detach()
+      clearInterval(state.extBridge.timer)
+      episode.detachBridge(state.extBridge.shareId)
+      state.extBridge = null
+      stopSpeech()
+      void invoke('agent_cancel',{requestId:null,reset:true}).catch(()=>{})
+    }
     // Exclusive Input: immediately shut down any OS GDI/WASAPI share loop when extension connects!
     if (state.share) {
       await stopWindowShare({ keepVisualReset: false })
@@ -919,10 +934,10 @@ async function handleWsIngestStatus(payload) {
         ...payload,
         tickBusy: false,
         lastPreviewSeq: 0,
-        timer: setInterval(() => { void runExtensionBridgeTick() }, 900),
+        timer: setInterval(() => { void runExtensionBridgeTick() }, 1400),
       }
-      pushFeed('cut', `브라우저 확장 연결됨 (${payload.client || 'MV3'} · 100% <video> 크롭)`)
-      toast('플랫폼 직결 · 라이브는 실시간 화면, 일반 영상은 요청한 화면만 사용합니다.')
+      pushFeed('cut', `브라우저 확장 연결됨 (${payload.bridgeVersion || payload.client || 'MV3'} · 영상 입력 대기)`)
+      toast('브라우저에 연결했습니다. 재생 정보와 선택한 입력 방식을 확인하고 있습니다.')
       if (!state.connected) void ensureLocalModel()
     } else {
       Object.assign(state.extBridge, payload)
@@ -930,8 +945,8 @@ async function handleWsIngestStatus(payload) {
   } else if (state.extBridge) {
     study?.detach()
     clearInterval(state.extBridge.timer)
+    episode.detachBridge(state.extBridge.shareId)
     state.extBridge = null
-    episode.endShare()
     stopSpeech()
 
     await invoke('agent_cancel',{requestId:null, reset:true}).catch(()=>{})
@@ -941,16 +956,20 @@ async function handleWsIngestStatus(payload) {
 }
 
 async function handleWsIngestMedia(payload) {
-  if (!payload || state.switching || !state.extBridge) return
+  if (!payload || state.switching || !state.extBridge ||
+      payload.connectionSeq!==state.extBridge.connectionSeq) return
   if (state.extBridge) {
+    state.extBridge.adaptiveVod = !!payload.adaptiveVod && !isRemoteEndpoint()
     state.extBridge.site = payload.site
     state.extBridge.url = payload.url
     state.extBridge.title = payload.title
     state.extBridge.isLive = Boolean(payload.isLive)
     state.extBridge.isAd = Boolean(payload.isAd)
     state.extBridge.watchable = Boolean(payload.watchable)
+    state.extBridge.paused = payload.playbackStatus !== 'playing'
   }
   if (payload.isAd || !payload.watchable) {
+    if(episode.current)episode.current.playbackStatus='paused'
     study?.detach()
     updateStatusUi()
     return
@@ -958,7 +977,10 @@ async function handleWsIngestMedia(payload) {
   const nowMs = Date.now()
   const ext=state.extBridge
   if(ext.pendingId!==payload.videoId){
-    ext.pendingId=payload.videoId;ext.readyAt=nowMs+2200;ext.ready=false
+    ext.pendingId=payload.videoId
+    ext.ready=!!payload.playerReady && (payload.site==='web' ||
+      (episode.detached?.shareId===payload.shareId && episode.detached?.current.videoId===payload.videoId))
+    ext.readyAt=nowMs+2200
     ext.frameBase=ext.framesReceived||0
     ext.previousTitle=episode.current?.title
     ext.previousId=episode.current?.videoId
@@ -974,14 +996,17 @@ async function handleWsIngestMedia(payload) {
   const syncRes = episode.syncMedia({
     title: payload.title,
     artist: payload.artist,
-    videoId: payload.videoId,
+    videoId: payload.videoId, shareId:payload.shareId, playbackGen:payload.playbackGen, chapter:payload.chapter,
+    adaptiveVod:ext.adaptiveVod,frameEpoch:payload.frameEpoch,connectionSeq:payload.connectionSeq,
     isShorts: Boolean(payload.isShorts),
     isLive: Boolean(payload.isLive),
     durationMs: Number(payload.durationMs || 0),
     positionMs: Number(payload.positionMs || 0),
+    playbackRate:Number(payload.playbackRate || 1),sampledAtMs:payload.sampledAtMs,
     playbackStatus: payload.playbackStatus || 'playing',
   }, nowMs)
   if (syncRes.switched) {
+    episode.playbackGen=payload.playbackGen||1
     stopSpeech()
 
     await invoke('agent_cancel',{requestId:null, reset:true}).catch(()=>{})
@@ -989,7 +1014,7 @@ async function handleWsIngestMedia(payload) {
     pushFeed('cut', `확장 미디어 전환 → ${episode.current?.title || payload.title}`)
   }
   if (payload.jump === 'rewind' || payload.jump === 'seek_forward') {
-    episode.notePlaybackJump(payload.playbackGen || 1, payload.jump, nowMs)
+    if(episode.playbackGen!==payload.playbackGen) episode.notePlaybackJump(payload.playbackGen || 1, payload.jump, nowMs)
     void invoke('agent_cancel',{requestId:null,reset:false}).catch(() => {})
     pushFeed('cut', `확장 시점 ${payload.jump === 'rewind' ? '되감기' : '이동'} → ${formatClock(payload.positionMs || 0)}`)
   } else if (payload.resumed) {
@@ -1010,6 +1035,11 @@ async function handleWsIngestMedia(payload) {
 function handleWsIngestCaption(payload) {
   if (!payload || !payload.text || state.switching || !state.extBridge?.watchable || state.extBridge?.isAd ||
       (payload.videoId && payload.videoId!==episode.current?.videoId)) return
+  if(payload.kind!=='chat' && !state.extBridge.isLive && episode.current && payload.mediaPosMs!=null &&
+    Math.abs(payload.mediaPosMs-episode.current.positionMs)<6000 && episode.current.playbackStatus==='playing'){
+      episode.current.positionAnchor=episode.current.positionMs=payload.mediaPosMs
+      episode.current.sampledAtMs=payload.wallMs||Date.now()
+  }
   const added = episode.ingestCaptionLine({
     kind: payload.kind || 'caption',
     text: payload.text,
@@ -1020,7 +1050,8 @@ function handleWsIngestCaption(payload) {
   if (added) {
     const tag = payload.kind === 'chat' ? 'caption' : (payload.kind === 'asr' ? 'speech' : 'caption')
     const prefix = payload.kind === 'chat' && payload.author ? `[${payload.author}] ` : ''
-    pushFeed(tag, `${prefix}${payload.text}`)
+    pushFeed(tag, `${prefix}${payload.text}`,payload.mediaPosMs)
+    if(!state.extBridge.isLive)void scheduleObservation()
   }
 }
 
@@ -1045,6 +1076,10 @@ function handleWsIngestVodIndex(payload) {
 async function scheduleObservation() {
   if (state.switching || (state.extBridge&&!state.extBridge.ready) || !state.connected || state.beatBusy || !state.settings.beatObserverEnabled ||
       (!canUseConcurrentObserve() && (state.busy || state.proactiveBusy))) return
+  if(state.extBridge){
+    if(!state.extBridge.watchable||state.extBridge.isAd)return
+    episode.refreshClock()
+  }
   const sample = episode.takeObservation()
   if (!sample) return
   state.beatBusy = true
@@ -1054,9 +1089,13 @@ async function scheduleObservation() {
       allowSuggestion: Boolean(state.settings.videoChatterEnabled && !state.busy),
     })
     if (!episode.commitObservation(sample,result)) return
-    const label = { live:'라이브', platform:'플랫폼', requested:'요청 화면', window:'요청한 창 화면',
+    const label = { live:'라이브', scene:'주요 장면', platform:'플랫폼', requested:'요청 화면', window:'요청한 창 화면',
       window_info:'창 정보·전사', window_live:'창 라이브' }[result.input] || result.input
-    if(result.frameRequested)pushFeed('check',result.frameReturned?'관찰자 요청 · 화면 1장 수신':'관찰자 요청 · 화면 미수신',sample.positionMs)
+    if(result.frameRequested){
+      const reason={busy:'이전 화면 처리 중',stale:'재생 시점 변경',restricted:'접근 제한',outside:'영상 영역 확인 불가',timeout:'시간 초과'}
+      pushFeed('check',result.frameReturned?'관찰자 요청 · 화면 1장 수신':
+        '관찰자 요청 · '+(reason[result.frameError]||'화면 미수신'),sample.positionMs)
+    }
     pushFeed('beat', label + ' · ' + result.summary,result.mediaPosMs??sample.positionMs)
     if (result.memory) updateMemoryBanner(result.memory)
     if (result.suggestion && sample.epoch===episode.epoch && state.settings.videoChatterEnabled &&
@@ -1408,8 +1447,57 @@ async function stopWindowShare({ keepVisualReset = true } = {}) {
   updateStatusUi()
 }
 
+// A missing local original can be re-opened only by the viewer. Scope the
+// attachment as closely as the source, including after a playback jump.
+function offerFrameReview(body, fin, scope) {
+  const m=episode.current, target=fin?.reviewAtMs
+  if (!m?.shareId || !state.extBridge || isRemoteEndpoint() || m.isLive ||
+      !Number.isSafeInteger(target) || target<(m.visibleFrom||0) || target>m.positionMs) return
+  const {shareId,videoId,frameEpoch,connectionSeq}=m
+  const current=()=>!isRemoteEndpoint() && state.extBridge?.ready && !state.extBridge.isAd &&
+    episode.current===m && !m.isLive && m.shareId===shareId && m.videoId===videoId &&
+    m.frameEpoch===frameEpoch && m.connectionSeq===connectionSeq &&
+    scope.episode===m.episodeId && scope.generation===episode.playbackGen &&
+    target>=(m.visibleFrom||0) && target<=m.positionMs
+  const review=document.createElement('button')
+  review.type='button'
+  review.className='chip'
+  review.textContent=formatClock(target)+' 원본 확인 후 재생 위치 복원'
+  review.onclick=async()=>{
+    if (!current() || state.busy) return toast('공유 상태와 재생 위치를 확인해 주세요.')
+    if (!window.confirm('공유 중인 영상의 재생을 잠시 멈추고 '+formatClock(target)+' 화면 한 장을 확인한 뒤 원래 위치로 돌아갑니다. 계속할까요?')) return
+    if (!current() || state.busy) return
+    review.disabled=true
+    try {
+      const frame=await invoke('revisit_video_frame',{videoId,connectionSeq,shareId,frameEpoch,
+        positionMs:target,observedFromMs:m.visibleFrom||0})
+      if (!current() || !body.isConnected || !frame?.image?.startsWith('data:image/jpeg;')) return
+      const preview=document.createElement('img')
+      preview.alt='재확인한 원본 '+formatClock(frame.positionMs)
+      preview.style.maxWidth='100%'
+      preview.src=frame.image
+      const attach=document.createElement('button')
+      attach.type='button'
+      attach.className='chip'
+      attach.textContent=formatClock(frame.positionMs)+' 원본을 다음 질문에 첨부'
+      attach.onclick=()=>{
+        if (state.busy || state.attachment || !current()) return toast('첨부 상태와 공유 영상을 확인해 주세요.')
+        state.attachment={name:preview.alt,image:frame.image,valid:current}
+        $('#attachment-label').textContent='첨부 · '+preview.alt
+        $('#attachment-chip').hidden=false
+      }
+      review.replaceWith(preview,attach)
+    } catch (error) {
+      review.disabled=false
+      toast(String(error)==='restore_failed'?'영상 재생 위치를 복원하지 못했습니다. 플레이어를 확인해 주세요.':'원본을 확인하지 못했습니다. '+String(error).slice(0,90))
+    }
+  }
+  body.append(review)
+}
+
 async function submitChat(overrideText = null,automated=false) {
   if(state.switching)return
+  if(state.extBridge?.playerReady===false){toast('브리지가 연결됐지만 영상 입력을 기다리고 있습니다.');return}
   if(state.extBridge&&(!state.extBridge.ready||!state.extBridge.watchable||state.extBridge.isAd)){toast('영상 전환 또는 광고가 끝날 때까지 기다려 주세요.');return}
   const input = $('#draft')
   const text = String(overrideText ?? input?.value ?? '').trim()
@@ -1420,6 +1508,13 @@ async function submitChat(overrideText = null,automated=false) {
     return
   }
 
+  if (state.attachment?.valid && !state.attachment.valid()) {
+    state.attachment=null
+    $('#attachment-chip').hidden=true
+    $('#attachment-label').textContent=''
+    toast('공유 범위가 바뀌어 이전 원본 첨부를 취소했습니다.')
+    return
+  }
   stopSpeech()
   // Barge-in #1: If AI is still streaming a previous reply (or proactive check), abort it IMMEDIATELY and take the new question!
   if (state.busy && state.requestId) {
@@ -1440,6 +1535,7 @@ async function submitChat(overrideText = null,automated=false) {
   const reqId = crypto.randomUUID()
   state.busy = true
   state.requestId = reqId
+  state.domFirstAt=null
   state.lastFinishedMeta = null
   updateStatusUi()
 
@@ -1449,7 +1545,9 @@ async function submitChat(overrideText = null,automated=false) {
   addMessageNode('user', text)
   const { bubble, body } = addMessageNode('assistant', '', { streaming: true })
 
+  if(state.extBridge)episode.refreshClock()
   const turn = episode.prepareRuntimeTurn(text, state.messages.slice(state.toneFloorIndex, -1))
+  turn.scope.askedAtMs=state.messages.at(-1).at
 
   const startedAt = performance.now()
   try {
@@ -1467,6 +1565,7 @@ async function submitChat(overrideText = null,automated=false) {
     const fin = (res && typeof res === 'object') ? res : state.lastFinishedMeta
     const finalText = String(replyText || bubble.textContent || '').trim() || '응답을 받지 못했습니다.'
     bubble.textContent = finalText
+    if(res&&typeof res==='object')res.domFirstMs=Math.round((state.domFirstAt??performance.now())-startedAt)
     const ms = Math.round(performance.now() - startedAt)
     const kvNote = Number.isFinite(fin?.promptCachedTokens) && fin.promptCachedTokens > 0
       ? ` · KV ${fin.promptCachedTokens}`
@@ -1483,23 +1582,25 @@ async function submitChat(overrideText = null,automated=false) {
     if (fin?.attachedAudio) {
       visParts.push(`원음 ${(fin.audioDurationMs / 1000).toFixed(1)}초`)
     }
-    if (Array.isArray(fin?.toolsUsed) && fin.toolsUsed.length) {
-      const failed = fin.toolSteps?.some(step => step.error)
-      visParts.push(`도구${failed ? ' 오류' : ''} ${fin.toolsUsed.join(', ')}`)
-    } else {
-      visParts.push('도구 미사용')
+    visParts.push(describeTools(fin))
+    if (fin.verification) {
+      const label={not_checked:'미조회',linked:'근거 연결',partial:'부분 확인',failed:'조회 실패',
+        image_unavailable:'원본 없음',empty:'일치 없음',insufficient:'근거 불충분'}
+      visParts.push((label[fin.verification.status]||'근거 미확인')+' '+(fin.verification.used?.length||0)+'건')
+      if(fin.reviewed)visParts.push('보완 조회')
     }
     // Keep the image reference and explicitly mark the model's interpretation.
     episode.rememberInspection(fin?.toolSteps, finalText)
     if (Array.isArray(fin?.toolSteps) && fin.toolSteps.length) {
       for (const st of fin.toolSteps) {
+        if (st.executed === false) continue
         episode.recordToolOutcome({
           goal: text,
           tool: st.tool,
           reason: 'agent_tool_call',
           args: st.args,
           result: st.resultSummary,
-          error: st.error || null,
+          error: st.error || (st.found===false?'결과 없음':null),
           wallMs: Date.now(),
         })
       }
@@ -1513,6 +1614,7 @@ async function submitChat(overrideText = null,automated=false) {
     meta.className = 'msg-meta'
     meta.textContent = `${displayModel()} · ${ms}ms${visLabel}`
     body.append(meta)
+    offerFrameReview(body,fin,turn.scope)
 
     // Only a validated proposal can create an approval card. Text itself has no authority.
     const actionCandidate = fin?.proposedAction
@@ -1538,8 +1640,9 @@ async function submitChat(overrideText = null,automated=false) {
       })
     }
     const detail=JSON.stringify({회차:fin.run||'일반',관찰순번:fin.readSeq,조회범위ms:fin.range,승인기억수:fin.notesUsed,
-      첫선택:fin.plan||'직접 응대',사용토큰:fin.promptTokens,처리시간ms:ms,
-      도구:(fin.toolSteps||[]).map(s=>({이름:s.tool,조건:s.args,성공:!s.error&&s.found!==false,근거:s.references||s.evidence,결과:s.resultSummary}))},null,2)
+      근거확인:fin.verification,재확인실행:fin.reviewed,
+      첫선택:fin.toolSteps?.[0]?.tool||fin.plan||'직접 응대',추론횟수:fin.passes,첫표시ms:fin.domFirstMs,사용토큰:fin.promptTokens,처리시간ms:ms,
+      도구:(fin.toolSteps||[]).map(s=>({이름:s.tool,조건:s.args,실행:s.executed!==false,상태:toolOutcome(s),성공:toolOutcome(s)==='returned',근거:s.references||s.evidence,결과:s.resultSummary}))},null,2)
     state.messages.push({role:'assistant',content:finalText,origin,detail})
     speakText(finalText)
     const latestUser=state.messages.findLast(m=>m.role==='user')
@@ -1548,6 +1651,7 @@ async function submitChat(overrideText = null,automated=false) {
   } catch (err) {
     delete bubble.dataset.waiting
     const msg = String(err)
+    if (study && automated) reportStudy({stage:'reply_error',requestId:reqId,run:turn.scope.episode,elapsedMs:Math.round(performance.now()-startedAt),aborted:msg.includes('__ABORTED__')||state.requestId!==reqId})
     if (msg.includes('__ABORTED__') || state.requestId !== reqId) {
       const partial = String(bubble.textContent || '').trim()
       if (partial) {
@@ -1680,7 +1784,7 @@ async function openShareModal() {
   $('#overlay').innerHTML =
     '<div class="backdrop"><section class="modal-card" role="dialog" aria-label="화면 공유">' +
     '<header class="modal-head"><strong>함께 볼 창 선택</strong><button class="close-btn" data-action="close">×</button></header>' +
-    `<div class="modal-body"><p class="hint">일반 창은 요청할 때만 화면을 확인합니다. 생방송을 연속으로 보려면 아래 옵션을 켜세요. Chrome 확장 연결 시에는 플레이어의 라이브 표시를 따릅니다.</p><label class="checkline"><input type="checkbox" id="share-as-live">이 창의 생방송 화면을 연속 관찰</label>${rows}</div>` +
+    `<div class="modal-body"><p class="hint">일반 창은 요청할 때만 화면을 확인합니다. 생방송을 연속으로 보려면 아래 옵션을 켜세요. 확장에서는 자동 감지나 직접 선택한 입력 방식을 사용합니다.</p><label class="checkline"><input type="checkbox" id="share-as-live">이 창의 생방송 화면을 연속 관찰</label>${rows}</div>` +
     '<div class="modal-actions"><button class="btn" data-action="refresh-share">새로고침</button><button class="btn primary" data-action="confirm-share">공유 시작</button></div>' +
     '</section></div>'
 }
@@ -1793,9 +1897,9 @@ async function openSettingsModal() {
     `<div id="persona-preview" class="persona-preview">${renderPersonaPreviewHtml(activePersona)}</div></div>` +
     `<div class="field"><span>브라우저 확장 브리지 (ws://127.0.0.1:9935 · 상호 배타 입력)</span>` +
     `<div class="persona-preview">` +
-    `<div class="persona-preview-top"><strong>${state.bridgeStatus?.connected ? '확장 연결됨 (100% <video> 크롭 · OS 캡처 OFF)' : (state.bridgeStatus?.running ? '로컬 WS 서버 대기 중 (9935)' : 'WS 대기')}</strong>` +
+    `<div class="persona-preview-top"><strong>${state.bridgeStatus?.connected ? '확장 연결됨 · OS 창 캡처 꺼짐' : (state.bridgeStatus?.running ? '로컬 WS 서버 대기 중 (9935)' : 'WS 대기')}</strong>` +
     `<div class="preset-tags"><button type="button" class="btn" data-action="copy-bridge-token">토큰 복사</button><button type="button" class="btn" data-action="rotate-bridge-token">토큰 재발급</button></div></div>` +
-    `<p class="hint">Chrome/Edge에서 <code>airi-companion/extension</code> 폴더를 압축해제 로드한 뒤 위 토큰을 1회 붙여넣으세요. 자막 영상에서는 Whisper RAM 0MB로 동작합니다.</p>` +
+    `<p class="hint">Chrome/Edge에서 <code>airi-companion/extension</code> 폴더를 압축해제 로드한 뒤 위 토큰을 1회 붙여넣으세요. 영상 탭에서 현재 탭 함께 보기를 누르세요. 무자막 라이브의 소리 전사는 별도 허용이 필요합니다.</p>` +
     `</div></div>` +
     `<label class="field">무자막 라이브 ASR 폴백 (확장 모드에서 10초 이상 자막 없을 때만 동작)` +
     `<select id="set-asr-fallback">` +
@@ -2317,13 +2421,11 @@ async function init() {
 
   state.settings = await invoke('get_settings')
   if (await invoke('watch_study',{data:null})) {
-    study = new WatchStudy()
+    study = new WatchStudy(await invoke('watch_study',{data:{stage:'field_option'}}))
     reportStudy({stage:'ready'})
-    toast('장기 관찰 모드 · Chrome 확장에서 유튜브 탭을 연결하면 시작합니다.')
+    toast('장기 관찰 모드 · Chrome 확장에서 영상 탭을 연결하면 시작합니다.')
   }
 
-
-  renderAllMessages()
   renderFeed()
 
   await listen('agent-tool', ({ payload }) => {
@@ -2334,7 +2436,8 @@ async function init() {
     if (state.pendingBubble.dataset.waiting) {
       delete state.pendingBubble.dataset.waiting
     }
-    state.pendingBubble.textContent += payload.content
+    state.domFirstAt??=performance.now()
+    state.pendingBubble.append(document.createTextNode(payload.content))
     scheduleScrollToBottom(false)
   })
   await listen('chat-finished', ({ payload }) => {
@@ -2347,6 +2450,21 @@ async function init() {
   })
   await listen('ws-ingest-media', ({ payload }) => {
     handleWsIngestMedia(payload)
+  })
+  await listen('ws-ingest-scene',({payload})=>{
+    const ext=state.extBridge
+    if(state.switching || !ext?.adaptiveVod || ext.isAd || !ext.watchable ||
+        ext.connectionSeq!==payload?.connectionSeq || isRemoteEndpoint()) return
+    if(episode.ingestScene(payload)) void scheduleObservation()
+  })
+  await listen('ws-ingest-frame-ready',()=>{
+    if(state.extBridge?.isLive && !state.extBridge.isAd)void runExtensionBridgeTick()
+  })
+  await listen('ws-ingest-gap',({payload})=>{
+    if(!episode.current)return
+    pushFeed('check',payload)
+    episode.ledger.appendEvent({source:'media',eventType:'gap',appOrUrl:episode.storageKey(),
+      mediaPositionMs:episode.current.positionMs,playbackGen:episode.playbackGen,summary:String(payload),status:'gap'})
   })
   await listen('ws-ingest-caption', ({ payload }) => {
     handleWsIngestCaption(payload)

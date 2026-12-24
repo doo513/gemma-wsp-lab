@@ -1,0 +1,73 @@
+{
+  "policy": "0.5.0",
+  "events": [
+    {
+      "beats": [
+        {
+          "atMs": 1798089609199,
+          "frameIds": [],
+          "input": "platform",
+          "mediaPosMs": 1385,
+          "playbackGen": 1,
+          "seq": 3,
+          "text": "현재 'AIRI fixture'라는 제목의 영상이 재생 중이다."
+        }
+      ],
+      "binary": 0,
+      "bytes": 0,
+      "captions": 0,
+      "frames": 0,
+      "kind": "timeline",
+      "positionMs": 41169
+    },
+    {
+      "cache": 668,
+      "elapsedMs": 3655,
+      "error": null,
+      "frames": 0,
+      "key": "sequence",
+      "kind": "answer",
+      "readSeq": 3,
+      "reply": "저장된 관찰 기록에서 양쪽 점수의 순서 변화나 중간에 나타난 문구는 찾을 수 없습니다.",
+      "text": "저장된 관찰 기록을 직접 조회해서 양쪽 점수가 어떤 순서로 바뀌었는지, 중간에 잠깐 나타난 문구가 있었는지 시각과 함께 알려 줘. 기록이 없으면 확인할 수 없다고 해 줘.",
+      "tools": [
+        "query_memory"
+      ],
+      "receipts": [
+        {
+          "tool": "query_memory",
+          "found": false,
+          "args": {
+            "query": "양쪽 점수 변화 및 중간 문구"
+          },
+          "times": []
+        }
+      ]
+    }
+  ],
+  "observationMetrics": [
+    {
+      "at": 1798089609195,
+      "cached": 0,
+      "calls": 1,
+      "captureAgeMs": null,
+      "elapsedMs": 2923,
+      "event": 3,
+      "frameAtMs": null,
+      "frameIds": [],
+      "frameRequested": false,
+      "frameReturned": false,
+      "fusedSummary": false,
+      "input": "platform",
+      "lane": 1,
+      "mediaPosMs": 1385,
+      "modelFrameAgeMs": null,
+      "ocrChars": 0,
+      "sampleAgeMs": 3,
+      "started": 1798089606272,
+      "tokens": 385,
+      "visualDecision": false,
+      "visualProposed": false
+    }
+  ]
+}

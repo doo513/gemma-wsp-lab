@@ -38,8 +38,18 @@ pub struct Scope {
     pub generation: u64,
     pub position_ms: Option<u64>,
     pub started_ms: u64,
+    pub sample_ms: u64,
     pub time_refs: Vec<u64>,
+    pub asked_at_ms: Option<u64>,
+    pub page: Value,
     pub can_request_frame: bool,
+    pub scene_ids: Vec<u64>,
+    pub region_hint: Option<[u8; 4]>,
+    pub regions: Vec<[u8; 4]>,
+    pub prior_regions: Vec<[u8; 4]>,
+    pub prior_region_ms: Option<u64>,
+    pub scene_epoch: u64,
+    pub scene_connection: u64,
 }
 
 impl Scope {
@@ -103,11 +113,22 @@ impl Runtime {
     ) -> Result<Job<'_>, String> {
         let mut registry = Registry::default();
         let mut providers = BTreeMap::new();
-        for f in native_functions(media, desktop).into_iter().filter(|f| {
+        for mut f in native_functions(media, desktop).into_iter().filter(|f| {
             f.available
                 && (f.provider != Provider::Notes || notes)
                 && (f.provider != Provider::Zoom || scope.time_refs.is_empty())
         }) {
+            if f.provider == Provider::Memory && scope.episode.starts_with("run-") {
+                // Only advertise fields implemented by the scoped provider.
+                let function = &mut f.schema["function"];
+                function["description"]=json!("이번 시청 회차의 관찰 기록을 시간순으로 조회한다. 흐름·순서·변화를 비교하려면 인자 없이 {}로 호출한다. 특정 시각 범위나 실제 등장한 단어로 좁힐 수 있다. 발언 원문은 전사 검색으로 확인한다.");
+                if let Some(fields) = function["parameters"]["properties"].as_object_mut() {
+                    fields.remove("source");
+                    if let Some(query) = fields.get_mut("query") {
+                        query["description"]=json!("기록에 실제 등장하는 단어를 찾을 때만 지정한다. 전체 타임라인 조회에는 생략한다.");
+                    }
+                }
+            }
             let name = f.schema["function"]["name"]
                 .as_str()
                 .ok_or("잘못된 함수 정의")?
@@ -167,7 +188,19 @@ impl Job<'_> {
             schema["function"]["name"]
                 .as_str()
                 .and_then(|n| self.providers.get(n)),
-            Some(Provider::Memory | Provider::Transcript | Provider::Catalog)
+            Some(
+                Provider::Memory
+                    | Provider::Transcript
+                    | Provider::Catalog
+                    | Provider::Timeline
+                    | Provider::Entity
+                    | Provider::Context
+                    | Provider::Conversation
+                    | Provider::Notes
+                    | Provider::Compare
+                    | Provider::Segment
+                    | Provider::Past
+            )
         )
     }
     pub fn provider(&self, name: &str) -> Option<Provider> {

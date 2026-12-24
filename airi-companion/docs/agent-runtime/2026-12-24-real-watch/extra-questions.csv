@@ -1,0 +1,3 @@
+﻿at,elapsedMs,minute,failed,firstMs,domFirstMs,completeMs,passes,frames,tools,readSeq,protocolRetry,plan,results
+1798094827740,62562,1,False,1950,1955,9795,1,0,[],24,False,,[]
+1798095125849,362504,6,False,1912,1918,7884,1,0,[],150,False,,[]
