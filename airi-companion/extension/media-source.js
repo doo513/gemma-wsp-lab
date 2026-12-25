@@ -121,6 +121,7 @@
       const clean = cue => (cue?.text || '').replace(/<[^>]+>/g,'').replace(/\s+/g,' ').trim()
       const cues = read(sub)
       return {text:cues.map(clean).join(' ').slice(0,600),start:cues.length?ms(cues[0].startTime):0,
+        end:cues.length===1&&Number.isFinite(cues[0].endTime)?ms(cues[0].endTime):null,
         chapter:clean(read(tracks.find(t=>t.kind==='chapters'))[0]).slice(0,120)}
     }
   }

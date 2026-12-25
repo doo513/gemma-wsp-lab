@@ -1,0 +1,117 @@
+{
+  "key": "live-ZyFyTJFwYyM@run-c6589e0e-8efd-4d6b-aa0a-f394aa9296e4",
+  "elapsed": 720810,
+  "frames": [
+    0,
+    612
+  ],
+  "captions": [
+    0,
+    37
+  ],
+  "beats": 25,
+  "obs": 224,
+  "db": 282,
+  "matched": 224,
+  "with_image": 224,
+  "distinct": 605,
+  "backwards": 0,
+  "gapsMs": {
+    "n": 223,
+    "p50": 3097,
+    "p95": 4148,
+    "max": 17603
+  },
+  "latencyMs": {
+    "n": 224,
+    "p50": 1653.5,
+    "p95": 3417,
+    "max": 4870
+  },
+  "proposed": 0,
+  "requests": 0,
+  "returns": 0,
+  "finished": true,
+  "receivedDelta": 612,
+  "speech": {
+    "asr": 37
+  },
+  "tools": {
+    "query_memory": 2,
+    "zoom_current_frame": 1,
+    "search_transcript": 5,
+    "get_event_timeline": 4,
+    "reinspect_segment": 1,
+    "search_conversation": 1
+  },
+  "questions": 8,
+  "firstMs": {
+    "n": 8,
+    "p50": 7253.0,
+    "p95": 11377,
+    "max": 11377
+  },
+  "domFirstMs": {
+    "n": 8,
+    "p50": 7261.0,
+    "p95": 11393,
+    "max": 11393
+  },
+  "passes": 16,
+  "completeMs": {
+    "n": 8,
+    "p50": 7253.0,
+    "p95": 11377,
+    "max": 11377
+  },
+  "captureAgeMs": {
+    "n": 224,
+    "p50": 18.0,
+    "p95": 1147,
+    "max": 3451
+  },
+  "modelFrameAgeMs": {
+    "n": 224,
+    "p50": 117.5,
+    "p95": 1218,
+    "max": 3523
+  },
+  "binaryFramesDelta": 612,
+  "frameBytesDelta": 47062638,
+  "sceneSamplesDelta": 0,
+  "asrLinesDelta": 37,
+  "captionLinesDelta": 0,
+  "chatLinesDelta": 0,
+  "batchSizes": {
+    "4": 35,
+    "3": 122,
+    "2": 32,
+    "1": 35
+  },
+  "journalEntries": 282,
+  "incompleteCalls": 0,
+  "incompleteFrameAttempts": 5,
+  "skippedSamples": 4,
+  "domChanges": 6,
+  "observerInputTokens": 212620,
+  "observerOutputTokens": 10723,
+  "sceneObservations": 0,
+  "pairedObservations": 32,
+  "imageInputs": 605,
+  "observerCalls": 224,
+  "gateDecisions": 0,
+  "wallMs": 739382,
+  "ocrPositive": 211,
+  "unmatchedInDb": 0,
+  "uniqueText": 256,
+  "sourceCounts": {
+    "live": 224
+  },
+  "inputPerMin": 17698,
+  "processingSecPerMin": 34.2,
+  "verified": {
+    "partial": 4,
+    "linked": 4
+  },
+  "asciiRows": 282
+}

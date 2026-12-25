@@ -1,0 +1,216 @@
+{
+  "summary": {
+    "key": "live-G83eNxs5swU@run-f401ce05-f9aa-43c7-9321-2f7d1f036e25",
+    "elapsed": 722902,
+    "frames": [
+      72,
+      701
+    ],
+    "captions": [
+      12,
+      211
+    ],
+    "beats": 25,
+    "obs": 198,
+    "db": 198,
+    "matched": 189,
+    "with_image": 198,
+    "distinct": 198,
+    "backwards": 0,
+    "gapsMs": {
+      "n": 197,
+      "p50": 3576,
+      "p95": 6070,
+      "max": 54782
+    },
+    "latencyMs": {
+      "n": 198,
+      "p50": 2807.0,
+      "p95": 4098,
+      "max": 6230
+    },
+    "proposed": 0,
+    "requests": 0,
+    "returns": 0,
+    "finished": true,
+    "receivedDelta": 629,
+    "speech": {
+      "asr": 140
+    },
+    "tools": {
+      "query_memory": 4,
+      "zoom_current_frame": 1,
+      "search_transcript": 2,
+      "get_media_context": 1,
+      "reinspect_segment": 1,
+      "search_conversation": 1
+    },
+    "questions": 8,
+    "firstMs": {
+      "n": 8,
+      "p50": 7146.5,
+      "p95": 14183,
+      "max": 14183
+    },
+    "domFirstMs": {
+      "n": 8,
+      "p50": 7153.5,
+      "p95": 14192,
+      "max": 14192
+    },
+    "passes": 17,
+    "completeMs": {
+      "n": 8,
+      "p50": 7146.5,
+      "p95": 14183,
+      "max": 14183
+    },
+    "captureAgeMs": {
+      "n": 198,
+      "p50": 27.5,
+      "p95": 1790,
+      "max": 3875
+    },
+    "modelFrameAgeMs": {
+      "n": 198,
+      "p50": 128.0,
+      "p95": 1858,
+      "max": 3963
+    },
+    "binaryFramesDelta": 629,
+    "frameBytesDelta": 31840805,
+    "sceneSamplesDelta": 0,
+    "asrLinesDelta": 139,
+    "captionLinesDelta": 0,
+    "chatLinesDelta": 60,
+    "sceneObservations": 0,
+    "pairedObservations": 0,
+    "imageInputs": 198,
+    "observerCalls": 198,
+    "gateDecisions": 0,
+    "wallMs": 801005,
+    "ocrPositive": 155,
+    "unmatchedInDb": 9,
+    "uniqueText": 194,
+    "sourceCounts": {
+      "live": 198
+    }
+  },
+  "records": {
+    "valid": 744,
+    "invalid": 0,
+    "kinds": {
+      "input": 343,
+      "observation": 287,
+      "summary": 80,
+      "tool": 7,
+      "task": 7,
+      "message": 20
+    },
+    "replyReceipts": 5,
+    "replies": 10,
+    "toolResults": {
+      "returned": 5,
+      "empty": 2
+    },
+    "missingRefs": {
+      "tool": 1,
+      "message": 5
+    },
+    "eventIdsFound": 198,
+    "noProvenance": 9,
+    "sameTimeAndPosition": 198,
+    "unresolvedFrameIds": 0,
+    "fieldsByFrame": {
+      "assetId": 202,
+      "channel": 202,
+      "presentedMs": 201
+    }
+  },
+  "prior": {
+    "elapsedMs": 722142,
+    "wallMs": 761971,
+    "counts": {
+      "observations": 183,
+      "calls": 183,
+      "promptTokens": 121306,
+      "observationSeconds": 478.174,
+      "frames": 603
+    },
+    "perMinute": {
+      "observations": 15.2,
+      "calls": 15.2,
+      "promptTokens": 10078.85,
+      "observationSeconds": 39.73,
+      "frames": 50.1
+    },
+    "dbMatch": 183,
+    "images": 183,
+    "source": {
+      "live": 183
+    },
+    "captions": {
+      "caption": 3
+    },
+    "motionBackwards": 0,
+    "elapsedMsObserver": {
+      "n": 183,
+      "median": 2635,
+      "p95": 3332,
+      "max": 5379
+    },
+    "cached": 50259,
+    "modelFrameAge": {
+      "n": 183,
+      "median": 289,
+      "p95": 2373,
+      "max": 4067
+    },
+    "cacheRatio": 0.414,
+    "firstMs": {
+      "n": 3,
+      "median": 4368,
+      "p95": 4523,
+      "max": 4523
+    },
+    "completeMs": {
+      "n": 3,
+      "median": 4523,
+      "p95": 5379,
+      "max": 5379
+    },
+    "domFirstMs": {
+      "n": 3,
+      "median": 4377,
+      "p95": 4529,
+      "max": 4529
+    },
+    "receiptDetails": [
+      {
+        "minute": 1,
+        "failed": "False",
+        "tools": []
+      },
+      {
+        "minute": 6,
+        "failed": "False",
+        "tools": []
+      },
+      {
+        "minute": 12,
+        "failed": "False",
+        "tools": []
+      }
+    ],
+    "frameBytes": 30557336,
+    "binaryFrames": 603,
+    "sceneSamples": 0,
+    "observerRequests": 0,
+    "observerReturns": 0
+  },
+  "observer": {
+    "tokens": 201730,
+    "seconds": 537.517
+  },
+  "fixedMedianMs": 5665
+}

@@ -42,6 +42,7 @@ use tokio_tungstenite::{
 };
 
 mod wire;
+mod audience;
 #[cfg(test)]
 mod browser_test;
 
@@ -82,7 +83,22 @@ pub enum IngestPacket {
         #[serde(default,alias="adaptiveVod")]
         adaptive_vod: bool,
     },
+    LiveChat {
+        #[serde(alias="videoId")]
+        video_id:String,
+        #[serde(alias="frameEpoch")]
+        frame_epoch:u64,
+        lines:Vec<audience::Line>,
+        #[serde(default)]
+        dropped:u64,
+    },
     MediaState {
+        #[serde(default,alias="chatReady")]
+        chat_ready:bool,
+        #[serde(default,alias="chatState")]
+        chat_state:String,
+        #[serde(default,alias="chatStats")]
+        chat_stats:audience::ChatStats,
         #[serde(default,alias="audioTrack")]
         audio_track:bool,
         #[serde(default,alias="audioContext")]
@@ -94,15 +110,17 @@ pub enum IngestPacket {
         #[serde(default, alias="frameEpoch")]
         frame_epoch: u64,
         #[serde(default)]
-        chapter: String,
+        chapter: Option<String>,
+        #[serde(default,alias="domPatch")]
+        dom_patch: bool,
         #[serde(default)]
         site: String,
         #[serde(default)]
         url: String,
         #[serde(default)]
-        title: String,
+        title: Option<String>,
         #[serde(default)]
-        channel: String,
+        channel: Option<String>,
         #[serde(default, alias = "isLive")]
         is_live: bool,
         #[serde(default, alias = "isAd")]
@@ -121,6 +139,8 @@ pub enum IngestPacket {
         playback_rate: f32,
     },
     CaptionOrChat {
+        #[serde(default,alias="endMs")]
+        end_ms:Option<u64>,
         #[serde(default, alias="videoId")]
         video_id: String,
         #[serde(default, alias="frameEpoch")]
@@ -153,6 +173,12 @@ pub enum IngestPacket {
         wall_ms: u64,
     },
     VideoFrame {
+        #[serde(default,alias="playerMs")]
+        player_ms:Option<u64>,
+        #[serde(default,alias="presentedMs")]
+        presented_ms:Option<u64>,
+        #[serde(default,alias="frameUs")]
+        decoder_us:Option<i64>,
         #[serde(default,alias="adaptiveSample")]
         adaptive_sample: bool,
         #[serde(default)]
@@ -243,6 +269,8 @@ pub struct WsIngestStatus {
     pub captions_received: u64, // legacy aggregate
     pub caption_lines: u64,
     pub chat_lines: u64,
+    pub chat_state:String,
+    pub chat_stats:audience::ChatStats,
     pub asr_lines: u64,
     pub connection_seq: u64,
     pub share_id: String,
@@ -290,7 +318,7 @@ impl Default for WsIngestStatus {
             frames_received: 0,
             captions_received: 0,
             caption_lines: 0,
-            chat_lines: 0,
+            chat_lines: 0,chat_state:"off".into(),chat_stats:Default::default(),
             asr_lines: 0,
             connection_seq: 0,
             share_id: String::new(),
@@ -322,6 +350,8 @@ pub struct VodChapter {
 #[serde(rename_all = "camelCase")]
 pub struct VodTranscriptSegment {
     #[serde(default)]
+    pub end_ms:Option<u64>,
+    #[serde(default)]
     pub start_ms: u64,
     #[serde(default)]
     pub text: String,
@@ -348,6 +378,7 @@ pub struct WsCaptionEvent {
     pub text: String,
     pub author: Option<String>,
     pub media_pos_ms: Option<u64>,
+    pub end_ms: Option<u64>,
     pub wall_ms: u64,
 }
 
@@ -395,6 +426,7 @@ struct FrameRequest {
 }
 
 struct WsIngestInner {
+    audience: Mutex<audience::Audience>,
     requests: Mutex<std::collections::HashMap<String, FrameRequest>>,
     token: RwLock<String>,
     token_path: Mutex<Option<PathBuf>>,
@@ -406,6 +438,7 @@ impl Default for WsIngestState {
     fn default() -> Self {
         Self {
             inner: Arc::new(WsIngestInner {
+                audience: Mutex::default(),
                 token: RwLock::new(generate_bridge_token()),
                 token_path: Mutex::new(None),
                 status: Mutex::new(WsIngestStatus::default()),
@@ -754,6 +787,10 @@ pub async fn handle_ws_connection(
         st.share_id=share_id.clone();
         st.bridge_version=bridge_version.chars().take(20).filter(|c|c.is_ascii_digit() || *c=='.').collect();
         st.adaptive_vod=false;
+        st.chat_lines=0;
+        st.chat_state="off".into();
+        st.chat_stats=Default::default();
+        ws_state.inner.audience.lock().unwrap().update(false,0,true,0);
         st.accepted_samples.clear();
         st.video_id=last_video_id.clone();
         st.last_frame_error=None;
@@ -782,7 +819,7 @@ pub async fn handle_ws_connection(
     }
     let _ = sink
         .send(Message::Text(
-            json!({ "type": "hello_ack", "ok": true, "exclusive": true, "binaryJpeg":v2, "adaptiveVod":negotiated,"protocolVersion":protocol_version.clamp(1,3) }).to_string(),
+            json!({ "type": "hello_ack", "ok": true, "exclusive": true, "binaryJpeg":v2, "adaptiveVod":negotiated, "domPatch":v2,"liveChat":v2 && local_observer(),"protocolVersion":protocol_version.clamp(1,3) }).to_string(),
         ))
         .await;
     if let Some(app) = app_handle {
@@ -796,6 +833,7 @@ pub async fn handle_ws_connection(
     let (audio_tx,mut audio_rx)=mpsc::channel::<AudioJob>(4);
     let audio_epoch=std::sync::atomic::AtomicU64::new(1);
     let mut last_anchor=0;
+    let mut page:Option<((String,String,u64,bool),[String;3])>=None;
     let worker=async{
         use std::sync::atomic::Ordering::Relaxed;
         while let Some(job)=audio_rx.recv().await{
@@ -807,7 +845,7 @@ pub async fn handle_ws_connection(
             if audio_epoch.load(Relaxed)!=job.epoch || !asr.is_active(){continue}
             if !owns() { break }
             match result{
-                Ok(Some(transcript))=>{
+                Ok(lines)=> for line in lines {
                     {
                         let mut st=ws_state.inner.status.lock().unwrap();
                         if !st.connected || !st.is_live || st.paused || st.is_ad || !st.watchable
@@ -816,24 +854,39 @@ pub async fn handle_ws_connection(
                         st.asr_lines+=1;
                         st.last_event_ms=current_unix_ms();
                     }
-                    audio.push_external_transcript_line(job.end,&transcript);
+                    let project=|wall|job.pos.saturating_sub(job.end.saturating_sub(wall));
+                    let from=project(line.start);
+                    let until=project(line.end);
+                    audio.push_external_transcript_line(line.end,&line.text);
                     if let Some(app)=app_handle{
                         let _=app.emit("ws-ingest-caption",WsCaptionEvent{
-                            video_id:job.id,kind:"asr".into(),text:transcript,author:None,
-                            media_pos_ms:Some(job.pos),wall_ms:job.end});
+                            video_id:job.id.clone(),kind:"asr".into(),text:line.text,author:None,
+                            media_pos_ms:Some(from),end_ms:(until>from).then_some(until),wall_ms:line.end});
                     }
-                }
-                Ok(None)=>{},
+                },
                 Err(_)=>{ws_state.inner.status.lock().unwrap().asr_failures+=1;
                     if let Some(app)=app_handle{let _=app.emit("ws-ingest-gap","음성 전사 실패");}}
             }
         }
     };
     tokio::pin!(worker);
+    let mut cleanup=tokio::time::interval(Duration::from_secs(2));
 
     loop {
         tokio::select! {
             _ = &mut worker => break,
+            _ = cleanup.tick() => {
+                let mut st=ws_state.inner.status.lock().unwrap();
+                if st.connection_seq!=connection_seq {break}
+                let mut a=ws_state.inner.audience.lock().unwrap();
+                let now=current_unix_ms();
+                if st.is_live && (now.saturating_sub(last_anchor)>8500 || !local_observer()){
+                    a.update(false,0,true,now);
+                    st.chat_lines=0;
+                    st.chat_state="stale".into();
+                }else{a.expire(now)}
+                st.chat_stats=a.stats(&st.chat_stats);
+            }
             Some(ctrl_json) = ctrl_rx.recv() => {
                 if ctrl_json.contains("\"disconnect\"") {
                     let _ = sink.send(Message::Text(ctrl_json)).await;
@@ -876,7 +929,7 @@ pub async fn handle_ws_connection(
                     }
                     IngestPacket::Hello { .. } => {}
                     IngestPacket::MediaState {
-                        video_id:explicit_id, frame_epoch, chapter, site, adaptive_vod,audio_track,audio_context,
+                        video_id:explicit_id, frame_epoch, dom_patch,chapter,chat_ready,chat_state,chat_stats, site, adaptive_vod,audio_track,audio_context,
                         url,
                         title,
                         channel,
@@ -888,13 +941,25 @@ pub async fn handle_ws_connection(
                         duration_ms,
                         playback_rate, player_ready,
                     } => {
+                        let key=(url.clone(),explicit_id.clone(),frame_epoch,is_live);
+                        let prev=if dom_patch {
+                            let Some((_,fields))=page.take().filter(|(k,_)|k==&key) else{continue};
+                            fields
+                        }else{Default::default()};
+                        let [old_title,old_channel,old_chapter]=prev;
+                        let title=title.unwrap_or(old_title);
+                        let channel=channel.unwrap_or(old_channel);
+                        let chapter=chapter.unwrap_or(old_chapter);
+                        page=Some((key,[title.clone(),channel.clone(),chapter.clone()]));
                         let privacy_blocked = crate::desktop_observer::is_sensitive_privacy_context(&url, &title);
                         let video_id = if v2 && site=="web" {
                             if wire::key(&explicit_id) && explicit_id.starts_with("web-") {explicit_id} else {String::new()}
                         } else {extract_video_id(&url)};
                         let watchable = player_ready && !video_id.is_empty() && is_watchable_url(&site, &url) && !privacy_blocked;
                         let adaptive_vod = negotiated && adaptive_vod && !is_live && watchable && !is_ad && local_observer();
-                        if ws_state.status().frame_epoch!=frame_epoch {
+                        let changed_epoch=ws_state.status().frame_epoch!=frame_epoch;
+                        if changed_epoch || seeked==Some(true) {asr.discontinuity();}
+                        if changed_epoch {
                             ws_state.inner.requests.lock().unwrap().clear();
                             audio_epoch.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
                         }
@@ -949,7 +1014,17 @@ pub async fn handle_ws_connection(
 
                         {
                             let mut st = ws_state.inner.status.lock().unwrap();
-                            if st.video_id!=video_id || st.frame_epoch!=frame_epoch || !adaptive_vod || seeked==Some(true) {
+                            if st.connection_seq!=connection_seq {continue}
+                            let reset=st.video_id!=video_id || st.frame_epoch!=frame_epoch || st.is_live!=is_live || seeked==Some(true);
+                            let eligible=v2 && !share_id.is_empty() && is_live && is_playing && site=="youtube" && local_observer();
+                            let mut chat=ws_state.inner.audience.lock().unwrap();
+                            chat.update(eligible && chat_ready,playback_gen,reset,now_ms);
+                            st.chat_state=audience::Audience::state(chat_ready,&chat_state,eligible);
+                            st.chat_stats=chat.stats(&chat_stats);
+                            st.chat_lines=st.chat_stats.accepted;
+                            drop(chat);
+                            if st.video_id!=video_id || st.frame_epoch!=frame_epoch || st.is_live!=is_live || !is_playing ||
+                                (!is_live && !adaptive_vod) || seeked==Some(true) {
                                 st.accepted_samples.clear();
                             }
                             st.adaptive_vod=adaptive_vod;
@@ -1014,8 +1089,18 @@ pub async fn handle_ws_connection(
                             let _ = app.emit("ws-ingest-status", ws_state.status());
                         }
                     }
+                    IngestPacket::LiveChat {video_id,frame_epoch,lines,dropped} => {
+                        if !v2 || !local_observer() {continue}
+                        let mut st=ws_state.inner.status.lock().unwrap();
+                        if st.connection_seq!=connection_seq || st.video_id!=video_id || st.frame_epoch!=frame_epoch ||
+                            !st.is_live || !st.watchable || st.paused || st.is_ad {continue}
+                        let mut chat=ws_state.inner.audience.lock().unwrap();
+                        chat.accept(lines,dropped,now_ms,last_anchor,st.position_ms);
+                        st.chat_stats=chat.stats(&st.chat_stats);
+                        st.chat_lines=st.chat_stats.accepted;
+                    }
                     IngestPacket::CaptionOrChat {
-                        video_id,frame_epoch,kind,
+                        video_id,frame_epoch,kind,end_ms,
                         text,
                         author,
                         media_pos_ms,
@@ -1036,6 +1121,9 @@ pub async fn handle_ws_connection(
                         if blocked {
                             continue;
                         }
+                        // Legacy aggregate above is retained for diagnostics. Unscoped
+                        // viewer packets never become captions or enter a new session.
+                        if !kind.eq_ignore_ascii_case("caption"){continue}
                         let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
                         if clean.chars().count() < 2 {
                             continue;
@@ -1045,7 +1133,7 @@ pub async fn handle_ws_connection(
                         let is_caption = kind.eq_ignore_ascii_case("caption");
                         {
                             let mut st = ws_state.inner.status.lock().unwrap();
-                            if is_caption { st.caption_lines += 1 } else { st.chat_lines += 1 }
+                            st.caption_lines += 1;
                         }
                         if is_caption {
                             audio_epoch.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
@@ -1063,10 +1151,11 @@ pub async fn handle_ws_connection(
                             let _ = app.emit(
                                 "ws-ingest-caption",
                                 WsCaptionEvent {
-                                    video_id:last_video_id.clone(),kind: if is_caption { "caption".into() } else { "chat".into() },
+                                    video_id:last_video_id.clone(),kind: "caption".into(),
                                     text: clean,
                                     author,
                                     media_pos_ms: eff_pos,
+                                    end_ms:end_ms.filter(|end|!live && eff_pos.is_some_and(|p|p<*end) && *end<=9_007_199_254_740_991),
                                     wall_ms: eff_wall,
                                 },
                             );
@@ -1132,6 +1221,7 @@ pub async fn handle_ws_connection(
                                     .collect();
                                 (t.chars().count() >= 2).then_some(VodTranscriptSegment {
                                     start_ms: s.start_ms,
+                                    end_ms:s.end_ms.filter(|end|*end>s.start_ms && *end<=9_007_199_254_740_991),
                                     text: t,
                                 })
                             })
@@ -1177,6 +1267,7 @@ pub async fn handle_ws_connection(
                         }
                     }
                     IngestPacket::VideoFrame {
+                        player_ms,presented_ms,decoder_us,
                         adaptive_sample,selection,region_hint,regions,request_id,video_id,frame_epoch,provider,trigger,acquire_us,draw_us,encode_us,
                         jpeg_base64,
                         width,
@@ -1227,7 +1318,7 @@ pub async fn handle_ws_connection(
                         }
                         let eff_pos = if live { None } else { media_pos_ms.or((fallback_pos>0).then_some(fallback_pos)) };
                         if visual
-                            .ingest_external_frame(
+                            .ingest_timed_frame(
                                 &jpeg_base64,binary,
                                 width,
                                 height,
@@ -1235,20 +1326,22 @@ pub async fn handle_ws_connection(
                                 if wall_ms > 0 { wall_ms } else { now_ms },
                                 scene_cut || demand.is_some(),
                                 if title.is_empty() { None } else { Some(title.as_str()) },
+                                crate::visual_sensing::FrameTiming{received_ms:Some(now_ms), player_ms, presented_ms, decoder_us},
                             )
                             .is_ok()
                         {
-                            let sample = if adaptive_sample {
+                            let sample = if adaptive_sample || (live && v2 && local_observer()) {
                                 visual.current_at_question(u64::MAX).filter(|f|
-                                    f.at_ms==wall_ms && f.episode_id==video_id && f.media_position_ms==media_pos_ms)
+                                    f.at_ms==wall_ms && f.episode_id==video_id &&
+                                    if live {f.media_position_ms.is_some()} else {f.media_position_ms==media_pos_ms})
                             } else {None};
                             let mut st = ws_state.inner.status.lock().unwrap();
                             if st.connection_seq!=connection_seq {continue}
                             if let Some(f)=&sample {
                                 if st.accepted_samples.contains(&f.id) { continue }
-                                if st.accepted_samples.len()>=8 {st.accepted_samples.remove(0);}
+                                if st.accepted_samples.len()>=24 {st.accepted_samples.remove(0);}
                                 st.accepted_samples.push(f.id);
-                                st.scene_samples+=1;
+                                if adaptive_sample {st.scene_samples+=1;}
                             }
                             st.frames_received += 1;
                             st.binary_frames+=u64::from(binary.is_some());
@@ -1266,6 +1359,7 @@ pub async fn handle_ws_connection(
                                 let _=app.emit("ws-ingest-scene",json!({"videoId":video_id,"connectionSeq":connection_seq,
                                     "frameEpoch":frame_epoch,"frameId":f.id,"playbackGen":f.playback_gen,
                                     "mediaPosMs":f.media_position_ms,"capturedAt":f.at_ms,"selection":selection,
+                                    "live":live,"sceneCut":f.scene_cut,"still":f.motion.kind=="still",
                                     "regions":regions.iter().filter(|v|v[0]<=100&&v[1]<=100).take(6).collect::<Vec<_>>(),
                                     "regionHint":region_hint.filter(|v| v.iter().all(|&x|x<=100))}));
                             }
@@ -1284,7 +1378,7 @@ pub async fn handle_ws_connection(
                         let end=if end_ms>0{end_ms.min(now_ms)}else{now_ms};
                         let job=AudioJob{epoch:audio_epoch.load(std::sync::atomic::Ordering::Relaxed),
                             id:last_video_id.clone(),pcm:pcm16k_base64,start:start_ms,end,
-                            pos:st.position_ms+end.saturating_sub(last_anchor).min(3500)};
+                            pos:st.position_ms.saturating_sub(last_anchor.saturating_sub(end)).saturating_add(end.saturating_sub(last_anchor).min(3500))};
                         ws_state.inner.status.lock().unwrap().pcm_packets+=1;
                         if audio_tx.try_send(job).is_err(){
                             ws_state.inner.status.lock().unwrap().pcm_dropped+=1;
@@ -1305,9 +1399,13 @@ pub async fn handle_ws_connection(
     {
         let mut st = ws_state.inner.status.lock().unwrap();
         st.connected = false;
+        st.chat_lines=0;
+        st.chat_state="off".into();
+        st.chat_stats=Default::default();
         st.watchable = false;
         st.player_ready = false;
         st.adaptive_vod = false;
+        ws_state.inner.audience.lock().unwrap().update(false,0,true,0);
         st.accepted_samples.clear();
         st.asr_active = false;
         st.caption_active = false;
@@ -1430,6 +1528,68 @@ mod tests {
         client.close(None).await.unwrap();
         tasks.pop().unwrap().await.unwrap().unwrap();
         assert!(!bridge.status().connected);
+    }
+
+    #[tokio::test]
+    async fn delta_heartbeat_keeps_the_live_batch_and_isolates_viewer_comments() {
+        let listener=TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr=listener.local_addr().unwrap();
+        let bridge=WsIngestState::default();
+        let b=bridge.clone();
+        let visual=Arc::new(VisualSensingState::default());
+        let video=visual.clone();
+        let server=tokio::spawn(async move {
+            let (stream,_)=listener.accept().await.unwrap();
+            handle_ws_connection(stream,b,&video,&AppAudio::default(),
+                &AsrRouterState::default(),None,None).await.unwrap();
+        });
+        let (mut client,_)=connect_async(format!("ws://{addr}/ingest")).await.unwrap();
+        let message=|value:serde_json::Value|Message::Text(value.to_string());
+        client.send(message(json!({"type":"hello","protocolVersion":3,
+            "shareId":"session-one","token":bridge.token()}))).await.unwrap();
+        let ack:serde_json::Value=serde_json::from_str(&client.next().await.unwrap().unwrap().to_string()).unwrap();
+        assert_eq!(ack["domPatch"],true);
+        assert_eq!(ack["liveChat"],true);
+        let mut media=json!({"type":"media_state","site":"youtube","url":"https://www.youtube.com/watch?v=demo",
+            "videoId":"demo","isLive":true,"frameEpoch":4,"chatReady":true,"title":"field","channel":"home"});
+        client.send(message(media.clone())).await.unwrap();
+        media["domPatch"]=json!(true);
+        media.as_object_mut().unwrap().remove("title");
+        media["channel"]=json!("");
+        for _ in 0..4 {
+            client.send(message(json!({"type":"video_frame","provider":"canvas","sceneCut":true,
+                "videoId":"demo","frameEpoch":4,"wallMs":current_unix_ms(),
+                "width":1,"height":1,"mediaPosMs":880000,"jpegBase64":VALID_TINY_JPEG_B64}))).await.unwrap();
+            client.send(message(media.clone())).await.unwrap();
+        }
+        let chat=message(json!({"type":"live_chat","videoId":"demo","frameEpoch":4,
+            "lines":[{"text":"viewer reaction","wallMs":current_unix_ms()}]}));
+        client.send(chat.clone()).await.unwrap();
+        client.send(message(json!({"type":"ping"}))).await.unwrap();
+        assert!(client.next().await.unwrap().unwrap().to_string().contains("pong"));
+        let st=bridge.status();
+        assert_eq!((&st.title[..],&st.channel[..]),("field",""));
+        assert_eq!((st.chat_lines,st.caption_lines,st.captions_received),(1,0,0));
+        assert_eq!(st.accepted_samples.len(),4);
+        let frames=visual.observation_scenes(&st.accepted_samples,current_unix_ms(),10000);
+        assert_eq!(frames.len(),4);
+        let scope=crate::companion::Scope{media_key:"video:demo".into(),live:true,scene_epoch:4,
+            scene_connection:st.connection_seq,generation:frames[0].playback_gen,position_ms:Some(9000),audience:true,..Default::default()};
+        assert!(bridge.audience_enabled(&scope));
+        assert_eq!(bridge.read_audience(&scope,current_unix_ms(),"",None)["evidence"][0]["text"],"viewer reaction");
+        let runtime=crate::companion::Runtime::default();
+        let mut job=runtime.dialogue(&scope,true,false,false).unwrap();
+        assert!(job.begin("read_live_chat",json!({})).is_ok());
+        media["paused"]=json!(true);
+        client.send(message(media)).await.unwrap();
+        client.send(chat).await.unwrap();
+        client.send(message(json!({"type":"ping"}))).await.unwrap();
+        assert!(client.next().await.unwrap().unwrap().to_string().contains("pong"));
+        assert!(!bridge.audience_enabled(&scope));
+        assert_eq!(bridge.read_audience(&scope,current_unix_ms(),"",None)["found"],false);
+        assert_eq!(bridge.status().chat_lines,0);
+        client.close(None).await.unwrap();
+        server.await.unwrap();
     }
 
     #[tokio::test]

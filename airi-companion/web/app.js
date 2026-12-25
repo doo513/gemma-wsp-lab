@@ -73,9 +73,15 @@ function reportStudy(data) {
 let memoryWrites = Promise.resolve()
 function queueMemory(command, payload) {
   memoryWrites = memoryWrites.then(async () => {
-    await invoke(command, payload)
+    const accepted=await invoke(command, payload)
+    if (accepted===false && command==='memory_append_event') {
+      updateMemoryBanner(await invoke('memory_status'))
+      return false
+    }
     if (command === 'memory_save_state_card') updateMemoryBanner(await invoke('memory_status'))
-  }).catch(err => toast('기억 저장 실패 ' + String(err).slice(0,120)))
+    return accepted!==false
+  }).catch(err => {toast('기억 저장 실패 ' + String(err).slice(0,120));return false})
+  return memoryWrites
 }
 let toastTimer = null
 let warmPromise = null
@@ -552,8 +558,17 @@ function updateStatusUi() {
     const vt = extActive && !state.extBridge.isLive ? null : state.lastVisualTick
     if (statKf) {
       const mb = vt?.retainedImageBytes ? ` (${(vt.retainedImageBytes / (1024 * 1024)).toFixed(1)}MB)` : ''
-      const beats = episode.beatLog.length ? ` · ${episode.beatLog.length}비트` : ''
-      statKf.textContent = `${extActive ? Math.max(0,(state.extBridge.framesReceived||0)-(state.extBridge.frameBase||0)) : vt?.keyframeCount ?? 0}장${mb}${beats} · ${episode.speechArchive.length}줄`
+      const beats = episode.beatLog.length ? ` · 일지 ${episode.beatLog.length}건` : ''
+      const bridge=state.extBridge
+      const chatStats=bridge?.chatStats
+      const channel={off:'꺼짐',absent:'창 없음',waiting:'대기',loading:'로딩',inaccessible:'접근 제한',
+        delayed:'다시보기 구간',replay:'다시보기',stale:'연결 변경',policy:'협상 대기',paused:'중지',unknown:'상태 미확인'}
+      const chat=extActive && bridge.isLive ? ' · 채팅 '+(bridge.chatState==='ready'
+        ? (chatStats?.retained||0)+'건 보관' : channel[bridge.chatState]||'상태 미확인') : ''
+      statKf.title=chat && chatStats ? '시청자 채팅 · 감지 '+chatStats.detected+' · 전송 '+chatStats.forwarded+
+        ' · 수락 '+chatStats.accepted+' · 제외 '+(chatStats.skipped+chatStats.rejected)+' · 만료·교체 '+chatStats.evicted+
+        ' · 최대 3분 / 256건 / 48 KiB' : ''
+      statKf.textContent = `${extActive ? Math.max(0,(state.extBridge.framesReceived||0)-(state.extBridge.frameBase||0)) : vt?.keyframeCount ?? 0}장${mb}${beats} · ${episode.speechArchive.length}줄${chat}`
     }
     const mot = vt?.motion
     const dimTag = vt?.cropWidth && vt?.cropHeight ? ` · ${vt.cropWidth}×${vt.cropHeight}` : ''
@@ -633,7 +648,7 @@ const library=createLibrary({invoke,episode,state,notify:toast,flush:()=>memoryW
 function persistHistory(){return library.save()}
 function logSource(){
   if(!episode.current)return
-  episode.ledger.appendEvent({source:'media',eventType:'start',appOrUrl:episode.storageKey(),summary:episode.current.title,
+  episode.ledger.appendEvent({source:'media',eventType:'start',captureMeta:{axis:episode.current.isLive?'watch':'media'},appOrUrl:episode.storageKey(),summary:episode.current.title,
     mediaPositionMs:episode.current.positionMs,playbackGen:episode.playbackGen})
 }
 
@@ -799,8 +814,8 @@ async function runSensingTick({ forceOs = false } = {}) {
               void invoke('agent_cancel',{requestId:null,reset:false}).catch(() => {})
               pushFeed('cut', `재생 시점 ${res.jump === 'rewind' ? '되감기' : '이동'} → ${formatClock(episode.current?.positionMs || 0)}`)
             } else {
-              if (res?.playbackGen && !share.useElapsed) {
-                episode.playbackGen = res.playbackGen
+              if (res?.playbackGen && episode.playbackGen!==res.playbackGen) {
+                episode.notePlaybackJump(res.playbackGen)
               }
               if (res?.resumed) {
                 if (state.share?.audioActive) {
@@ -997,6 +1012,7 @@ async function handleWsIngestMedia(payload) {
     title: payload.title,
     artist: payload.artist,
     videoId: payload.videoId, shareId:payload.shareId, playbackGen:payload.playbackGen, chapter:payload.chapter,
+    batchedLive:!!payload.isLive && !isRemoteEndpoint() && !!payload.shareId,
     adaptiveVod:ext.adaptiveVod,frameEpoch:payload.frameEpoch,connectionSeq:payload.connectionSeq,
     isShorts: Boolean(payload.isShorts),
     isLive: Boolean(payload.isLive),
@@ -1033,25 +1049,20 @@ async function handleWsIngestMedia(payload) {
 }
 
 function handleWsIngestCaption(payload) {
-  if (!payload || !payload.text || state.switching || !state.extBridge?.watchable || state.extBridge?.isAd ||
+  if (!payload || payload.kind==='chat' || !payload.text || state.switching || !state.extBridge?.watchable || state.extBridge?.isAd ||
       (payload.videoId && payload.videoId!==episode.current?.videoId)) return
-  if(payload.kind!=='chat' && !state.extBridge.isLive && episode.current && payload.mediaPosMs!=null &&
-    Math.abs(payload.mediaPosMs-episode.current.positionMs)<6000 && episode.current.playbackStatus==='playing'){
-      episode.current.positionAnchor=episode.current.positionMs=payload.mediaPosMs
-      episode.current.sampledAtMs=payload.wallMs||Date.now()
-  }
+  // Cue start time belongs to the transcript and must never seek the player clock.
   const added = episode.ingestCaptionLine({
     kind: payload.kind || 'caption',
     text: payload.text,
     author: payload.author || null,
     mediaPosMs: payload.mediaPosMs ?? null,
+    endMs:payload.endMs,
     wallMs: payload.wallMs || Date.now(),
   })
   if (added) {
-    const tag = payload.kind === 'chat' ? 'caption' : (payload.kind === 'asr' ? 'speech' : 'caption')
-    const prefix = payload.kind === 'chat' && payload.author ? `[${payload.author}] ` : ''
-    pushFeed(tag, `${prefix}${payload.text}`,payload.mediaPosMs)
-    if(!state.extBridge.isLive)void scheduleObservation()
+    pushFeed(payload.kind==='asr'?'speech':'caption',payload.text,payload.mediaPosMs)
+    void scheduleObservation()
   }
 }
 
@@ -1080,10 +1091,12 @@ async function scheduleObservation() {
     if(!state.extBridge.watchable||state.extBridge.isAd)return
     episode.refreshClock()
   }
-  const sample = episode.takeObservation()
+  const sample = episode.takeObservation(Date.now(),state.busy||state.proactiveBusy,performance.now())
   if (!sample) return
   state.beatBusy = true
   try {
+    await memoryWrites
+    if (sample.epoch!==episode.epoch || state.switching) return
     const result = await invoke('agent_observe', {
       requestId: crypto.randomUUID(), scope: sample.scope, platform: sample.platform,
       allowSuggestion: Boolean(state.settings.videoChatterEnabled && !state.busy),
@@ -1096,7 +1109,10 @@ async function scheduleObservation() {
       pushFeed('check',result.frameReturned?'관찰자 요청 · 화면 1장 수신':
         '관찰자 요청 · '+(reason[result.frameError]||'화면 미수신'),sample.positionMs)
     }
-    pushFeed('beat', label + ' · ' + result.summary,result.mediaPosMs??sample.positionMs)
+    for(const row of result.entries||[result]){
+      pushFeed('beat', (row.channel==='speech_summary'?(row.extract?'발화 원문':'발화 요약'):label) + ' · ' + row.summary,row.mediaPosMs??sample.positionMs)
+    }
+    if(result.missingFrameIds?.length)pushFeed('check','상황일지 미완성 · '+result.missingFrameIds.length+'장',sample.positionMs)
     if (result.memory) updateMemoryBanner(result.memory)
     if (result.suggestion && sample.epoch===episode.epoch && state.settings.videoChatterEnabled &&
         !state.busy && !state.proactiveBusy && !state.speaking && !$('#draft').value.trim() &&
@@ -1106,7 +1122,7 @@ async function scheduleObservation() {
     }
   } catch (err) {
     if(!String(err).includes('__ABORTED__'))pushFeed('cut','관찰 지연 · '+String(err).slice(0,130))
-    if(episode.epoch===sample.epoch && episode.lastSample===sample) episode.lastSample={...sample,signature:'',frame:0}
+    episode.failObservation(sample)
   } finally {
     state.beatBusy=false
     updateStatusUi()
@@ -1540,7 +1556,7 @@ async function submitChat(overrideText = null,automated=false) {
   updateStatusUi()
 
   const origin=automated?'study':'chat'
-  state.messages.push({role:'user',content:text,origin,at:Date.now()})
+  state.messages.push({role:'user',content:text,turnId:reqId,origin,at:Date.now()})
   void persistHistory()
   addMessageNode('user', text)
   const { bubble, body } = addMessageNode('assistant', '', { streaming: true })
@@ -1585,24 +1601,29 @@ async function submitChat(overrideText = null,automated=false) {
     visParts.push(describeTools(fin))
     if (fin.verification) {
       const label={not_checked:'미조회',linked:'근거 연결',partial:'부분 확인',failed:'조회 실패',
-        image_unavailable:'원본 없음',empty:'일치 없음',insufficient:'근거 불충분'}
+        image_unavailable:'원본 없음',empty:'일치 없음',insufficient:'근거 불충분',protocol_error:'응답 형식 오류',outside_session:'이번 관찰 이전'}
       visParts.push((label[fin.verification.status]||'근거 미확인')+' '+(fin.verification.used?.length||0)+'건')
       if(fin.reviewed)visParts.push('보완 조회')
     }
     // Keep the image reference and explicitly mark the model's interpretation.
     episode.rememberInspection(fin?.toolSteps, finalText)
+    const receipts=[]
     if (Array.isArray(fin?.toolSteps) && fin.toolSteps.length) {
-      for (const st of fin.toolSteps) {
-        if (st.executed === false) continue
-        episode.recordToolOutcome({
+      for (const [index,st] of fin.toolSteps.entries()) {
+        const receipt=episode.recordToolOutcome({
+          turnId:reqId, callId:reqId+'.'+index, outcome:st.outcome||toolOutcome(st),
+          evidence:(st.references||[]).filter(item=>item.kind!=='audience').map(item=>item.id).filter(Boolean),
           goal: text,
           tool: st.tool,
           reason: 'agent_tool_call',
           args: st.args,
-          result: st.resultSummary,
-          error: st.error || (st.found===false?'결과 없음':null),
+          // Preserve the receipt even when the payload contains private text.
+          // The original evidence remains in its scoped store.
+          result: (st.outcome||toolOutcome(st))+' · '+(st.references?.length||0)+'건',
+          error: st.executed===false?'실행 거절':st.error?'조회 오류':st.found===false?'결과 없음':null,
           wallMs: Date.now(),
         })
+        if(receipt?.eventId)receipts.push(receipt)
       }
     }
     if (Number.isFinite(fin?.promptCachedTokens) && fin.promptCachedTokens > 0) {
@@ -1639,11 +1660,17 @@ async function submitChat(overrideText = null,automated=false) {
         nowMs: Date.now(),
       })
     }
-    const detail=JSON.stringify({회차:fin.run||'일반',관찰순번:fin.readSeq,조회범위ms:fin.range,승인기억수:fin.notesUsed,
+    const saved=await Promise.all(receipts.map(r=>r.written))
+    const receiptIds=receipts.filter((r,i)=>saved[i]===true).map(r=>r.eventId)
+    if (state.requestId!==reqId) return
+    const missing=(fin.toolSteps?.length||0)-receiptIds.length
+    if(missing>0)meta.textContent+=' · 도구 기록 미저장 '+missing+'건'
+    const detail=JSON.stringify({도구기록누락:missing,회차:fin.run||'일반',관찰순번:fin.readSeq,조회범위ms:fin.range,승인기억수:fin.notesUsed,
       근거확인:fin.verification,재확인실행:fin.reviewed,
       첫선택:fin.toolSteps?.[0]?.tool||fin.plan||'직접 응대',추론횟수:fin.passes,첫표시ms:fin.domFirstMs,사용토큰:fin.promptTokens,처리시간ms:ms,
-      도구:(fin.toolSteps||[]).map(s=>({이름:s.tool,조건:s.args,실행:s.executed!==false,상태:toolOutcome(s),성공:toolOutcome(s)==='returned',근거:s.references||s.evidence,결과:s.resultSummary}))},null,2)
-    state.messages.push({role:'assistant',content:finalText,origin,detail})
+      도구:(fin.toolSteps||[]).map(s=>({이름:s.tool,조건:s.args,실행:s.executed!==false,상태:s.outcome||toolOutcome(s),성공:(s.outcome||toolOutcome(s))==='returned',
+        근거:(s.references||[]).map(r=>r.kind==='audience'?'임시 채팅':r.id),결과:s.status||s.outcome||toolOutcome(s)}))})
+    state.messages.push({role:'assistant',content:finalText,origin,detail,turnId:reqId,refs:receiptIds})
     speakText(finalText)
     const latestUser=state.messages.findLast(m=>m.role==='user')
     void persistHistory().then(()=>{if(!automated&&latestUser?.id)library.suggest(latestUser.id)})
@@ -2407,11 +2434,9 @@ async function init() {
   }
   await profilePhoto.load().catch(() => {})
   episode.ledger.setPersistenceHooks({
-    onEvent: record => {
-      queueMemory('memory_append_event', { record })
-    },
-    onSupersede: (targetEventId, supersededBy) => {
-      queueMemory('memory_mark_superseded', { targetEventId, supersededBy })
+    // Captions and their supersession link are one native transaction.
+    onEvent: ({captureMeta,...record}) => {
+      return queueMemory('memory_append_event', { record, capture:captureMeta })
     },
     onStateCard: card => {
       queueMemory('memory_save_state_card', { card })
@@ -2453,7 +2478,7 @@ async function init() {
   })
   await listen('ws-ingest-scene',({payload})=>{
     const ext=state.extBridge
-    if(state.switching || !ext?.adaptiveVod || ext.isAd || !ext.watchable ||
+    if(state.switching || !(ext?.isLive || ext?.adaptiveVod) || ext.isAd || !ext.watchable ||
         ext.connectionSeq!==payload?.connectionSeq || isRemoteEndpoint()) return
     if(episode.ingestScene(payload)) void scheduleObservation()
   })
@@ -2463,7 +2488,7 @@ async function init() {
   await listen('ws-ingest-gap',({payload})=>{
     if(!episode.current)return
     pushFeed('check',payload)
-    episode.ledger.appendEvent({source:'media',eventType:'gap',appOrUrl:episode.storageKey(),
+    episode.ledger.appendEvent({source:'media',eventType:'gap',captureMeta:{axis:episode.current.isLive?'watch':'media',channel:'asr',reason:'unavailable'},appOrUrl:episode.storageKey(),
       mediaPositionMs:episode.current.positionMs,playbackGen:episode.playbackGen,summary:String(payload),status:'gap'})
   })
   await listen('ws-ingest-caption', ({ payload }) => {

@@ -1334,7 +1334,7 @@ async fn execute_agent_tool_call(
     let mut proposed_action = None;
 
     let result_json = match provider {
-        Provider::Timeline | Provider::Entity | Provider::Context | Provider::Compare | Provider::Segment | Provider::Conversation | Provider::Notes => json!({"error":"새 대화 런타임에서만 조회할 수 있습니다."}),
+        Provider::Audience | Provider::Timeline | Provider::Entity | Provider::Context | Provider::Compare | Provider::Segment | Provider::Conversation | Provider::Notes => json!({"error":"새 대화 런타임에서만 조회할 수 있습니다."}),
         Provider::Past => {
             let ts_sec = args.get("timestamp_sec").and_then(Value::as_u64).unwrap_or(0);
             let sel = visual.frames_at_question(ts_sec, 2, view.cutoff_ms, view.position_ms);

@@ -185,9 +185,10 @@
       }
       const acquireMs = clock() - start
       const source = frame || video
+      const frameUs = Number.isSafeInteger(frame?.timestamp) ? frame.timestamp : null
       const frameMs = frame && Number.isFinite(frame.timestamp) ? Math.round(frame.timestamp / 1000) : null
       const presentedMs = Number.isFinite(metadata?.mediaTime) ? Math.round(metadata.mediaTime * 1000) : null
-      const current = Math.round(video.currentTime * 1000)
+      const current = Number.isFinite(video.currentTime) ? Math.round(video.currentTime * 1000) : null
       // Keep frameMs for diagnostics. Some decoders return a constant 0.
       const mediaPosMs = presentedMs ?? current
       let canvas, width, height, sceneCut = false, reason, spots=[], localChange=false
@@ -233,7 +234,8 @@
         frame?.close()
       }
       const encodeStart = clock()
-      const packet = {type:'video_frame', wallMs, mediaPosMs:Math.max(0, mediaPosMs),
+      const packet = {type:'video_frame', wallMs, mediaPosMs:mediaPosMs==null ? null : Math.max(0, mediaPosMs),
+        playerMs:current,frameUs,
         width, height, sceneCut, frameMs, presentedMs, provider:region?'tab_crop':frame?'video_frame':'canvas',
         trigger:metadata?'rvfc':'sample', acquireUs:Math.round(acquireMs*1000),
         drawUs:Math.round((encodeStart-start-acquireMs)*1000)}

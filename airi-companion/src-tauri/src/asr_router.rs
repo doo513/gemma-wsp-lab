@@ -24,8 +24,9 @@ use tauri::AppHandle;
 const CAPTION_FRESH_WINDOW_MS: u64 = 10_000;
 const CAPTIONLESS_TRIGGER_DELAY_MS: u64 = 10_000;
 const LOCAL_WHISPER_IDLE_UNLOAD_MS: u64 = 60_000;
-const ASR_CHUNK_TARGET_SAMPLES: usize = 16_000 * 3; // 3.0s at 16kHz mono
-const ASR_CHUNK_MAX_SAMPLES: usize = 16_000 * 8; // 8.0s hard cap
+const HOP: usize = 320; // 20 ms at 16 kHz
+const LIMIT: usize = 5400 * 16;
+const PAUSE: usize = 600 * 16;
 const MIN_AUDIBLE_RMS: f64 = 120.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,7 +127,66 @@ fn compute_pcm_rms(samples: &[i16]) -> f64 {
     (sum_sq / samples.len() as f64).sqrt()
 }
 
+pub(crate) struct Utterance {
+    pub start: u64,
+    pub end: u64,
+    pub text: String,
+}
+
+// Timestamp the audio interval, not the packet that triggered inference.
+impl AsrRouterInner {
+    fn break_stream(&mut self) {
+        self.pcm_accum.clear();
+        self.last_pcm_wall_ms = 0;
+        if let Some(tr) = &self.local.transcriber {
+            let mut tr = tr.lock().unwrap();
+            tr.reset_pending_on_seek();
+            self.local.last_cursor = tr.snapshot_since(0, 0, None).cursor;
+        }
+    }
+    fn window(&mut self, samples: &[i16], start: u64, end: u64) -> Option<(Vec<i16>, u64, u64)> {
+        if self.last_pcm_wall_ms > 0
+            && (end <= self.last_pcm_wall_ms
+                || (start != 0 && start.abs_diff(self.last_pcm_wall_ms) > 500)
+                || end.saturating_sub(self.last_pcm_wall_ms) > (samples.len() / 16) as u64 + 500)
+        {
+            self.break_stream();
+        }
+        self.last_pcm_wall_ms = end;
+        self.pcm_accum.extend_from_slice(samples);
+        self.pcm_start_ms = end.saturating_sub((self.pcm_accum.len() / 16) as u64);
+        let mut voiced = 0;
+        let mut quiet = 0;
+        for (i, frame) in self.pcm_accum.chunks_exact(HOP).enumerate() {
+            if compute_pcm_rms(frame) >= MIN_AUDIBLE_RMS {
+                voiced += HOP;
+                quiet = 0;
+            } else {
+                quiet += HOP;
+            }
+            let len = (i + 1) * HOP;
+            if voiced >= 3200 && (quiet >= PAUSE || len >= LIMIT) {
+                let data = self.pcm_accum.drain(..len).collect();
+                let until = end.saturating_sub((self.pcm_accum.len() / 16) as u64);
+                return Some((data, self.pcm_start_ms, until));
+            }
+        }
+        if voiced < 3200 {
+            // Bound silence, but keep the start of the next utterance.
+            let drop = quiet
+                .saturating_sub(16 * 200)
+                .max(self.pcm_accum.len().saturating_sub(LIMIT));
+            self.pcm_accum.drain(..drop);
+        }
+        None
+    }
+}
+
 impl AsrRouterState {
+    pub fn discontinuity(&self) {
+        self.0.lock().unwrap().break_stream()
+    }
+
     pub fn reset(&self) {
         let mut inner = self.0.lock().unwrap();
         inner.last_caption_wall_ms = 0;
@@ -185,7 +245,9 @@ impl AsrRouterState {
         if mode == AsrFallbackMode::Off || !is_playing || is_ad {
             inner.playing_without_captions_since_ms = 0;
             inner.active = false;
-            inner.pcm_accum.clear();
+            if prev_active {
+                inner.break_stream();
+            }
             return (false, prev_active != inner.active);
         }
 
@@ -207,7 +269,7 @@ impl AsrRouterState {
         (inner.active, prev_active != inner.active)
     }
 
-    /// Ingests base64-encoded 16kHz mono signed-16 LE PCM from the extension, accumulates ~3s of audible
+    /// Ingests base64-encoded 16kHz mono signed-16 LE PCM from the extension, groups audible
     /// speech, and routes transcription to Cloud (`gpt-4o-mini-transcribe`) or Local Lazy Whisper.
     pub async fn ingest_audio_pcm(
         &self,
@@ -217,47 +279,32 @@ impl AsrRouterState {
         pcm16k_base64: &str,
         start_ms: u64,
         end_ms: u64,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Vec<Utterance>, String> {
         let mode = AsrFallbackMode::from_setting(&settings.asr_fallback_mode);
         if mode == AsrFallbackMode::Off {
-            return Ok(None);
+            return Ok(vec![]);
         }
 
         let raw_bytes = STANDARD
             .decode(pcm16k_base64.trim())
             .map_err(|e| format!("audio_pcm base64 디코딩 실패: {e}"))?;
         if raw_bytes.len() < 4 || raw_bytes.len() > 1_024_000 {
-            return Ok(None);
+            return Ok(vec![]);
         }
         let mut samples = Vec::with_capacity(raw_bytes.len() / 2);
         for pair in raw_bytes.chunks_exact(2) {
             samples.push(i16::from_le_bytes([pair[0], pair[1]]));
         }
 
-        let chunk_to_transcribe = {
+        let Some((chunk_to_transcribe, from_ms, end_ms)) = ({
             let mut inner = self.0.lock().unwrap();
             if !inner.active {
-                return Ok(None);
+                return Ok(vec![]);
             }
-            if inner.pcm_accum.is_empty() {
-                inner.pcm_start_ms = start_ms;
-            }
-            inner.pcm_accum.extend_from_slice(&samples);
-            inner.last_pcm_wall_ms = end_ms;
-            if inner.pcm_accum.len() > ASR_CHUNK_MAX_SAMPLES {
-                let overflow = inner.pcm_accum.len() - ASR_CHUNK_MAX_SAMPLES;
-                inner.pcm_accum.drain(..overflow);
-            }
-            if inner.pcm_accum.len() < ASR_CHUNK_TARGET_SAMPLES {
-                return Ok(None);
-            }
-            std::mem::take(&mut inner.pcm_accum)
+            inner.window(&samples, start_ms, end_ms)
+        }) else {
+            return Ok(vec![]);
         };
-
-        if compute_pcm_rms(&chunk_to_transcribe) < MIN_AUDIBLE_RMS {
-            return Ok(None);
-        }
-
         match mode {
             AsrFallbackMode::Cloud => {
                 let cloud_in_backoff = {
@@ -267,7 +314,16 @@ impl AsrRouterState {
                 if !cloud_in_backoff {
                     match transcribe_via_cloud_openai(client, settings, &chunk_to_transcribe).await
                     {
-                        Ok(res) => return Ok(res),
+                        Ok(res) => {
+                            return Ok(res
+                                .into_iter()
+                                .map(|text| Utterance {
+                                    start: from_ms,
+                                    end: end_ms,
+                                    text,
+                                })
+                                .collect())
+                        }
                         Err(err) if err.contains("401") || err.contains("429") => {
                             {
                                 let mut inner = self.0.lock().unwrap();
@@ -293,19 +349,19 @@ impl AsrRouterState {
                     }
                 }
                 let Some(app_handle) = app else {
-                    return Ok(None);
+                    return Ok(vec![]);
                 };
                 self.transcribe_via_local_lazy(app_handle, &chunk_to_transcribe, end_ms)
                     .await
             }
             AsrFallbackMode::LocalLazy => {
                 let Some(app_handle) = app else {
-                    return Ok(None);
+                    return Ok(vec![]);
                 };
                 self.transcribe_via_local_lazy(app_handle, &chunk_to_transcribe, end_ms)
                     .await
             }
-            AsrFallbackMode::Off => Ok(None),
+            AsrFallbackMode::Off => Ok(vec![]),
         }
     }
 
@@ -314,7 +370,7 @@ impl AsrRouterState {
         app: &AppHandle,
         samples: &[i16],
         end_ms: u64,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Vec<Utterance>, String> {
         let (tr, cursor) = {
             let mut inner = self.0.lock().unwrap();
             if inner.local.transcriber.is_none() {
@@ -354,10 +410,13 @@ impl AsrRouterState {
                     let joined = snap
                         .completed
                         .into_iter()
-                        .map(|r| r.text.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                        .join(" ");
+                        .filter(|r| !r.text.trim().is_empty() && r.start < r.end)
+                        .map(|r| Utterance {
+                            start: r.start,
+                            end: r.end,
+                            text: r.text.trim().to_owned(),
+                        })
+                        .collect::<Vec<_>>();
                     return (joined, snap.cursor);
                 }
                 std::thread::sleep(Duration::from_millis(40));
@@ -374,16 +433,11 @@ impl AsrRouterState {
                 .as_ref()
                 .is_some_and(|live| Arc::ptr_eq(live, &tr_ref))
             {
-                return Ok(None);
+                return Ok(vec![]);
             }
             inner.local.last_cursor = new_cursor;
         }
-        let clean = lines.trim().to_string();
-        if clean.chars().count() >= 2 {
-            Ok(Some(clean))
-        } else {
-            Ok(None)
-        }
+        Ok(lines)
     }
 }
 
@@ -503,6 +557,33 @@ mod tests {
             router.evaluate_media_state(true, false, AsrFallbackMode::Off, 80_000),
             (false, false)
         );
+    }
+
+    #[test]
+    fn splits_on_pause_across_packets_and_preserves_tail() {
+        let mut a = AsrRouterInner::default();
+        assert!(a.window(&vec![800; 24000], 1000, 2500).is_none());
+        let mut b = vec![0; 9600];
+        b.resize(24000, 900);
+        let (w, start, end) = a.window(&b, 2500, 4000).unwrap();
+        assert_eq!(
+            (w.len(), start, end, a.pcm_accum.len()),
+            (33600, 1000, 3100, 14400)
+        );
+        assert_eq!(a.window(&vec![0; 9600], 4000, 4600).unwrap().1, 3100);
+        assert!(a.window(&vec![500; 24000], 4600, 6100).is_none());
+        assert!(a.window(&vec![0; 24000], 8200, 9700).is_none());
+        assert!(a.pcm_accum.len() <= 3200);
+    }
+
+    #[test]
+    fn forced_window_bounds_continuous_audio_and_resets() {
+        let mut a = AsrRouterInner::default();
+        let (w, _, t) = a.window(&vec![600; 96000], 1000, 7000).unwrap();
+        assert_eq!((w.len(), t, a.pcm_accum.len()), (LIMIT, 6400, 9600));
+        a.break_stream();
+        assert!(a.window(&vec![0; 96000], 7000, 13000).is_none());
+        assert!(a.pcm_accum.len() <= 3200);
     }
 
     #[test]

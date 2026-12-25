@@ -1,0 +1,340 @@
+{
+  "live": {
+    "key": "live-ZyFyTJFwYyM@run-1e87977b-3b28-4474-80e7-998993946fc8",
+    "ms": 722388,
+    "delta": {
+      "frames": 696,
+      "asrLines": 93,
+      "pcmPackets": 444,
+      "pcmDropped": 0,
+      "asrFailures": 0,
+      "captionLines": 0,
+      "sceneSamples": 0
+    },
+    "chatPeak": 0,
+    "chatStates": {
+      "delayed": 2,
+      "ready": 23
+    },
+    "batches": {
+      "2": 48,
+      "3": 130,
+      "1": 9,
+      "4": 47
+    },
+    "calls": 234,
+    "input": 277878,
+    "output": 11089,
+    "processSecPerMin": 40.52,
+    "unread": 2,
+    "skipped": 7,
+    "saved": 433,
+    "missing": 0,
+    "frameRefs": 677,
+    "unresolved": 0,
+    "mistimed": 0,
+    "dom": [
+      [
+        29,
+        3
+      ],
+      [
+        31025,
+        3
+      ],
+      [
+        32533,
+        3
+      ],
+      [
+        77704,
+        3
+      ]
+    ],
+    "speech": 89,
+    "literal": 87,
+    "requests": 0,
+    "returns": 0,
+    "decisions": 0,
+    "coreTurns": 8,
+    "turnInput": 15441,
+    "turnOutput": 1034,
+    "median3": 4899,
+    "median8": 5160.5,
+    "verification": {
+      "insufficient": 1,
+      "linked": 5,
+      "partial": 2
+    },
+    "questions": [
+      {
+        "minute": 0.25,
+        "firstMs": 3276,
+        "tools": [
+          "read_live_chat"
+        ],
+        "verification": "unavailable",
+        "frames": 0,
+        "source": "viewers"
+      },
+      {
+        "minute": 1,
+        "firstMs": 4703,
+        "tools": [
+          "query_memory"
+        ],
+        "verification": "insufficient",
+        "frames": 0,
+        "source": "media"
+      },
+      {
+        "minute": 2.5,
+        "firstMs": 5422,
+        "tools": [
+          "zoom_current_frame"
+        ],
+        "verification": "linked",
+        "frames": 1,
+        "source": "original_images"
+      },
+      {
+        "minute": 4.5,
+        "firstMs": 3147,
+        "tools": [
+          "search_transcript"
+        ],
+        "verification": "linked",
+        "frames": 0,
+        "source": "media"
+      },
+      {
+        "minute": 6,
+        "firstMs": 8778,
+        "tools": [
+          "get_event_timeline",
+          "get_event_timeline",
+          "search_transcript",
+          "search_transcript"
+        ],
+        "verification": "partial",
+        "frames": 0,
+        "source": "media"
+      },
+      {
+        "minute": 7.5,
+        "firstMs": 5556,
+        "tools": [
+          "reinspect_segment"
+        ],
+        "verification": "linked",
+        "frames": 3,
+        "source": "media"
+      },
+      {
+        "minute": 8.5,
+        "firstMs": 2540,
+        "tools": [
+          "read_live_chat"
+        ],
+        "verification": "empty",
+        "frames": 0,
+        "source": "viewers"
+      },
+      {
+        "minute": 9.5,
+        "firstMs": 4541,
+        "tools": [
+          "search_conversation"
+        ],
+        "verification": "linked",
+        "frames": 0,
+        "source": "private_dialogue"
+      },
+      {
+        "minute": 10.5,
+        "firstMs": 10518,
+        "tools": [
+          "reinspect_segment",
+          "reinspect_segment"
+        ],
+        "verification": "partial",
+        "frames": 4,
+        "source": "media"
+      },
+      {
+        "minute": 12,
+        "firstMs": 4899,
+        "tools": [
+          "query_memory"
+        ],
+        "verification": "linked",
+        "frames": 0,
+        "source": "media"
+      }
+    ],
+    "inputPerMin": 23080
+  },
+  "lecture": {
+    "key": "vod-3LPJfIKxwWc@run-4573fd52-fc13-45a3-8af4-12743674d0e5",
+    "ms": 721215,
+    "delta": {
+      "frames": 218,
+      "asrLines": 0,
+      "pcmPackets": 0,
+      "pcmDropped": 0,
+      "asrFailures": 0,
+      "captionLines": 210,
+      "sceneSamples": 217
+    },
+    "chatPeak": 0,
+    "chatStates": {
+      "off": 25
+    },
+    "batches": {
+      "1": 143,
+      "2": 24,
+      "3": 8,
+      "0": 11
+    },
+    "calls": 186,
+    "input": 94281,
+    "output": 4242,
+    "processSecPerMin": 17.27,
+    "unread": 0,
+    "skipped": 0,
+    "saved": 325,
+    "missing": 0,
+    "frameRefs": 215,
+    "unresolved": 0,
+    "mistimed": 0,
+    "dom": [
+      [
+        1417,
+        3
+      ],
+      [
+        130375,
+        3
+      ]
+    ],
+    "speech": 139,
+    "literal": 1,
+    "requests": 0,
+    "returns": 0,
+    "decisions": 11,
+    "coreTurns": 8,
+    "turnInput": 15577,
+    "turnOutput": 930,
+    "median3": 3971,
+    "median8": 4195.0,
+    "verification": {
+      "insufficient": 1,
+      "linked": 5,
+      "partial": 2
+    },
+    "questions": [
+      {
+        "minute": 1,
+        "firstMs": 3971,
+        "tools": [
+          "query_memory"
+        ],
+        "verification": "insufficient",
+        "frames": 0,
+        "source": "media"
+      },
+      {
+        "minute": 2.5,
+        "firstMs": 4419,
+        "tools": [
+          "zoom_current_frame"
+        ],
+        "verification": "linked",
+        "frames": 1,
+        "source": "original_images"
+      },
+      {
+        "minute": 4.5,
+        "firstMs": 3220,
+        "tools": [
+          "search_transcript"
+        ],
+        "verification": "linked",
+        "frames": 0,
+        "source": "media"
+      },
+      {
+        "minute": 6,
+        "firstMs": 5726,
+        "tools": [
+          "get_event_timeline",
+          "get_event_timeline",
+          "search_transcript",
+          "search_transcript"
+        ],
+        "verification": "partial",
+        "frames": 0,
+        "source": "media"
+      },
+      {
+        "minute": 7.5,
+        "firstMs": 6221,
+        "tools": [
+          "reinspect_segment"
+        ],
+        "verification": "linked",
+        "frames": 3,
+        "source": "media"
+      },
+      {
+        "minute": 9.5,
+        "firstMs": 3360,
+        "tools": [
+          "search_conversation"
+        ],
+        "verification": "linked",
+        "frames": 0,
+        "source": "private_dialogue"
+      },
+      {
+        "minute": 10.5,
+        "firstMs": 6035,
+        "tools": [
+          "reinspect_segment",
+          "reinspect_segment"
+        ],
+        "verification": "partial",
+        "frames": 4,
+        "source": "media"
+      },
+      {
+        "minute": 12,
+        "firstMs": 3601,
+        "tools": [
+          "query_memory"
+        ],
+        "verification": "linked",
+        "frames": 0,
+        "source": "media"
+      }
+    ],
+    "inputPerMin": 7844
+  },
+  "control": {
+    "detected": 15,
+    "forwarded": 15,
+    "accepted": 15,
+    "skipped": 0,
+    "source": "viewers",
+    "tool": "read_live_chat",
+    "elapsedMs": 3091,
+    "verification": "linked",
+    "firstAttempt": "unavailable"
+  },
+  "ratio": {
+    "withoutTime": "insufficient",
+    "withTime": "2/3",
+    "withoutMs": 2479,
+    "withMs": 2662
+  }
+}

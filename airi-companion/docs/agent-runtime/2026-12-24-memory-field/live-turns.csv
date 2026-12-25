@@ -1,0 +1,11 @@
+﻿minute,tools,outcomes,images,passes,tokens,ms,verification,reviewed
+1,['query_memory'],[],0,2,2145,8628,partial,False
+2.5,['zoom_current_frame'],['returned'],1,2,1776,9260,linked,False
+4.5,"['search_transcript', 'get_media_context', 'search_transcript']","['returned', 'returned', 'returned']",0,3,4277,14183,partial,True
+6,['query_memory'],[],0,2,2374,5665,linked,False
+7.5,['reinspect_segment'],['empty'],0,2,1690,5651,image_unavailable,False
+manual,['reinspect_segment'],['returned'],3,2,2919,8845,linked,False
+manual,['search_conversation'],[],0,2,2243,7724,linked,False
+9.5,['search_conversation'],[],0,2,2382,5006,linked,False
+10.5,['query_memory'],[],0,2,2371,10095,linked,False
+12,['query_memory'],['empty'],0,2,2642,4567,partial,False

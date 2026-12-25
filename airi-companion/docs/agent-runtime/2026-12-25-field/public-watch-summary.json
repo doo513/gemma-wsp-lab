@@ -1,0 +1,100 @@
+{
+  "viewerFinal": {
+    "video": "aZyD6EPl6KU",
+    "browser": "159.0.8154.112",
+    "audio": false,
+    "errors": 0,
+    "completed": true,
+    "visibleCuesPeak": 0,
+    "maxChatDetected": 14,
+    "maxChatForwarded": 14,
+    "frames": 23,
+    "batches": {
+      "3": 3,
+      "4": 2,
+      "2": 3
+    },
+    "journalRows": 12,
+    "attempts": 8,
+    "questions": [
+      {
+        "source": "viewers",
+        "tools": [
+          "read_live_chat"
+        ],
+        "verification": "linked",
+        "elapsedMs": 4097,
+        "tokens": 1194,
+        "outputTokens": 71
+      }
+    ]
+  },
+  "sportsFinal": {
+    "video": "ZyFyTJFwYyM",
+    "browser": "159.0.8154.112",
+    "audio": false,
+    "errors": 2,
+    "completed": false,
+    "visibleCuesPeak": 0,
+    "maxChatDetected": 0,
+    "maxChatForwarded": 0,
+    "frames": 26,
+    "batches": {
+      "2": 4,
+      "1": 18
+    },
+    "journalRows": 24,
+    "attempts": 22,
+    "questions": [
+      {
+        "source": "viewers",
+        "tools": [
+          "read_live_chat"
+        ],
+        "verification": "empty",
+        "elapsedMs": 2709,
+        "tokens": 838,
+        "outputTokens": 49
+      },
+      {
+        "source": "media",
+        "tools": [
+          "query_memory"
+        ],
+        "verification": "linked",
+        "elapsedMs": 4055,
+        "tokens": 1245,
+        "outputTokens": 95
+      }
+    ]
+  },
+  "talkFinal": {
+    "video": "3LPJfIKxwWc",
+    "browser": "159.0.8154.112",
+    "audio": false,
+    "errors": 2,
+    "completed": false,
+    "visibleCuesPeak": 0,
+    "maxChatDetected": 0,
+    "maxChatForwarded": 0,
+    "frames": 22,
+    "batches": {
+      "1": 20,
+      "2": 1
+    },
+    "journalRows": 21,
+    "attempts": 21,
+    "questions": [
+      {
+        "source": "media",
+        "tools": [
+          "query_memory"
+        ],
+        "verification": "insufficient",
+        "elapsedMs": 5239,
+        "tokens": 1306,
+        "outputTokens": 124
+      }
+    ]
+  }
+}

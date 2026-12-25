@@ -81,7 +81,11 @@ test('decoder timing cannot reset the VOD clock and frames close even on draw fa
   const {FrameProvider}=load({VideoFrame,document})
   const v=player('example')
   const reader=new FrameProvider()
-  assert.equal((await reader.read(v,{metadata:{mediaTime:19.951}})).mediaPosMs,19951)
+  const frame=await reader.read(v,{metadata:{mediaTime:19.951}})
+  assert.equal(frame.mediaPosMs,19951)
+  assert.equal(frame.presentedMs,19951)
+  assert.equal(frame.frameUs,0)
+  assert.equal(frame.playerMs,20000)
   assert.equal((await reader.read(v)).mediaPosMs,20000)
   fail=true
   await assert.rejects(reader.read(v),/draw/)

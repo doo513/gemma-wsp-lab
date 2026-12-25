@@ -1,0 +1,11 @@
+﻿case,nowMs,nowTokens,nowOutput,nowCalls,nowStatus,providers,previousTokens,previousCalls,previousStatus
+vod4.5,2695,1369,91,2,linked,search_transcript,1536,2,linked
+vod7.5,2843,1203,105,2,partial,reinspect_segment,1371,2,partial
+vod10.5,3679,1732,134,2,partial,reinspect_segment+reinspect_segment,1774,2,partial
+vod12,2861,1306,76,2,linked,query_memory,1483,2,linked
+ratio,2586,1806,73,2,linked,search_transcript+query_memory,1982,2,linked
+free,2437,1754,72,2,linked,search_transcript+query_memory,1761,2,linked
+unknown,1888,1075,50,2,insufficient,search_transcript+query_memory,1423,3,insufficient
+negative,2023,773,48,2,not_checked,,740,2,not_checked
+live4.5,2452,1371,78,2,linked,search_transcript,1541,2,linked
+live7.5,1404,770,31,1,outside_session,reinspect_segment,885,1,outside_session

@@ -1,5 +1,7 @@
 # AIRI Companion · 범용 에이전트 기반 설계
 
+> [개발 대화와 설계 결정의 근거](development-history.ko.md) · [최신 분리 시험과 한계](2026-12-25-field/normal-chrome/separated/README.md)
+
 > [0.6.0 일반 영상의 시각 정보와 시간순 회상 검증](temporal-vod/README.md) · [0.5.0 브라우저 프레임 획득 및 전송 실측](media-input-research/README.md)
 
 > 0.2.0 구현과 실측 결과는 [Windows 앱 및 유튜브 검증](windows-youtube.ko.md)에 정리했다. 아래 문서는 구현 전 설계 기록이다.

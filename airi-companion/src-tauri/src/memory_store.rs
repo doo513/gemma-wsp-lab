@@ -10,6 +10,10 @@
 //! - In-memory Korean 2-gram + normalized token inverted scoring for `< 5ms` `query_memory` tool calls
 
 mod archive;
+pub(crate) mod moments;
+pub(crate) mod records;
+#[cfg(test)]
+pub(crate) mod record_tests;
 use crate::desktop_observer::is_sensitive_privacy_context;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -338,6 +342,30 @@ pub fn is_sensitive_memory_text(url_or_app: &str, text: &str) -> bool {
     false
 }
 
+// Only validated, host-created identifiers are structural. Never exempt
+// arbitrary text (including UUID-looking text in OCR, user notes or captions).
+pub(crate) fn host_id(s:&str)->bool {
+    ["frame-","obs-","evt-","page-","page-obs-","step-evt-"].iter().any(|prefix|
+        s.strip_prefix(prefix).is_some_and(|raw|matches!(raw.len(),32|36)&&uuid::Uuid::parse_str(raw).is_ok()))
+}
+
+fn clean_provenance(v:&Value)->Value {
+    let mut result=v.clone();
+    if let Some(attrs)=result["attributes"].as_array_mut(){
+        attrs.retain(|a| ["key","field","entity","value","previous"].iter().all(|k|!is_sensitive_memory_text("",&a[k].to_string())));
+    }
+    let mut probe=result.clone();
+    if let Some(ids)=probe["cueIds"].as_array_mut(){ids.retain(|x|!x.as_str().is_some_and(host_id));}
+    if let Some(attrs)=probe["attributes"].as_array_mut(){
+        for item in attrs{
+            for k in ["previousId","inputId"]{
+                if item[k].as_str().is_some_and(host_id){item[k]=Value::Null}
+            }
+        }
+    }
+    if is_sensitive_memory_text("",&probe.to_string()){Value::Null}else{result}
+}
+
 fn normalize_compact(text: &str) -> String {
     text.chars()
         .filter(|c| c.is_alphanumeric())
@@ -485,46 +513,163 @@ impl MemoryStore {
         }
     }
 
-    /// Appends a single `EventRecord` to RAM immediately (0ms UI impact) and flushes to disk
-    /// on a background blocking task. Enforces privacy filtering and 20 MB per-session limit.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn append_event(&self, mut record: StoredEventRecord) -> bool {
-        if is_sensitive_memory_text(&record.app_or_url, &record.summary) {
-            self.inner.lock().unwrap().blocked_privacy_count += 1;
-            return false;
-        }
-        record.session_id = sanitize_session_id(&record.session_id);
-        record.summary = record.summary.chars().take(MAX_SUMMARY_CHARS).collect();
-
-        let (base_dir, should_write_disk, session_id) = {
-            let mut inner = self.inner.lock().unwrap();
-            if !record.session_id.is_empty() && inner.active_session_id != record.session_id {
-                if inner.active_session_id.starts_with("chat-"){return false}
-                inner.active_session_id = record.session_id.clone();
+    fn duplicate(&self, event:&StoredEventRecord)->Option<bool>{
+        use rusqlite::OptionalExtension;
+        let same=|old:&StoredEventRecord| old.app_or_url==event.app_or_url && old.playback_gen==event.playback_gen
+            && old.event_type==event.event_type && old.source==event.source && old.summary==event.summary
+            && old.media_position_ms==event.media_position_ms && old.evidence==event.evidence
+            && old.observed_at_ms==event.observed_at_ms;
+        let path={
+            let inner=self.inner.lock().unwrap();
+            if let Some(old)=inner.events.iter().rev().find(|e|e.event_id==event.event_id&&e.session_id==event.session_id){
+                return Some(same(old))
             }
-            if let Some(sup_by) = record.superseded_by.as_ref() {
-                let _ = sup_by;
-            }
-            inner.events.push(record.clone());
-            if inner.events.len() > MAX_RAM_EVENTS {
-                let drain = inner.events.len() - MAX_RAM_EVENTS;
-                inner.events.drain(..drain);
-            }
-            (
-                inner.base_dir.clone(),
-                !inner.degraded_ram_only,
-                inner.active_session_id.clone(),
-            )
+            Self::database_path(&inner.base_dir,&event.session_id)
         };
+        let disk=self.disk.lock().unwrap();
+        let (_,db)=disk.as_ref().filter(|(p,_)|*p==path)?;
+        let line:String=db.query_row("SELECT e.body FROM timeline t JOIN events e ON t.seq=e.seq WHERE t.id=? LIMIT 1",
+              [&event.event_id],|r|r.get(0)).optional().ok()??;
+        serde_json::from_str(&line).ok().map(|old|same(&old))
+    }
 
-        if should_write_disk {
-            let store = self.clone();
-            let line_res = serde_json::to_string(&record);
-            if let Ok(line) = line_res {
-                let _ = store.write_event_line(&base_dir, &session_id, &line);
+    #[cfg(test)]
+    pub fn append_event(&self, record: StoredEventRecord) -> bool {
+        self.append_captured(record,Value::Null)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replay_captured(&self,record:StoredEventRecord,capture:Value)->bool {
+        self.append_captured(record,capture)
+    }
+
+    fn append_captured(&self,mut record:StoredEventRecord,capture:Value)->bool {
+        if record.event_id.is_empty() || is_sensitive_memory_text(&record.app_or_url,&record.summary)
+            || record.evidence.iter().any(|s|!host_id(s)&&is_sensitive_memory_text("",s)) {
+            self.inner.lock().unwrap().blocked_privacy_count+=1;
+            return false
+        }
+        record.session_id=sanitize_session_id(&record.session_id);
+        record.summary=record.summary.chars().take(MAX_SUMMARY_CHARS).collect();
+        let _guard=self.io_lock.lock().unwrap();
+        if let Some(same)=self.duplicate(&record){return same}
+        let sid=&record.session_id;
+        let (base,write,card)={
+            let mut inner=self.inner.lock().unwrap();
+            if inner.active_session_id!=*sid && inner.active_session_id.starts_with("chat-"){return false}
+            if let Some(old)=capture["replaces"].as_str(){
+                let Some(orig)=inner.events.iter_mut().find(|e|e.event_id==old && e.session_id==*sid
+                    && e.app_or_url==record.app_or_url && e.playback_gen==record.playback_gen
+                    && e.event_type==record.event_type && e.status!="superseded") else{return false};
+                orig.status="superseded".into();
+                orig.superseded_by=Some(record.event_id.clone());
+                // RAM-only mode and subsequent checkpoint writes must obey the
+                // same correction boundary as the persistent evidence graph.
+                let mut invalid=HashSet::from([old.to_owned()]);
+                for ev in &mut inner.events{
+                    if ev.session_id==*sid && matches!(ev.event_type.as_str(),"observation"|"visual_interpretation")
+                        && ev.evidence.iter().any(|id|invalid.contains(id)){
+                        invalid.insert(ev.event_id.clone());
+                        ev.status="superseded".into();
+                        ev.superseded_by=Some(record.event_id.clone());
+                    }
+                }
+                inner.state_card.entries.retain(|x|!invalid.contains(&x.event_id));
             }
+            inner.active_session_id=sid.clone();
+            inner.events.push(record.clone());
+            if inner.events.len()>MAX_RAM_EVENTS{inner.events.remove(0);}
+            let card=capture["replaces"].as_str().and_then(|_|serde_json::to_string(&inner.state_card).ok());
+            (inner.base_dir.clone(),!inner.degraded_ram_only,card)
+        };
+        if write{
+            let mut v=json!(record);
+            if let Some(input)=capture.as_object(){
+                let mut meta=json!({"receivedAtMs":current_unix_ms()});
+                for k in ["axis","basis","endMs","final","replaces","tool","turnId","taskId","callId","outcome","reason","channel"]{
+                    if let Some(x)=input.get(k).filter(|s|s.is_u64() || s.is_boolean() || s.as_str().is_some_and(|z|records::valid(z)&&(host_id(z)||!is_sensitive_memory_text("",z)||matches!(k,"turnId"|"taskId"|"callId") && uuid::Uuid::parse_str(z.split('.').next().unwrap_or("")).is_ok()))) {
+                        meta[k]=x.clone()
+                    }
+                }
+                v["capture"]=meta;
+            }
+            self.persist_locked(&base,sid,Some(&v.to_string()),card.as_deref());
         }
         true
+    }
+
+    /// Only metadata for an actual selected image crosses the persistence boundary.
+    pub(crate) fn remember_frame(&self,scope:&crate::companion::Scope,frame:&crate::visual_sensing::StoredKeyframe)->Option<String>{
+        if !records::valid(&scope.session)||frame.at_ms<scope.started_ms ||
+            (scope.generation>0 && frame.playback_gen!=scope.generation) ||
+            (scope.media_key.starts_with("video:") && scope.media_key.strip_prefix("video:")!=Some(&frame.episode_id)
+                && !(scope.scene_connection==0 && frame.episode_id==scope.episode && scope.episode.starts_with("run-"))) {return None}
+        self.remember_input(scope,records::frame_record(scope,frame))
+    }
+
+    pub(crate) fn remember_page(&self,scope:&crate::companion::Scope,at:u64,page:&Value)->Option<String>{
+        if !records::valid(&scope.session) || !page.is_object() || is_sensitive_memory_text("",&page.to_string()){return None}
+        let id=format!("page-{}",uuid::Uuid::new_v4().simple());
+        let scoped=records::scope(&scope.session,&scope.storage_key(),Some(scope.generation));
+        let mut input=records::build(&id,"input","capture",&scoped,Some(at),json!({"channel":"page","text":page.to_string()}),vec![]);
+        records::position(&mut input,if scope.live{"watch"}else{"media"},scope.position_ms,None,"estimated");
+        self.remember_input(scope,input)
+    }
+
+    fn remember_input(&self,scope:&crate::companion::Scope,input:Value)->Option<String>{
+        let id=input["id"].as_str()?.to_owned();
+        let _guard=self.io_lock.lock().unwrap();
+        let path={
+            let inner=self.inner.lock().unwrap();
+            if inner.active_session_id!=scope.session||inner.degraded_ram_only{return None}
+            Self::database_path(&inner.base_dir,&scope.session)
+        };
+        let mut disk=self.disk.lock().unwrap();
+        if disk.as_ref().is_none_or(|(p,_)|*p!=path) {
+            if self.bound.is_some(){return None}
+            *disk=Some((path.clone(),archive::open(&path).ok()?))
+        }
+        let db=&mut disk.as_mut()?.1;
+        let tx=db.transaction().ok()?;
+        records::put(&tx,None,input).ok()?;
+        let size:u64=tx.query_row("SELECT page_count*page_size FROM pragma_page_count(),pragma_page_size()",[],|r|r.get(0)).ok()?;
+        if size>MAX_SESSION_BYTES{return None}
+        tx.commit().ok()?;
+        Some(id)
+    }
+
+    pub(crate) fn export_jsonl(&self,sid:&str,section:&str,rows:&[Value])->Result<Value,String>{
+        use std::io::Write;
+        let root={
+            let inner=self.inner.lock().unwrap();
+            if sid!=inner.active_session_id{return Err("대화가 변경되었습니다.".into())}
+            inner.base_dir.join("exports")
+        };
+        if rows.is_empty(){return Err("내보낼 수 있는 기록이 없습니다.".into())}
+        if !matches!(section,"session"|"messages"|"notes"){return Err("알 수 없는 내보내기 범위입니다.".into())}
+        fs::create_dir_all(&root).map_err(|e|e.to_string())?;
+        let path=root.join(format!("{section}-{}.jsonl",uuid::Uuid::new_v4().simple()));
+        let file=fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e|e.to_string())?;
+        let write=||->std::io::Result<()>{
+            let mut buffer=std::io::BufWriter::new(file);
+            for item in rows {serde_json::to_writer(&mut buffer,item)?;buffer.write_all(b"\n")?;}
+            buffer.flush()
+        };
+        if let Err(e)=write(){let _=fs::remove_file(&path);return Err(e.to_string())}
+        Ok(json!({"path":path,"count":rows.len()}))
+    }
+
+    pub fn export_records(&self,sid:&str)->Result<Vec<Value>,String>{
+        let _guard=self.io_lock.lock().unwrap();
+        let path={let i=self.inner.lock().unwrap();
+            if sid!=i.active_session_id{return Err("대화가 변경되었습니다.".into())}
+            if i.degraded_ram_only{return Err("임시 메모리 상태에서 내보낼 수 없습니다.".into())}
+            Self::database_path(&i.base_dir,sid)};
+        let disk=self.disk.lock().unwrap();
+        if let Some((_,db))=disk.as_ref().filter(|(p,_)|*p==path){
+            return records::collection(db,sid).map_err(|e|e.to_string())
+        }
+        Ok(Vec::new())
     }
 
     #[cfg(test)]
@@ -585,9 +730,17 @@ impl MemoryStore {
             return false;
         }
         let _guard = self.io_lock.lock().unwrap();
+        if let Some(same)=self.duplicate(&event){return same}
+        if !event.evidence.is_empty(){
+            let path={let inner=self.inner.lock().unwrap();Self::database_path(&inner.base_dir,&sid)};
+            if let Some((_,db))=self.disk.lock().unwrap().as_ref().filter(|(p,_)|*p==path){
+                if event.evidence.iter().any(|id|db.query_row("SELECT EXISTS(SELECT 1 FROM corrections WHERE id=?)",[id],|r|r.get::<_,bool>(0)).unwrap_or(true)){
+                    return false
+                }
+            }
+        }
         let (base,card,degraded)={
             let mut inner=self.inner.lock().unwrap();
-            if inner.events.iter().any(|e|e.event_id==event.event_id && e.session_id==sid){return true}
             if inner.active_session_id!=sid && inner.active_session_id.starts_with("chat-"){return false}
             if inner.active_session_id!=sid{
                 inner.active_session_id=sid.clone();
@@ -608,17 +761,19 @@ impl MemoryStore {
                     }
                 }
             }
-            let rewind=matches!((card.media_pos_ms,event.media_position_ms),(Some(a),Some(b)) if b<a);
-            if card.media_key!=event.app_or_url || rewind{
-                card.entries.retain(|entry|entry.namespace!="media");
-            }
+            let same=card.media_key==event.app_or_url;
+            let generation=card.entries.iter().filter(|x|x.namespace=="media").filter_map(|x|x.playback_gen).max();
+            if same && matches!((generation,event.playback_gen),(Some(a),Some(b)) if b<a){return false}
+            let reset=!same || generation.is_some() && generation!=event.playback_gen;
+            if reset {card.entries.retain(|e|e.namespace!="media");}
             card.media_key=event.app_or_url.clone();
             card.media_title=title.chars().take(240).collect();
-            card.media_pos_ms=event.media_position_ms;
+            card.media_pos_ms=if reset{event.media_position_ms}else{card.media_pos_ms.max(event.media_position_ms)};
             card.updated_at_ms=event.interpreted_at_ms.unwrap_or(event.observed_at_ms);
             card.status="active".into();
             for (key,value) in changes {
                 if is_sensitive_memory_text(&key,&value) || card.entries.iter().any(|e|e.key==key && e.namespace=="user"){continue}
+                if card.entries.iter().any(|x|x.namespace=="media" && x.key==key && x.playback_gen==event.playback_gen && x.media_pos_ms>event.media_position_ms){continue}
                 card.entries.retain(|e|e.namespace!="media"||e.key!=key);
                 if card.entries.len()>=MAX_STATE_ENTRIES{
                     if let Some(i)=card.entries.iter().position(|e|e.namespace=="media"){card.entries.remove(i);}else{continue}
@@ -634,8 +789,26 @@ impl MemoryStore {
         };
         if !degraded {
             let mut stored=json!(event);
-            if !provenance.is_null() && !is_sensitive_memory_text("",&provenance.to_string()) {
-                stored["provenance"]=provenance;
+            stored["capture"]=json!({"axis":provenance["axis"],"page":provenance["page"],
+                "channel":match provenance["channel"].as_str(){Some("speech_summary")=>"speech_summary",Some("page")=>"page",_=>"visual"}});
+            if provenance["channel"]=="speech_summary" {
+                stored["capture"]["extract"]=json!(provenance["extract"]==true);
+                if let Some(end)=provenance["cueEndMs"].as_u64().filter(|v|*v<=i64::MAX as u64 && Some(*v)>event.media_position_ms) {
+                    stored["capture"]["endMs"]=json!(end);
+                }
+            }
+            // Older observations used comparison frames, whose earlier times
+            // do not identify the event. Only a grouped journal has points.
+            if provenance["language"]=="en" && provenance["kind"]=="interpretation" {
+                if let Some(points)=provenance["frameTimesMs"].as_array().filter(|v|v.len()>1 &&
+                    v.len()<=4 && v.len()==event.evidence.len() && v[0].as_u64()==event.media_position_ms &&
+                    v.iter().all(|ms|ms.as_u64().is_some_and(|n|n<=i64::MAX as u64))) {
+                    stored["capture"]["sampleTimesMs"]=json!(points);
+                }
+            }
+            if !provenance.is_null(){
+                let safe=clean_provenance(&provenance);
+                if !safe.is_null(){stored["provenance"]=safe;}
             }
             let line=stored.to_string();
             self.persist_locked(&base,&sid,Some(&line),card.as_deref());
@@ -660,7 +833,9 @@ impl MemoryStore {
             let tx=db.transaction().map_err(|e|e.to_string())?;
             if let Some(line)=event {
                 tx.execute("INSERT INTO events(body) VALUES(?1)",[line]).map_err(|e|e.to_string())?;
-                archive::index(&tx,tx.last_insert_rowid(),line).map_err(|e|e.to_string())?;
+                let seq=tx.last_insert_rowid();
+                archive::index(&tx,seq,line).map_err(|e|e.to_string())?;
+                records::index(&tx,seq,line).map_err(|e|e.to_string())?;
             }
             if let Some(body)=card {
                 tx.execute("INSERT OR REPLACE INTO checkpoint(id,body) VALUES(1,?1)",[body]).map_err(|e|e.to_string())?;
@@ -730,6 +905,20 @@ impl MemoryStore {
             inner.blocked_privacy_count += blocked;
             if inner.active_session_id.starts_with("chat-") && inner.active_session_id!=card.session_id{return false}
             inner.active_session_id = card.session_id.clone();
+            card.entries.retain(|entry|!inner.events.iter().any(|old|old.event_id==entry.event_id && old.status=="superseded"));
+            if inner.state_card.media_key==card.media_key && !card.media_key.is_empty(){
+                let gen=card.entries.iter().filter(|v|v.namespace=="media").filter_map(|v|v.playback_gen).max();
+                let old=inner.state_card.entries.iter().filter(|v|v.namespace=="media").filter_map(|v|v.playback_gen).max();
+                if gen.is_none() || gen==old {
+                    card.media_pos_ms=card.media_pos_ms.max(inner.state_card.media_pos_ms);
+                    for e in &mut card.entries {
+                        if let Some(prev)=inner.state_card.entries.iter().find(|p|p.namespace=="media"&&e.namespace==p.namespace
+                            &&p.key==e.key && p.playback_gen==e.playback_gen && p.media_pos_ms>e.media_pos_ms){
+                            *e=prev.clone()
+                        }
+                    }
+                }
+            }
             inner.state_card = card.clone();
             (
                 inner.base_dir.clone(),
@@ -841,6 +1030,9 @@ impl MemoryStore {
                         }
                         continue;
                     }
+                    if let (Some(old),Some(new))=(raw_val["capture"]["replaces"].as_str(),raw_val["eventId"].as_str()){
+                        tombstones.insert(old.to_owned(),new.to_owned());
+                    }
                     if let Ok(rec) = serde_json::from_value::<StoredEventRecord>(raw_val) {
                         if !is_sensitive_memory_text(&rec.app_or_url, &rec.summary) {
                             loaded_events.push(rec);
@@ -849,6 +1041,13 @@ impl MemoryStore {
                     }
                 }
                 corrupt_skipped += 1;
+            }
+        }
+        if let Some((_,db))=self.disk.lock().unwrap().as_ref().filter(|(p,_)|*p==db_path){
+            if let Ok(mut q)=db.prepare("SELECT id,by_id FROM corrections"){
+                if let Ok(rows)=q.query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))){
+                    tombstones.extend(rows.flatten())
+                }
             }
         }
         if !tombstones.is_empty() {
@@ -872,6 +1071,7 @@ impl MemoryStore {
                 status: "restored".into(),
                 ..Default::default()
             });
+        state_card.entries.retain(|entry|!tombstones.contains_key(&entry.event_id));
         state_card.status = "restored".into();
 
         if loaded_events.is_empty() && state_card.entries.is_empty() && state_card.tasks.is_empty() {
@@ -979,8 +1179,7 @@ impl MemoryStore {
             "screenSummaries":self.retrieve("observation","",Some(range),4)})
     }
 
-    // Query a frozen view. A bounded interval is authoritative, with terms
-    // used only to rank evidence. Unbounded queries can return no lexical hit.
+    // Both interval and term constrain hits. Empty terms request time samples.
     pub fn retrieve(&self,kind:&str,q:&str,range:Option<(u64,u64)>,limit:usize)->Value{
         if let Some(b)=&self.bound{
             let disk=self.disk.lock().unwrap();
@@ -1014,11 +1213,11 @@ impl MemoryStore {
             candidates=lines;
         }
         let available=candidates.len();
-        if range.is_none()&&!q.trim().is_empty(){
+        if !q.trim().is_empty(){
             let mut scored:Vec<_>=candidates.iter().enumerate().map(|(i,e)|(i,hybrid_score(&tokens,&bigrams,&e.summary,0.0))).filter(|v|v.1>0.).collect();
             scored.sort_by(|a,b|b.1.total_cmp(&a.1));
             let mut idx:Vec<_>=scored.iter().take(limit).map(|v|v.0).collect();
-            if let Some(&n)=idx.first(){if kind=="speech"{idx.insert(1,n.saturating_sub(1));idx.insert(2,n+1)}}
+            // Neighbours belong to a separate timeline lookup.
             idx.truncate(limit);idx.sort_unstable();idx.dedup();
             candidates=idx.into_iter().filter_map(|i|candidates.get(i).copied()).collect();
         }else if candidates.len()>limit{
@@ -1283,9 +1482,10 @@ impl MemoryStore {
 pub async fn memory_append_event(
     store: State<'_, MemoryStore>,
     record: StoredEventRecord,
+    capture: Option<Value>,
 ) -> Result<bool, String> {
     let db = store.inner().clone();
-    tokio::task::spawn_blocking(move || db.append_event(record)).await.map_err(|e|e.to_string())
+    tokio::task::spawn_blocking(move || db.append_captured(record,capture.unwrap_or(Value::Null))).await.map_err(|e|e.to_string())
 }
 
 #[tauri::command]
@@ -1355,6 +1555,17 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn generated_ids_are_not_private_text() {
+        let cue = "evt-2fa41e27-ee46-4f57-be95-678890d9bf46";
+        assert!(is_sensitive_memory_text("",cue));
+        let v=json!({"cueIds":[cue],"ocr":"xyz","attributes":[{"key":"clock","previousId":cue}]});
+        assert_eq!(clean_provenance(&v),v);
+        for txt in [cue,"2FA","4111 1111 1111 1111","비밀번호 입력"]{
+            assert!(clean_provenance(&json!({"cueIds":[cue],"ocr":txt})).is_null());
+        }
     }
 
     #[test]

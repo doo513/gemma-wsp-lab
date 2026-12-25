@@ -194,6 +194,11 @@ impl Session {
             return Err(Error::InvalidArguments);
         }
         s.samples.remove(captured_seq).ok_or(Error::Stale)?;
+        // An acknowledged unchanged sample consumes its ticket without
+        // displacing the opening or the most recent meaningful observations.
+        if data.summary.trim().is_empty() && data.changes.is_empty() {
+            return Ok(*captured_seq);
+        }
         for (key, value) in &data.changes {
             if s.facts.get(key).is_none_or(|(prev, _)| prev < captured_seq) {
                 s.facts.insert(key.clone(), (*captured_seq, value.clone()));

@@ -148,8 +148,19 @@ pub struct EvidenceSelection {
 }
 
 /// One frame record inside AIRI-style `SharingSession` volatile ring buffer.
+// Keep the player's clock independent of the application watch clock.
+#[derive(Clone, Copy, Default)]
+pub struct FrameTiming {
+    pub received_ms: Option<u64>,
+    pub player_ms: Option<u64>,
+    pub presented_ms: Option<u64>,
+    pub decoder_us: Option<i64>,
+}
+
 #[derive(Clone)]
 pub struct StoredKeyframe {
+    pub asset: uuid::Uuid,
+    pub timing: FrameTiming,
     pub id: u64,
     pub episode_id: String,
     pub source: EvidenceSource,
@@ -662,6 +673,8 @@ impl VisualSensingState {
                     let media_pos = s.estimate_media_position_ms(at_ms);
                     let pgen = s.playback_gen;
                     s.frames.push_back(StoredKeyframe {
+                asset: uuid::Uuid::new_v4(),
+                timing: FrameTiming::default(),
                         id: fid,
                         episode_id: ep_id,
                         source: EvidenceSource::Video,
@@ -722,6 +735,8 @@ impl VisualSensingState {
         {
             let (url, _, _) = encode_bgra_bilinear_jpeg_data_url(&raw.0, raw.1, raw.2, crop, VLM_HD_EDGE)?;
             return Some(StoredKeyframe {
+                asset: uuid::Uuid::new_v4(),
+                timing: FrameTiming::default(),
                 id,
                 episode_id,
                 source: EvidenceSource::Video,
@@ -1257,18 +1272,44 @@ impl VisualSensingState {
         self.frames_at_question(timestamp_sec,max_frames,u64::MAX,None)
     }
 
-    /// Only two IDs selected by the scheduler, in the active generation and
+    // Direct window sharing has no bridge and no browser frame IDs.
+    // Filter by the current window episode before choosing frame spacing.
+    pub fn window_observation_batch(&self,scope:&crate::companion::Scope,cutoff:u64,limit:usize)->Vec<StoredKeyframe>{
+        let s=self.inner.lock().unwrap();
+        if !scope.live || s.window_key.0==0 || s.episode_id!=scope.episode || s.playback_gen!=scope.generation || limit==0 {
+            return Vec::new();
+        }
+        let frames=s.frames.iter().filter(|f|f.playback_gen==s.playback_gen && f.episode_id==s.episode_id &&
+            f.data_url.is_some() && f.at_ms>=scope.started_ms && f.at_ms>scope.after_frame_ms &&
+            f.at_ms<=cutoff && cutoff-f.at_ms<=8000 && f.media_position_ms.is_some()
+        ).cloned().collect::<Vec<_>>();
+        dedup_static_frames(select_ordered_triple(&frames,limit.min(4)))
+    }
+
+    /// Up to four IDs selected by the scheduler, in the active generation and
     /// entirely before the observation boundary. Missing images stay missing.
     pub fn observation_scenes(&self, ids:&[u64], cutoff:u64, position:u64) -> Vec<StoredKeyframe> {
-        if ids.is_empty() || ids.len()>2 {return Vec::new()}
+        if ids.is_empty() || ids.len()>4 {return Vec::new()}
         let s=self.inner.lock().unwrap();
         let mut frames:Vec<_>=s.frames.iter().rev().filter(|f| {
             ids.contains(&f.id) && f.data_url.is_some() && f.episode_id==s.episode_id &&
                 f.playback_gen==s.playback_gen && f.at_ms<=cutoff && cutoff-f.at_ms<=14_000 &&
                 f.media_position_ms.is_some_and(|p|p<=position)
-        }).take(2).cloned().collect();
+        }).take(4).cloned().collect();
         frames.reverse();
         frames
+    }
+
+    /// Capability check for planning only. Never decode or clone pixels.
+    pub fn has_frame_pair(&self,scope:&crate::companion::Scope,cutoff:u64)->bool{
+        let s=self.inner.lock().unwrap();
+        if scope.media_key.strip_prefix("video:").is_some_and(|id|id!=s.episode_id){return false}
+        let mut times=s.frames.iter().filter(|f|{
+            f.data_url.is_some() && f.episode_id==s.episode_id && f.at_ms<=cutoff &&
+                scope.allows_frame(f.media_position_ms,f.at_ms,f.playback_gen)
+        }).filter_map(|f|f.media_position_ms).filter(|t|*t<=scope.position_ms.unwrap_or(u64::MAX));
+        let Some(first)=times.next() else{return false};
+        times.any(|t|t!=first)
     }
 
     pub fn segment_frames(&self,scope:&crate::companion::Scope,range:(u64,u64),cutoff:u64,limit:usize)->Vec<StoredKeyframe>{
@@ -1289,6 +1330,12 @@ impl VisualSensingState {
           .filter_map(|f|f.media_position_ms).filter(|&t| t<=scope.position_ms.unwrap_or(u64::MAX));
         let first=times.next()?;
         Some(times.fold((first,first),|(lo,hi),x|(lo.min(x),hi.max(x))))
+    }
+
+    pub fn available_assets(&self) -> std::collections::HashSet<String> {
+        let state=self.inner.lock().unwrap();
+        state.frames.iter().filter(|f| f.data_url.is_some() && f.playback_gen==state.playback_gen && f.episode_id==state.episode_id)
+            .map(|f| format!("frame-{}",f.asset.simple())).collect()
     }
 
     pub fn current_at_question(&self, cutoff:u64) -> Option<StoredKeyframe> {
@@ -1400,6 +1447,12 @@ impl VisualSensingState {
         scene_cut: bool,
         title: Option<&str>,
     ) -> Result<VisualTickResult, String> {
+        self.ingest_timed_frame(jpeg_base64,jpeg,width,height,media_pos_ms,wall_ms,scene_cut,title,FrameTiming::default())
+    }
+
+    pub fn ingest_timed_frame(&self, jpeg_base64:&str, jpeg:Option<&[u8]>,width:u32,height:u32,
+        media_pos_ms:Option<u64>,wall_ms:u64,scene_cut:bool,title:Option<&str>,timing:FrameTiming
+    )->Result<VisualTickResult,String>{
         let raw_b64 = jpeg_base64
             .trim()
             .strip_prefix("data:image/jpeg;base64,")
@@ -1491,6 +1544,8 @@ impl VisualSensingState {
             let ep = s.episode_id.clone();
             let pgen = s.playback_gen.max(1);
             s.frames.push_back(StoredKeyframe {
+                asset: uuid::Uuid::new_v4(),
+                timing,
                 id: frame_id,
                 episode_id: ep,
                 source: EvidenceSource::Video,
@@ -2531,6 +2586,8 @@ fn process_captured_frame(
         s.image_bytes += bytes;
         let media_pos = s.estimate_media_position_ms(frame.captured_at);
         s.frames.push_back(StoredKeyframe {
+                asset: uuid::Uuid::new_v4(),
+                timing: FrameTiming::default(),
             id: fid,
             episode_id: snap_ep,
             source: EvidenceSource::Video,
@@ -2629,7 +2686,11 @@ fn configure_window_live(
         if s.window_key != (window, pid) {
             return Err("공유가 종료되었습니다.".into());
         }
+        let episode=std::mem::take(&mut s.episode_id);
+        let generation=s.playback_gen.saturating_add(1);
         *s = InnerVisualState::default();
+        s.episode_id=episode;
+        s.playback_gen=generation;
         s.window_key = (window, pid);
     }
     if !enabled { return Ok(()); }
@@ -2783,6 +2844,8 @@ mod tests {
 
     fn mk_frame(id: u64, at_ms: u64, cut: bool) -> StoredKeyframe {
         StoredKeyframe {
+                asset: uuid::Uuid::new_v4(),
+                timing: FrameTiming::default(),
             id,
             episode_id: "ep-1".into(),
             source: EvidenceSource::Video,
@@ -2802,6 +2865,45 @@ mod tests {
             bytes: 1000,
             data_url: Some(format!("data:image/jpeg;base64,FRAME{id}")),
         }
+    }
+
+    #[test]
+    fn frame_comparison_requires_distinct_admitted_times() {
+        let visual=VisualSensingState::default();
+        let mut scope=crate::companion::Scope{media_key:"video:ep-1".into(),generation:1,position_ms:Some(5000),..Default::default()};
+        {
+            let mut inner=visual.inner.lock().unwrap();
+            inner.episode_id="ep-1".into();
+            for (i,t) in [1100,1100,2200].into_iter().enumerate(){inner.frames.push_back(mk_frame(i as u64,t,true))}
+        }
+        assert!(!visual.has_frame_pair(&scope,2100));
+        assert!(visual.has_frame_pair(&scope,2200));
+        scope.generation=2;
+        assert!(!visual.has_frame_pair(&scope,2200));
+        scope.generation=1;
+        scope.query_window=Some((0,1000));
+        assert!(!visual.has_frame_pair(&scope,2200));
+    }
+
+    #[test]
+    fn window_batches_exclude_consumed_future_and_unrelated_frames() {
+        let visual=VisualSensingState::default();
+        {
+            let mut inner=visual.inner.lock().unwrap();
+            inner.window_key=(1,2);
+            inner.episode_id="ep-1".into();
+            inner.playback_gen=1;
+            for id in 1..=7 {inner.frames.push_back(mk_frame(id,id*1000,true))}
+        }
+        let mut scope=crate::companion::Scope{live:true,episode:"ep-1".into(),generation:1,
+            started_ms:1000,after_frame_ms:2000,..Default::default()};
+        let batch=visual.window_observation_batch(&scope,6000,4);
+        assert_eq!(batch.iter().map(|f|f.id).collect::<Vec<_>>(),[3,4,5,6]);
+        scope.live=false;
+        assert!(visual.window_observation_batch(&scope,6000,4).is_empty());
+        scope.live=true;
+        scope.generation=2;
+        assert!(visual.window_observation_batch(&scope,6000,4).is_empty());
     }
 
     #[test]
@@ -3395,6 +3497,8 @@ impl VisualSensingState {
         s.last_encoded_ms = s.last_encoded_ms.max(at_ms);
         s.last_verified_fresh_ms = s.last_verified_fresh_ms.max(at_ms);
         s.frames.push_back(StoredKeyframe {
+                asset: uuid::Uuid::new_v4(),
+                timing: FrameTiming::default(),
             id,
             at_ms,
             media_position_ms: media_pos_ms,

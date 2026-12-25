@@ -1,0 +1,646 @@
+{
+  "replay": {
+    "before": [
+      {
+        "id": "vod4.5",
+        "period": "last_60s",
+        "ms": 2867,
+        "tokens": 1369,
+        "output": 91,
+        "passes": 2,
+        "tools": [
+          "search_transcript"
+        ],
+        "status": "linked",
+        "retry": false
+      },
+      {
+        "id": "vod7.5",
+        "period": "given",
+        "ms": 2788,
+        "tokens": 1203,
+        "output": 105,
+        "passes": 2,
+        "tools": [
+          "reinspect_segment"
+        ],
+        "status": "partial",
+        "retry": false
+      },
+      {
+        "id": "vod10.5",
+        "period": "opening_and_middle",
+        "ms": 3992,
+        "tokens": 1732,
+        "output": 134,
+        "passes": 2,
+        "tools": [
+          "reinspect_segment",
+          "reinspect_segment"
+        ],
+        "status": "partial",
+        "retry": false
+      },
+      {
+        "id": "vod12",
+        "period": "opening",
+        "ms": 2755,
+        "tokens": 1306,
+        "output": 76,
+        "passes": 2,
+        "tools": [
+          "query_memory"
+        ],
+        "status": "linked",
+        "retry": false
+      },
+      {
+        "id": "ratio",
+        "period": "topic",
+        "ms": 2865,
+        "tokens": 1827,
+        "output": 74,
+        "passes": 2,
+        "tools": [
+          "search_transcript",
+          "query_memory"
+        ],
+        "status": "linked",
+        "retry": false
+      },
+      {
+        "id": "free",
+        "period": "topic",
+        "ms": 2593,
+        "tokens": 1754,
+        "output": 70,
+        "passes": 2,
+        "tools": [
+          "search_transcript",
+          "query_memory"
+        ],
+        "status": "linked",
+        "retry": false
+      },
+      {
+        "id": "unknown",
+        "period": "topic",
+        "ms": 1754,
+        "tokens": 1075,
+        "output": 50,
+        "passes": 2,
+        "tools": [
+          "search_transcript",
+          "query_memory"
+        ],
+        "status": "insufficient",
+        "retry": false
+      },
+      {
+        "id": "negative",
+        "period": "overview",
+        "ms": 1985,
+        "tokens": 773,
+        "output": 52,
+        "passes": 2,
+        "tools": [],
+        "status": "not_checked",
+        "retry": false
+      },
+      {
+        "id": "live4.5",
+        "period": "last_60s",
+        "ms": 2570,
+        "tokens": 1371,
+        "output": 78,
+        "passes": 2,
+        "tools": [
+          "search_transcript"
+        ],
+        "status": "linked",
+        "retry": false
+      },
+      {
+        "id": "live7.5",
+        "period": "given",
+        "ms": 1305,
+        "tokens": 770,
+        "output": 31,
+        "passes": 1,
+        "tools": [
+          "reinspect_segment"
+        ],
+        "status": "outside_session",
+        "retry": false
+      }
+    ],
+    "after": [
+      {
+        "id": "vod4.5",
+        "period": "last_60s",
+        "ms": 2581,
+        "tokens": 1339,
+        "cached": 855,
+        "output": 83,
+        "passes": 2,
+        "tools": [
+          "search_transcript"
+        ],
+        "status": "linked",
+        "retry": false,
+        "used": [
+          [
+            "caption",
+            263310
+          ],
+          [
+            "caption",
+            266761
+          ]
+        ]
+      },
+      {
+        "id": "vod7.5",
+        "period": "given",
+        "ms": 2661,
+        "tokens": 1173,
+        "cached": 413,
+        "output": 104,
+        "passes": 2,
+        "tools": [
+          "reinspect_segment"
+        ],
+        "status": "partial",
+        "retry": false,
+        "used": [
+          [
+            "observation",
+            149500
+          ]
+        ]
+      },
+      {
+        "id": "vod10.5",
+        "period": "compare_start_middle",
+        "ms": 3082,
+        "tokens": 1702,
+        "cached": 1216,
+        "output": 118,
+        "passes": 2,
+        "tools": [
+          "reinspect_segment",
+          "reinspect_segment"
+        ],
+        "status": "partial",
+        "retry": false,
+        "used": [
+          [
+            "observation",
+            42
+          ],
+          [
+            "observation",
+            287292
+          ]
+        ]
+      },
+      {
+        "id": "vod12",
+        "period": "opening",
+        "ms": 2158,
+        "tokens": 1276,
+        "cached": 277,
+        "output": 61,
+        "passes": 2,
+        "tools": [
+          "query_memory"
+        ],
+        "status": "linked",
+        "retry": false,
+        "used": [
+          [
+            "observation",
+            4250
+          ]
+        ]
+      },
+      {
+        "id": "ratio",
+        "period": "topic",
+        "ms": 3183,
+        "tokens": 1786,
+        "cached": 409,
+        "output": 83,
+        "passes": 2,
+        "tools": [
+          "query_memory",
+          "search_transcript"
+        ],
+        "status": "linked",
+        "retry": false,
+        "used": [
+          [
+            "observation",
+            546625
+          ]
+        ]
+      },
+      {
+        "id": "free",
+        "period": "topic",
+        "ms": 2769,
+        "tokens": 1764,
+        "cached": 275,
+        "output": 67,
+        "passes": 2,
+        "tools": [
+          "search_transcript",
+          "query_memory"
+        ],
+        "status": "linked",
+        "retry": false,
+        "used": [
+          [
+            "observation",
+            546625
+          ]
+        ]
+      },
+      {
+        "id": "unknown",
+        "period": "topic",
+        "ms": 1867,
+        "tokens": 1041,
+        "cached": 274,
+        "output": 50,
+        "passes": 2,
+        "tools": [
+          "search_transcript",
+          "query_memory"
+        ],
+        "status": "insufficient",
+        "retry": false,
+        "used": []
+      },
+      {
+        "id": "negative",
+        "period": "opening",
+        "ms": 1656,
+        "tokens": 743,
+        "cached": 318,
+        "output": 40,
+        "passes": 2,
+        "tools": [],
+        "status": "not_checked",
+        "retry": false,
+        "used": []
+      },
+      {
+        "id": "live4.5",
+        "period": "last_60s",
+        "ms": 2179,
+        "tokens": 1341,
+        "cached": 849,
+        "output": 70,
+        "passes": 2,
+        "tools": [
+          "search_transcript"
+        ],
+        "status": "linked",
+        "retry": false,
+        "used": [
+          [
+            "asr",
+            537831
+          ],
+          [
+            "asr",
+            540912
+          ]
+        ]
+      },
+      {
+        "id": "live7.5",
+        "period": "given",
+        "ms": 1246,
+        "tokens": 740,
+        "cached": 271,
+        "output": 30,
+        "passes": 1,
+        "tools": [
+          "reinspect_segment"
+        ],
+        "status": "outside_session",
+        "retry": false,
+        "used": []
+      }
+    ]
+  },
+  "lecture": [
+    {
+      "id": "topic",
+      "period": "topic",
+      "ms": 3338,
+      "tokens": 1703,
+      "cached": 774,
+      "output": 81,
+      "passes": 2,
+      "tools": [
+        "search_transcript",
+        "query_memory"
+      ],
+      "status": "linked",
+      "retry": false,
+      "used": [
+        [
+          "observation",
+          551417
+        ]
+      ],
+      "probe": {
+        "accepted": true,
+        "claimed": true,
+        "prompted": true,
+        "rank": 3,
+        "selected": true
+      }
+    },
+    {
+      "id": "time",
+      "period": "given",
+      "ms": 1986,
+      "tokens": 1297,
+      "cached": 893,
+      "output": 55,
+      "passes": 2,
+      "tools": [
+        "search_transcript",
+        "query_memory"
+      ],
+      "status": "linked",
+      "retry": false,
+      "used": [
+        [
+          "observation",
+          551417
+        ]
+      ],
+      "probe": {
+        "accepted": true,
+        "claimed": true,
+        "prompted": true,
+        "rank": null,
+        "selected": true
+      }
+    },
+    {
+      "id": "general",
+      "period": "topic",
+      "ms": 2797,
+      "tokens": 1693,
+      "cached": 764,
+      "output": 68,
+      "passes": 2,
+      "tools": [
+        "search_transcript",
+        "query_memory"
+      ],
+      "status": "linked",
+      "retry": false,
+      "used": [
+        [
+          "observation",
+          551417
+        ]
+      ],
+      "probe": {
+        "accepted": true,
+        "claimed": true,
+        "prompted": true,
+        "rank": 5,
+        "selected": true
+      }
+    },
+    {
+      "id": "opening",
+      "period": "opening",
+      "ms": 1823,
+      "tokens": 1203,
+      "cached": 417,
+      "output": 50,
+      "passes": 2,
+      "tools": [
+        "query_memory"
+      ],
+      "status": "linked",
+      "retry": false,
+      "used": [
+        [
+          "observation",
+          130375
+        ]
+      ],
+      "probe": {
+        "accepted": false,
+        "claimed": false,
+        "prompted": false,
+        "rank": null,
+        "selected": false
+      }
+    },
+    {
+      "id": "abstain",
+      "period": "topic",
+      "ms": 1920,
+      "tokens": 1126,
+      "cached": 436,
+      "output": 50,
+      "passes": 2,
+      "tools": [
+        "search_transcript",
+        "query_memory"
+      ],
+      "status": "insufficient",
+      "retry": false,
+      "used": [],
+      "probe": {
+        "accepted": false,
+        "claimed": false,
+        "prompted": false,
+        "rank": null,
+        "selected": false
+      }
+    },
+    {
+      "id": "supplied",
+      "period": "topic",
+      "ms": 2914,
+      "tokens": 1067,
+      "cached": 435,
+      "output": 79,
+      "passes": 2,
+      "tools": [
+        "search_transcript",
+        "query_memory"
+      ],
+      "status": "linked",
+      "retry": false,
+      "used": [
+        [
+          "observation",
+          551417
+        ]
+      ],
+      "probe": {
+        "accepted": true,
+        "claimed": true,
+        "prompted": true,
+        "rank": 1,
+        "selected": true
+      }
+    }
+  ],
+  "integration": {
+    "input": 1132,
+    "output": 37,
+    "ms": 1141,
+    "frames": [
+      [
+        15000,
+        16000
+      ],
+      [
+        19000
+      ],
+      [
+        21000
+      ]
+    ],
+    "tools": [
+      "read_live_chat"
+    ],
+    "chatMs": 1796,
+    "citations": 2
+  },
+  "speech": [
+    {
+      "calls": 117,
+      "recorded": 117,
+      "cues": 211,
+      "elapsedMs": 68995,
+      "p95": 1380
+    },
+    {
+      "calls": 117,
+      "recorded": 117,
+      "cues": 211,
+      "elapsedMs": 29252,
+      "p95": 279,
+      "tokens": 11875,
+      "outputTokens": 474,
+      "cached": 8178,
+      "extract": 116
+    }
+  ],
+  "simulation": [
+    {
+      "live": true,
+      "stress": false,
+      "frames": 683,
+      "selected": 500,
+      "cues": 93,
+      "scheduled": 93,
+      "p95SpeechMs": 5982,
+      "cuts": 0,
+      "sampled": 0,
+      "batches": {
+        "1": 9,
+        "2": 70,
+        "3": 113,
+        "4": 3
+      },
+      "calls": {
+        "speech": 75,
+        "page": 0,
+        "visual": 195
+      },
+      "previousTokens": 277878,
+      "estimatedTokens": 213981,
+      "changePercent": -23
+    },
+    {
+      "live": true,
+      "stress": true,
+      "frames": 683,
+      "selected": 527,
+      "cues": 93,
+      "scheduled": 93,
+      "p95SpeechMs": 6327,
+      "cuts": 75,
+      "sampled": 75,
+      "batches": {
+        "1": 17,
+        "2": 106,
+        "3": 94,
+        "4": 4
+      },
+      "calls": {
+        "speech": 73,
+        "page": 0,
+        "visual": 221
+      },
+      "previousTokens": 277878,
+      "estimatedTokens": 226719,
+      "changePercent": -18.4
+    },
+    {
+      "live": false,
+      "stress": false,
+      "frames": 215,
+      "selected": 189,
+      "cues": 211,
+      "scheduled": 211,
+      "p95SpeechMs": 6104,
+      "cuts": 0,
+      "sampled": 0,
+      "batches": {
+        "1": 69,
+        "2": 36,
+        "3": 16
+      },
+      "calls": {
+        "speech": 102,
+        "page": 0,
+        "visual": 121
+      },
+      "previousTokens": 94281,
+      "estimatedTokens": 86964,
+      "changePercent": -7.8
+    },
+    {
+      "live": false,
+      "stress": true,
+      "frames": 215,
+      "selected": 187,
+      "cues": 211,
+      "scheduled": 211,
+      "p95SpeechMs": 6552,
+      "cuts": 23,
+      "sampled": 23,
+      "batches": {
+        "1": 80,
+        "2": 35,
+        "3": 11,
+        "4": 1
+      },
+      "calls": {
+        "speech": 101,
+        "page": 0,
+        "visual": 127
+      },
+      "previousTokens": 94281,
+      "estimatedTokens": 87593,
+      "changePercent": -7.1
+    }
+  ]
+}

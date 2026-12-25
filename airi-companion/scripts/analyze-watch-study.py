@@ -97,10 +97,29 @@ for key,group in groups.items():
     pos=[r['mediaPosMs'] for r in rows if isinstance(r.get('mediaPosMs'),int)]
     lat=[r['elapsedMs'] for r in rows]
     gaps=changes([r['started'] for r in rows])
-    remaining=Counter((e['mediaPositionMs'],tuple(e['evidence'])) for e in obs)
+    # The common record format stores stable asset IDs in evidence. Match the
+    # observer's local IDs and timestamps against the same run's provenance.
+    def stored_key(e):
+        p=e.get('provenance') or {}
+        if 'frames' in p and 'frameTimesMs' in p:
+            return (e['mediaPositionMs'], tuple(p['frames']), tuple(p['frameTimesMs']))
+        return (e['mediaPositionMs'],tuple(e['evidence']))
+    remaining=Counter(map(stored_key,obs))
+    by_id={e['eventId']:e for e in obs if e.get('eventId')}
     flags=[]
     for r in rows:
-        identity=(r['mediaPosMs'],tuple('frame-'+str(i) for i in r['frameIds']) or ('platform-'+str(r['mediaPosMs']),))
+        # A model call can commit several rows or explicitly acknowledge
+        # an unchanged sample. Keep call counts and persisted rows separate.
+        if 'journalIds' in r:
+            ids=r['journalIds']
+            found=[by_id.pop(i,None) for i in ids]
+            for e in found:
+                if e: remaining[stored_key(e)]-=1
+            flags.append(int(len(ids)==r.get('journalEntries') and all(found)))
+            continue
+        identity=(r['mediaPosMs'],tuple(r['frameIds']),tuple(r.get('evidenceTimesMs',[])))
+        if remaining[identity]<=0:
+            identity=(r['mediaPosMs'],tuple('frame-'+str(i) for i in r['frameIds']) or ('platform-'+str(r['mediaPosMs']),))
         flags.append(int(remaining[identity]>0))
         remaining[identity]-=1
     hits=sum(flags)
@@ -121,10 +140,25 @@ for key,group in groups.items():
     for metric in ('binaryFrames','frameBytes','sceneSamples','asrLines','captionLines','chatLines'):
         if all(isinstance(b.get(metric),int) for b in beats):
             s[metric+'Delta']=beats[-1][metric]-beats[0][metric]
+    attempts=rows+[r for r in group if r.get('kind')=='observation_incomplete' and r['at']<=end]
+    s['batchSizes']=dict(Counter(len(r.get('frameIds',[])) for r in attempts))
+    s['journalEntries']=sum(r.get('journalEntries',1) for r in rows)
+    s['incompleteCalls']=len(attempts)-len(rows)
+    s['incompleteFrameAttempts']=sum(len(r.get('missingFrameIds',[])) for r in attempts)
+    s['skippedSamples']=sum(r.get('skippedFrames',0) for r in attempts)
+    s['domChanges']=sum(r.get('domChanges') or 0 for r in attempts)
+    s['observerInputTokens']=sum(r.get('tokens',0) for r in attempts)
+    s['observerOutputTokens']=sum(r.get('mainOutputTokens',0) for r in attempts)
+    s['spokenBatches']=sum(bool(r.get('speechExpected')) for r in attempts)
+    s['speechRecorded']=sum(bool(r.get('speechRecorded')) for r in rows)
+    s['chatStates']=dict(Counter(b.get('chatState','unreported') for b in beats))
+    s['chatPeaks']={k:max(((b.get('chatStats') or {}).get(k,0) for b in beats),default=0)
+                    for k in ('detected','forwarded','skipped','accepted','rejected','retained','bytes','evicted')}
+    s['selectedSources']=dict(Counter(q.get('source') or 'unreported' for q in qa))
     s['sceneObservations']=sum(r.get('input')=='scene' for r in rows)
     s['pairedObservations']=sum(len(r.get('frameIds',[]))==2 for r in rows)
     s['imageInputs']=sum(len(r.get('frameIds',[])) for r in rows)
-    s['observerCalls']=sum(x['calls'] for x in rows)
+    s['observerCalls']=sum(x['calls'] for x in attempts)
     s['gateDecisions']=sum(bool(x.get('visualDecision')) for x in rows)
     s['wallMs']=end-beats[0]['at']
     s['ocrPositive']=sum(bool(r.get('ocrChars')) for r in rows)
@@ -138,9 +172,9 @@ for key,group in groups.items():
             w.writeheader()
             w.writerows(records)
     export('observations',[dict(r,dbMatch=flag) for r,flag in zip(rows,flags)],
-           'at started event input mediaPosMs frameIds evidenceTimesMs visualDecision visualProposed frameRequested frameReturned fusedSummary sampleAgeMs captureAgeMs frameAtMs modelFrameAgeMs ocrChars calls elapsedMs tokens cached dbMatch')
-    export('beats',beats,'at elapsedMs positionMs frames captions captionLines asrLines chatLines binaryFrames frameBytes sceneSamples connectionSeq lastFrameInput bridgeVersion audioTrack audioContext pcmPackets pcmDropped asrFailures')
-    export('questions',qa,'at elapsedMs minute failed firstMs domFirstMs completeMs passes frames tools readSeq protocolRetry plan results verification reviewed')
+           'at started event input mediaPosMs frameIds evidenceTimesMs visualDecision visualProposed frameRequested frameReturned fusedSummary sampleAgeMs captureAgeMs frameAtMs modelFrameAgeMs ocrChars calls elapsedMs tokens cached mainOutputTokens tokenCap batchSize skippedFrames truncated closedRows missingFrameIds journalEntries journalIds domChanges speechExpected speechRecorded dbMatch')
+    export('beats',beats,'at elapsedMs positionMs frames captions captionLines asrLines chatLines chatState chatStats binaryFrames frameBytes sceneSamples connectionSeq lastFrameInput bridgeVersion audioTrack audioContext pcmPackets pcmDropped asrFailures')
+    export('questions',qa,'at elapsedMs minute failed firstMs domFirstMs completeMs passes frames tools readSeq protocolRetry plan source results verification reviewed')
     export('speech',speech,'observedAtMs mediaPositionMs eventType status playbackGen')
     print(json.dumps(s))
     if args.questions:

@@ -72,6 +72,8 @@ body {
   color: #062118;
 }
 .btn:hover { opacity: 0.92; }
+.btn:disabled { cursor: wait; opacity: .65; }
+.actions [hidden] { display: none; }
 .info {
   background: #18201e;
   border: 1px solid #25312d;
@@ -80,5 +82,6 @@ body {
   font-size: 11.5px;
   line-height: 1.45;
   color: #a9bbb4;
+  white-space: pre-line;
   word-break: break-word;
 }

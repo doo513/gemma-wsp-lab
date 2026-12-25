@@ -1,0 +1,407 @@
+{
+  "live": {
+    "key": "live-ZyFyTJFwYyM@run-c6589e0e-8efd-4d6b-aa0a-f394aa9296e4",
+    "elapsed": 720810,
+    "frames": [
+      0,
+      612
+    ],
+    "captions": [
+      0,
+      37
+    ],
+    "beats": 25,
+    "obs": 224,
+    "db": 282,
+    "matched": 224,
+    "with_image": 224,
+    "distinct": 605,
+    "backwards": 0,
+    "gapsMs": {
+      "n": 223,
+      "p50": 3097,
+      "p95": 4148,
+      "max": 17603
+    },
+    "latencyMs": {
+      "n": 224,
+      "p50": 1653.5,
+      "p95": 3417,
+      "max": 4870
+    },
+    "proposed": 0,
+    "requests": 0,
+    "returns": 0,
+    "finished": true,
+    "receivedDelta": 612,
+    "speech": {
+      "asr": 37
+    },
+    "tools": {
+      "query_memory": 2,
+      "zoom_current_frame": 1,
+      "search_transcript": 5,
+      "get_event_timeline": 4,
+      "reinspect_segment": 1,
+      "search_conversation": 1
+    },
+    "questions": 8,
+    "firstMs": {
+      "n": 8,
+      "p50": 7253.0,
+      "p95": 11377,
+      "max": 11377
+    },
+    "domFirstMs": {
+      "n": 8,
+      "p50": 7261.0,
+      "p95": 11393,
+      "max": 11393
+    },
+    "passes": 16,
+    "completeMs": {
+      "n": 8,
+      "p50": 7253.0,
+      "p95": 11377,
+      "max": 11377
+    },
+    "captureAgeMs": {
+      "n": 224,
+      "p50": 18.0,
+      "p95": 1147,
+      "max": 3451
+    },
+    "modelFrameAgeMs": {
+      "n": 224,
+      "p50": 117.5,
+      "p95": 1218,
+      "max": 3523
+    },
+    "binaryFramesDelta": 612,
+    "frameBytesDelta": 47062638,
+    "sceneSamplesDelta": 0,
+    "asrLinesDelta": 37,
+    "captionLinesDelta": 0,
+    "chatLinesDelta": 0,
+    "batchSizes": {
+      "4": 35,
+      "3": 122,
+      "2": 32,
+      "1": 35
+    },
+    "journalEntries": 282,
+    "incompleteCalls": 0,
+    "incompleteFrameAttempts": 5,
+    "skippedSamples": 4,
+    "domChanges": 6,
+    "observerInputTokens": 212620,
+    "observerOutputTokens": 10723,
+    "sceneObservations": 0,
+    "pairedObservations": 32,
+    "imageInputs": 605,
+    "observerCalls": 224,
+    "gateDecisions": 0,
+    "wallMs": 739382,
+    "ocrPositive": 211,
+    "unmatchedInDb": 0,
+    "uniqueText": 256,
+    "sourceCounts": {
+      "live": 224
+    },
+    "questionsInput": 14705,
+    "questionsOutput": 1794,
+    "processSecPerMin": 34.2,
+    "promptPerMin": 17698,
+    "turns": [
+      {
+        "minute": 1,
+        "verification": "partial",
+        "tools": [
+          "query_memory"
+        ],
+        "frames": 0,
+        "completeMs": 11377,
+        "passes": 2
+      },
+      {
+        "minute": 2.5,
+        "verification": "partial",
+        "tools": [
+          "zoom_current_frame",
+          "search_transcript",
+          "search_transcript"
+        ],
+        "frames": 1,
+        "completeMs": 7302,
+        "passes": 2
+      },
+      {
+        "minute": 4.5,
+        "verification": "linked",
+        "tools": [
+          "search_transcript"
+        ],
+        "frames": 0,
+        "completeMs": 6374,
+        "passes": 2
+      },
+      {
+        "minute": 6,
+        "verification": "linked",
+        "tools": [
+          "get_event_timeline",
+          "get_event_timeline"
+        ],
+        "frames": 0,
+        "completeMs": 5089,
+        "passes": 2
+      },
+      {
+        "minute": 7.5,
+        "verification": "partial",
+        "tools": [
+          "reinspect_segment"
+        ],
+        "frames": 2,
+        "completeMs": 9349,
+        "passes": 2
+      },
+      {
+        "minute": 9.5,
+        "verification": "linked",
+        "tools": [
+          "search_conversation"
+        ],
+        "frames": 0,
+        "completeMs": 5785,
+        "passes": 2
+      },
+      {
+        "minute": 10.5,
+        "verification": "partial",
+        "tools": [
+          "get_event_timeline",
+          "get_event_timeline",
+          "search_transcript",
+          "search_transcript"
+        ],
+        "frames": 0,
+        "completeMs": 7204,
+        "passes": 2
+      },
+      {
+        "minute": 12,
+        "verification": "linked",
+        "tools": [
+          "query_memory"
+        ],
+        "frames": 0,
+        "completeMs": 7342,
+        "passes": 2
+      }
+    ]
+  },
+  "vod": {
+    "key": "vod-3LPJfIKxwWc@run-9372badd-a96e-4d1a-a2ba-f44f785889cf",
+    "elapsed": 720285,
+    "frames": [
+      3076,
+      3304
+    ],
+    "captions": [
+      354,
+      564
+    ],
+    "beats": 25,
+    "obs": 198,
+    "db": 218,
+    "matched": 198,
+    "with_image": 181,
+    "distinct": 226,
+    "backwards": 0,
+    "gapsMs": {
+      "n": 197,
+      "p50": 4175,
+      "p95": 4526,
+      "max": 6519
+    },
+    "latencyMs": {
+      "n": 198,
+      "p50": 926.5,
+      "p95": 1751,
+      "max": 2284
+    },
+    "proposed": 0,
+    "requests": 0,
+    "returns": 0,
+    "finished": true,
+    "receivedDelta": 228,
+    "speech": {
+      "caption": 211
+    },
+    "tools": {
+      "query_memory": 2,
+      "zoom_current_frame": 1,
+      "search_transcript": 5,
+      "get_event_timeline": 2,
+      "reinspect_segment": 3,
+      "search_conversation": 1
+    },
+    "questions": 8,
+    "firstMs": {
+      "n": 8,
+      "p50": 5744.5,
+      "p95": 19720,
+      "max": 19720
+    },
+    "domFirstMs": {
+      "n": 8,
+      "p50": 5759.0,
+      "p95": 19730,
+      "max": 19730
+    },
+    "passes": 17,
+    "completeMs": {
+      "n": 8,
+      "p50": 5744.5,
+      "p95": 19720,
+      "max": 19720
+    },
+    "captureAgeMs": {
+      "n": 181,
+      "p50": 27,
+      "p95": 3285,
+      "max": 4160
+    },
+    "modelFrameAgeMs": {
+      "n": 181,
+      "p50": 100,
+      "p95": 3347,
+      "max": 4192
+    },
+    "binaryFramesDelta": 228,
+    "frameBytesDelta": 9217536,
+    "sceneSamplesDelta": 227,
+    "asrLinesDelta": 0,
+    "captionLinesDelta": 210,
+    "chatLinesDelta": 0,
+    "batchSizes": {
+      "1": 146,
+      "2": 25,
+      "3": 10,
+      "0": 17
+    },
+    "journalEntries": 218,
+    "incompleteCalls": 0,
+    "incompleteFrameAttempts": 0,
+    "skippedSamples": 0,
+    "domChanges": 3,
+    "observerInputTokens": 94569,
+    "observerOutputTokens": 3645,
+    "sceneObservations": 181,
+    "pairedObservations": 25,
+    "imageInputs": 226,
+    "observerCalls": 198,
+    "gateDecisions": 17,
+    "wallMs": 720681,
+    "ocrPositive": 84,
+    "unmatchedInDb": 0,
+    "uniqueText": 208,
+    "sourceCounts": {
+      "scene": 181,
+      "platform": 17
+    },
+    "questionsInput": 16383,
+    "questionsOutput": 2138,
+    "processSecPerMin": 16.65,
+    "promptPerMin": 7878,
+    "turns": [
+      {
+        "minute": 1,
+        "verification": "partial",
+        "tools": [
+          "query_memory"
+        ],
+        "frames": 0,
+        "completeMs": 6875,
+        "passes": 2
+      },
+      {
+        "minute": 2.5,
+        "verification": "partial",
+        "tools": [
+          "zoom_current_frame",
+          "search_transcript",
+          "search_transcript"
+        ],
+        "frames": 1,
+        "completeMs": 5075,
+        "passes": 2
+      },
+      {
+        "minute": 4.5,
+        "verification": "linked",
+        "tools": [
+          "search_transcript"
+        ],
+        "frames": 0,
+        "completeMs": 5160,
+        "passes": 2
+      },
+      {
+        "minute": 6,
+        "verification": "protocol_error",
+        "tools": [
+          "get_event_timeline",
+          "get_event_timeline",
+          "search_transcript",
+          "search_transcript"
+        ],
+        "frames": 0,
+        "completeMs": 19720,
+        "passes": 3
+      },
+      {
+        "minute": 7.5,
+        "verification": "partial",
+        "tools": [
+          "reinspect_segment"
+        ],
+        "frames": 3,
+        "completeMs": 8264,
+        "passes": 2
+      },
+      {
+        "minute": 9.5,
+        "verification": "linked",
+        "tools": [
+          "search_conversation"
+        ],
+        "frames": 0,
+        "completeMs": 5983,
+        "passes": 2
+      },
+      {
+        "minute": 10.5,
+        "verification": "partial",
+        "tools": [
+          "reinspect_segment",
+          "reinspect_segment"
+        ],
+        "frames": 4,
+        "completeMs": 5506,
+        "passes": 2
+      },
+      {
+        "minute": 12,
+        "verification": "linked",
+        "tools": [
+          "query_memory"
+        ],
+        "frames": 0,
+        "completeMs": 5056,
+        "passes": 2
+      }
+    ]
+  }
+}

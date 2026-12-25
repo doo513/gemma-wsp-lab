@@ -95,6 +95,30 @@ async fn browser_media_bridge() {
         "AIRI_LIVE {}",
         json!({"frames":live.frames_received-1,"frame":live.last_frame_input})
     );
+    if std::env::var_os("AIRI_BRIDGE_SOAK").is_some() {
+        // Distinguish player failures from a broken socket or stalled frame
+        // callback. Observe six heartbeat periods, beyond the reported fault.
+        let started = std::time::Instant::now();
+        let mut prior = live.frames_received;
+        let mut min_frames = u64::MAX;
+        for _ in 0..18 {
+            sleep(Duration::from_secs(5)).await;
+            let st = bridge.status();
+            assert!(st.connected && st.watchable && st.is_live);
+            assert_eq!(st.connection_seq, live.connection_seq);
+            assert_eq!(st.video_id, live.video_id);
+            assert!(st.frames_received > prior, "live bridge stalled at {prior}");
+            min_frames = min_frames.min(st.frames_received - prior);
+            prior = st.frames_received;
+        }
+        let elapsed = bridge.status().position_ms.saturating_sub(live.position_ms);
+        assert!(elapsed >= 84_000);
+        println!(
+            "AIRI_SOAK {}",
+            json!({"wallMs":started.elapsed().as_millis(),
+            "elapsedMs":elapsed,"frames":prior-live.frames_received,"minPer5s":min_frames})
+        );
+    }
     input.write_all(b"done\n").await.unwrap();
     assert!(timeout(Duration::from_secs(12), child.wait())
         .await
@@ -106,4 +130,94 @@ async fn browser_media_bridge() {
         .unwrap()
         .unwrap()
         .unwrap();
+}
+#[tokio::test]
+#[ignore = "requires Playwright and Chrome for Testing"]
+async fn browser_media_bridge_audience() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bridge = WsIngestState::default();
+    let mut child = Command::new("python")
+        .arg("../scripts/media-input/audience_probe.py")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env(
+            "AIRI_TEST_SOCKET",
+            listener.local_addr().unwrap().to_string(),
+        )
+        .env("AIRI_TEST_BRIDGE", bridge.token())
+        .stdin(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let (stream, _) = timeout(Duration::from_secs(25), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let b = bridge.clone();
+    let server = tokio::spawn(async move {
+        handle_ws_connection(
+            stream,
+            b,
+            &VisualSensingState::default(),
+            &AppAudio::default(),
+            &AsrRouterState::default(),
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+    });
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"done\n")
+        .await
+        .unwrap();
+    let mut peak = 0;
+    let mut observed = Vec::new();
+    let exit = timeout(Duration::from_secs(20), async {
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            let st = bridge.status();
+            if st.chat_lines > peak {
+                peak = st.chat_lines;
+                let s = crate::companion::Scope {
+                    media_key: "video:airiFixture".into(),
+                    live: true,
+                    scene_epoch: st.frame_epoch,
+                    scene_connection: st.connection_seq,
+                    generation: 1,
+                    position_ms: Some(20000),
+                    audience: true,
+                    ..Default::default()
+                };
+                observed = bridge.read_audience(&s, current_unix_ms(), "", None)["evidence"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                println!(
+                    "AIRI_CHAT version={} count={} captionLines={}",
+                    st.bridge_version, peak, st.caption_lines
+                );
+                assert_eq!(st.caption_lines, 0);
+            }
+            sleep(Duration::from_millis(80)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(exit.success());
+    timeout(Duration::from_secs(4), server)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        observed
+            .iter()
+            .map(|v| v["text"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["nice play", "good catch"]
+    );
 }

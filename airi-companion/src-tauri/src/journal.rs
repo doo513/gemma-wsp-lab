@@ -1,10 +1,11 @@
 //! Chat threads and explicitly curated cross-thread memories. Media stays in
 //! MemoryStore (independent retention); no JPEG, PCM or model request bodies here.
+use crate::memory_store::records;
 use crate::{
     app_audio::current_unix_ms as now,
     memory_store::{is_sensitive_memory_text as blocked, MemoryStore},
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::{path::Path, sync::Mutex};
 use tauri::State;
@@ -16,6 +17,179 @@ fn safe(s: &str) -> bool {
 }
 fn clipped(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
+}
+
+// Redact individual payloads before serialising, never cut a JSON document
+// inside a string. Only typed, generated identifiers may bypass text checks.
+fn bounded_detail(raw: &str) -> String {
+    let Ok(mut v) = serde_json::from_str::<Value>(raw) else {
+        return if safe(raw) {
+            clipped(raw, 4096)
+        } else {
+            String::new()
+        };
+    };
+    if !v.is_object() {
+        return String::new();
+    }
+    fn redact(v: &mut Value, key: &str) {
+        match v {
+            Value::Object(o) => {
+                o.retain(|k, _| safe(k));
+                for (k, field) in o {
+                    redact(field, k)
+                }
+            }
+            Value::Array(rows) => {
+                for item in rows {
+                    redact(item, key)
+                }
+            }
+            Value::String(s)
+                if !matches!(key, "id" | "근거") || !crate::memory_store::host_id(s) =>
+            {
+                if !safe(s) {
+                    *v = Value::Null
+                }
+            }
+            Value::Number(n) if blocked("", &n.to_string()) => *v = Value::Null,
+            _ => {}
+        }
+    }
+    redact(&mut v, "");
+    let compact = v.to_string();
+    if compact.chars().count() <= 4096 {
+        return compact;
+    }
+    v["축약"] = json!(true);
+    for tool in v["도구"].as_array_mut().into_iter().flatten() {
+        if let Some(a) = tool["근거"].as_array_mut() {
+            a.truncate(6)
+        }
+        if let Some(o) = tool.as_object_mut() {
+            o.remove("결과");
+        }
+    }
+    if let Some(a) = v
+        .pointer_mut("/근거확인/used")
+        .and_then(Value::as_array_mut)
+    {
+        a.truncate(4)
+    }
+    let compact = v.to_string();
+    if compact.chars().count() <= 4096 {
+        return compact;
+    }
+    let steps=v["도구"].as_array().into_iter().flatten().take(4).map(|t|{
+        json!({"이름":clipped(t["이름"].as_str().unwrap_or(""),64),"실행":t["실행"].as_bool(),"상태":clipped(t["상태"].as_str().unwrap_or(""),30)})
+    }).collect::<Vec<_>>();
+    json!({"축약":true,"도구":steps}).to_string()
+}
+
+// Log the decision in the same transaction that changes recall eligibility.
+// A manual note cites its explicit user action in memory_log.
+fn journal_note(tx: &Connection, sid: &str, mid: i64, op: &str) -> rusqlite::Result<()> {
+    let log: i64 = tx.query_row("SELECT max(seq) FROM memory_log WHERE mid=?", [mid], |r| {
+        r.get(0)
+    })?;
+    let key = format!("note-{mid}");
+    let id = format!("{key}.{log}");
+    let previous: Option<String> = tx
+        .query_row(
+            "SELECT id FROM memory_records WHERE id GLOB ? ORDER BY seq DESC LIMIT 1",
+            [format!("{key}.*")],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let mut data = json!({"key":key,"decision":"revoked"});
+    let mut refs = vec![format!("decision-{log}")];
+    if op == "forget" {
+        // Forget purges all historical values, even in derived records.
+        tx.execute(
+            "DELETE FROM memory_records WHERE id GLOB ?",
+            [format!("{key}.*")],
+        )?;
+    } else {
+        let (value,approved,source):(String,bool,Option<String>)=tx.query_row(
+            "SELECT m.body,m.approved,l.message_id FROM memories m LEFT JOIN note_links l ON m.id=l.mid WHERE m.id=?",
+            [mid],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        data["decision"] = json!(if approved { "approved" } else { "candidate" });
+        data["value"] = json!(value);
+        if let Some(s) = source {
+            refs.push(s);
+        }
+    }
+    let owner = if let Some(old) = previous.as_ref().filter(|_| op != "forget") {
+        records::get(tx, old)?.and_then(|v| v["scope"]["sessionId"].as_str().map(str::to_owned))
+    } else {
+        None
+    };
+    let mut record = records::build(
+        &id,
+        "note",
+        "host",
+        &json!({"sessionId":owner.as_deref().unwrap_or(sid)}),
+        Some(now()),
+        data,
+        refs,
+    );
+    if let Some(old) = previous.filter(|_| op != "forget") {
+        record["replaces"] = json!(old);
+    }
+    records::put(tx, None, record)
+}
+
+fn write_message(
+    tx: &Connection,
+    sid: &str,
+    m: &Value,
+    body: &str,
+    seq: i64,
+) -> rusqlite::Result<()> {
+    let Some(id) = m["id"].as_str().filter(|id| records::valid(id)) else {
+        return Ok(());
+    };
+    let role = m["role"].as_str().unwrap_or("user");
+    let turn = m["turnId"]
+        .as_str()
+        .filter(|s| records::valid(s))
+        .unwrap_or(id);
+    let refs = if role == "assistant" {
+        m["refs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| {
+                v.as_str()
+                    .filter(|s| records::valid(s) && s.starts_with("evt-"))
+                    .map(str::to_owned)
+            })
+            .take(16)
+            .collect()
+    } else {
+        vec![]
+    };
+    let record = records::build(
+        id,
+        "message",
+        role,
+        &json!({"sessionId":sid}),
+        m["at"].as_u64(),
+        json!({"turnId":turn,"text":body}),
+        refs,
+    );
+    records::put(tx, Some(seq), record)
+}
+
+fn remove_thread_records(tx: &Connection, sid: &str) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM memory_records WHERE session=? AND json_extract(body,'$.kind')='message'",
+        [sid],
+    )?;
+    tx.execute("DELETE FROM memory_records WHERE json_extract(body,'$.kind')='note'
+        AND json_extract(body,'$.data.key') IN (SELECT 'note-'||m.id FROM memories m
+        JOIN note_links l ON m.id=l.mid JOIN messages x ON l.message_id=x.mid WHERE m.approved=0 AND x.thread=?)",[sid])?;
+    Ok(())
 }
 
 impl Journal {
@@ -34,6 +208,7 @@ impl Journal {
         CREATE INDEX IF NOT EXISTS approved_memories ON memories(approved,at DESC,id DESC);
         CREATE TABLE IF NOT EXISTS memory_log(seq INTEGER PRIMARY KEY,mid INTEGER,op TEXT,at INTEGER);
         ")?;
+        records::install(&db)?;
         let count: i64 = db.query_row("SELECT count(*) FROM threads", [], |r| r.get(0))?;
         if count == 0 {
             let tx = db.transaction()?;
@@ -82,15 +257,104 @@ impl Journal {
         )?;
         Ok(())
     }
+    fn export_records(&self, sid: &str, section: &str) -> Result<Vec<Value>, String> {
+        let db = self.0.lock().unwrap();
+        let read = || -> rusqlite::Result<Vec<Value>> {
+            if !db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM threads WHERE id=? AND active=1)",
+                [sid],
+                |r| r.get::<_, bool>(0),
+            )? {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+            let mut out = Vec::new();
+            if section == "messages" {
+                let mut stmt = db
+                    .prepare("SELECT mid,at,role,body FROM messages WHERE thread=? ORDER BY seq")?;
+                let mut rows = stmt.query([sid])?;
+                while let Some(row) = rows.next()? {
+                    let id: String = row.get(0)?;
+                    let value: String = row.get(3)?;
+                    if !safe(&value) || !records::valid(&id) {
+                        continue;
+                    }
+                    if let Some(v) = records::get(&db, &id)? {
+                        out.push(v)
+                    } else {
+                        let time: u64 = row.get(1)?;
+                        let mut v = records::build(
+                            &id,
+                            "message",
+                            &row.get::<_, String>(2)?,
+                            &json!({"sessionId":sid}),
+                            (time != 0).then_some(time),
+                            json!({"turnId":id,"text":value}),
+                            vec![],
+                        );
+                        v["time"]["recordedAtMs"] = json!(time);
+                        out.push(v)
+                    }
+                }
+            } else if section == "notes" {
+                let mut stmt =
+                    db.prepare("SELECT id,body,at FROM memories WHERE approved=1 ORDER BY at,id")?;
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    let k = format!("note-{}", row.get::<_, i64>(0)?);
+                    let value: String = row.get(1)?;
+                    if !safe(&value) {
+                        continue;
+                    }
+                    let id:Option<String>=db.query_row("SELECT id FROM memory_records WHERE id GLOB ? AND replaced_by IS NULL ORDER BY seq DESC LIMIT 1",
+                        [format!("{k}.*")],|r|r.get(0)).optional()?;
+                    if let Some(id) = id {
+                        if let Some(v) = records::get(&db, &id)? {
+                            out.push(v)
+                        }
+                    } else {
+                        let at: u64 = row.get(2)?;
+                        let mut v = records::build(
+                            &k,
+                            "note",
+                            "host",
+                            &json!({"sessionId":"legacy"}),
+                            Some(at),
+                            json!({"key":k,"value":value,"decision":"approved"}),
+                            vec![format!("legacy-{k}")],
+                        );
+                        v["time"]["recordedAtMs"] = json!(at);
+                        out.push(v)
+                    }
+                }
+            }
+            Ok(out)
+        };
+        read().map_err(|e| e.to_string())
+    }
+    pub fn has_approved(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM memories WHERE approved=1)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false)
+    }
     pub fn notes(&self, query: &str) -> Vec<String> {
         let db = self.0.lock().unwrap();
-        let lower = query.to_lowercase();
+        let lower = query.trim().to_lowercase();
         let terms: Vec<_> = lower
             .split_whitespace()
             .filter(|w| w.chars().count() > 1)
             .take(12)
             .collect();
+        if !lower.is_empty() && terms.is_empty() {
+            return vec![];
+        }
         let mut stmt=match db.prepare_cached("SELECT body FROM memories WHERE approved=1
+            AND (json_array_length(?1)=0 OR EXISTS(SELECT 1 FROM json_each(?1) WHERE instr(lower(memories.body),value)>0))
             ORDER BY (SELECT count(*) FROM json_each(?1) WHERE instr(lower(memories.body),value)>0) DESC, at DESC,id DESC LIMIT 5"){
             Ok(s)=>s,Err(_)=>return vec![]
         };
@@ -146,14 +410,16 @@ impl Journal {
                         Ok(json!({"id":r.get::<_,String>(0)?,"role":r.get::<_,String>(1)?,"at":r.get::<_,u64>(2)?,"text":r.get::<_,String>(3)?,"ordinal":"opening"})))?;
                     rows.collect()
                 })().unwrap_or_default();
-                let matched=!hits.is_empty();
-                let mut all=opening;
+                let matched = !hits.is_empty();
+                let mut all = opening;
                 for v in hits {
-                    if !all.iter().any(|s|s["id"]==v["id"]){all.push(v)}
+                    if !all.iter().any(|s| s["id"] == v["id"]) {
+                        all.push(v)
+                    }
                 }
                 json!({"found":!all.is_empty(),"matched":matched,"messages":all,"kind":"conversation",
                   "status":if matched{"ok"}else if all.is_empty(){"no_match"}else{"partial"}})
-            },
+            }
             Err(_) => json!({"found":false,"error":"대화 조회 실패"}),
         }
     }
@@ -199,6 +465,7 @@ impl Journal {
                 params![id, mid],
             )
             .map_err(|e| e.to_string())?;
+            journal_note(&tx, sid, id, "candidate").map_err(|e| e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(count > 0)
@@ -225,6 +492,7 @@ impl Journal {
                     }
                 }
                 "clear" => {
+                    remove_thread_records(&tx, id)?;
                     tx.execute("DELETE FROM memories WHERE approved=0 AND id IN (SELECT note_links.mid FROM note_links JOIN messages ON messages.mid=note_links.message_id WHERE thread=?)",[id])?;
                     tx.execute("DELETE FROM messages WHERE thread=?", [id])?;
                     tx.execute("UPDATE threads SET title='새 대화' WHERE id=?", [id])?;
@@ -253,10 +521,11 @@ impl Journal {
                             Some("study") => "study",
                             _ => "chat",
                         };
-                        let detail = m["detail"].as_str().filter(|d| safe(d)).unwrap_or("");
+                        let detail = bounded_detail(m["detail"].as_str().unwrap_or(""));
                         let added=tx.execute("INSERT OR IGNORE INTO messages(thread,mid,at,role,body,origin,run,detail) VALUES(?,?,?,?,?,?,?,?)",
-                            params![id,uid,m["at"].as_u64().unwrap_or_else(now),role,content,origin,m["run"].as_str().unwrap_or(""),clipped(detail,4096)])?;
+                            params![id,uid,m["at"].as_u64().unwrap_or_else(now),role,content,origin,m["run"].as_str().unwrap_or(""),detail])?;
                         if added > 0 {
+                            write_message(&tx, id, m, content, tx.last_insert_rowid())?;
                             tx.execute("UPDATE threads SET updated=?, title=CASE WHEN title='새 대화' AND ?='user' THEN ? ELSE title END WHERE id=?",params![now(),role,clipped(content,36),id])?;
                         }
                     }
@@ -279,6 +548,14 @@ impl Journal {
                             "INSERT INTO memory_log(mid,op,at) VALUES(?,?,?)",
                             params![key, op, now()],
                         )?;
+                        if op == "candidate" {
+                            if let Some(message) = data["message"].as_str() {
+                                if tx.execute("INSERT INTO note_links(mid,message_id) SELECT ?,mid FROM messages
+                                    WHERE mid=? AND thread=? AND origin='chat' AND role='user' AND body=?",
+                                    params![key,message,current,text])?!=1 {return Err(rusqlite::Error::InvalidQuery)}
+                            }
+                        }
+                        journal_note(&tx, &current, key, op)?;
                     }
                 }
                 "forget" | "approve" | "edit" => {
@@ -299,6 +576,7 @@ impl Journal {
                             "INSERT INTO memory_log(mid,op,at) VALUES(?,?,?)",
                             params![mid, op, now()],
                         )?;
+                        journal_note(&tx, &current, mid, op)?;
                     }
                 }
                 "detail" if current == id => {
@@ -371,9 +649,20 @@ impl Journal {
 pub fn library(
     journal: State<'_, Journal>,
     memory: State<'_, MemoryStore>,
+    visual: State<'_, crate::visual_sensing::VisualSensingState>,
     op: String,
     data: Value,
 ) -> Result<Value, String> {
+    if op == "export_jsonl" {
+        let sid = data["id"].as_str().unwrap_or_default();
+        let section = data["page"].as_str().unwrap_or_default();
+        let rows = if section == "session" {
+            memory.export_records(sid)?
+        } else {
+            journal.export_records(sid, section)?
+        };
+        return memory.export_jsonl(sid, section, &rows);
+    }
     let mut out = journal.execute(&op, &data)?;
     if matches!(op.as_str(), "open" | "select" | "new") {
         let sid = out["id"].as_str().unwrap();
@@ -385,6 +674,13 @@ pub fn library(
             data["before"].as_i64().unwrap_or(i64::MAX),
             data["filter"].as_str().unwrap_or(""),
         )?;
+        let available = visual.available_assets();
+        let mut p = p;
+        for event in p["events"].as_array_mut().into_iter().flatten() {
+            let assets=event["related"].as_array().into_iter().flatten().filter_map(|e|e["data"]["assetId"].as_str())
+                .map(|id|json!({"id":id,"state":if available.contains(id){"available"}else{"unavailable"}})).collect::<Vec<_>>();
+            event["assets"] = json!(assets);
+        }
         for k in ["events", "runs", "next"] {
             out[k] = p[k].clone()
         }
@@ -406,6 +702,16 @@ mod tests {
             now()
         ))
     }
+    #[test]
+    fn receipt_details_are_parseable_even_with_sensitive_payload_or_many_refs() {
+        let id = "evt-2fa41e27-ee46-4f57-be95-678890d9bf46";
+        let detail=bounded_detail(&json!({"도구":[{"이름":"test","상태":"returned","근거":vec![id;200],"결과":"카드번호 4111 1111 1111 1111"}]}).to_string());
+        let v: Value = serde_json::from_str(&detail).unwrap();
+        assert_eq!(v["도구"][0]["근거"][0], id);
+        assert!(!detail.contains("4111"));
+        assert!(detail.chars().count() <= 4096);
+    }
+
     #[test]
     fn threads_have_private_history_and_shared_approved_notes() {
         let dir = temp_dir("history");
@@ -453,6 +759,48 @@ mod tests {
             .execute("note", &json!({"text":"4111 1111 1111 1111"}))
             .is_err());
     }
+    #[test]
+    fn common_messages_and_approval_are_isolated_and_forget_removes_copies() {
+        let dir = temp_dir("record-export");
+        let j = Journal::open(&dir).unwrap();
+        let thread = j.execute("open", &json!({})).unwrap();
+        let id = thread["id"].as_str().unwrap();
+        j.execute(
+            "append",
+            &json!({"id":id,"items":[
+              {"id":"m1","turnId":"turn-A","role":"user","content":"표시등 요약 먼저"},
+              {"id":"m2","turnId":"turn-A","role":"assistant","content":"네","refs":["evt-result"]}
+            ]}),
+        )
+        .unwrap();
+        assert!(j.propose(id, "m1", "표시등 요약").unwrap());
+        let messages = j.export_records(id, "messages").unwrap();
+        assert_eq!(messages[1]["refs"][0], "evt-result");
+        assert_eq!(messages[0]["data"]["turnId"], messages[1]["data"]["turnId"]);
+        assert!(j.export_records(id, "notes").unwrap().is_empty());
+        let notes = j.execute("list", &json!({"page":"notes"})).unwrap();
+        let mid = &notes["notes"][0]["id"];
+        j.execute("approve", &json!({"mid":mid})).unwrap();
+        assert_eq!(j.notes("표시등"), vec!["표시등 요약"]);
+        assert!(j.notes("다른 단어").is_empty());
+        let active = j.export_records(id, "notes").unwrap();
+        assert_eq!(active[0]["data"]["decision"], "approved");
+        crate::memory_store::record_tests::dump("journal", &[messages, active].concat());
+        j.execute("forget", &json!({"mid":mid})).unwrap();
+        assert!(j.export_records(id, "notes").unwrap().is_empty());
+        j.execute("clear", &json!({"id":id})).unwrap();
+        let db = j.0.lock().unwrap();
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM memory_records WHERE instr(body,'표시등')>0",
+                [],
+                |r| r.get::<_, u32>(0)
+            )
+            .unwrap(),
+            0
+        );
+    }
+
     #[test]
     fn unapproved_auto_notes_are_literal_and_follow_their_source() {
         let j = Journal::open(&temp_dir("candidate")).unwrap();
@@ -507,7 +855,10 @@ mod tests {
         assert!(store.visible_log().is_empty());
         store.activate("chat-1").unwrap();
         let view = store.read_view(&scope);
-        let r = view.retrieve("speech", "다른 단어", scope.range(), 10);
+        let miss = view.retrieve("speech", "다른 단어", scope.range(), 10);
+        assert_eq!(miss["status"], "no_match");
+        assert_eq!(miss["evidence"], json!([]));
+        let r = view.retrieve("speech", "실험", scope.range(), 10);
         assert_eq!(r["evidence"].as_array().unwrap().len(), 2);
         assert_eq!(r["evidence"][0]["at"], "17:06");
         assert_eq!(r["evidence"][1]["at"], "17:12");

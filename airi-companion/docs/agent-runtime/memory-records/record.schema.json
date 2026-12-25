@@ -1,0 +1,646 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AIRI 공통 기억 레코드 초안",
+  "description": "저장 직전 호스트가 완성한 단일 레코드. 순번은 저장소가 부여한다.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "airi.memory/1"
+    },
+    "id": {
+      "$ref": "#/$defs/id"
+    },
+    "kind": {
+      "enum": [
+        "input",
+        "observation",
+        "message",
+        "task",
+        "tool",
+        "note",
+        "summary",
+        "gap"
+      ]
+    },
+    "scope": {
+      "$ref": "#/$defs/scope"
+    },
+    "time": {
+      "$ref": "#/$defs/time"
+    },
+    "producer": {
+      "type": "string",
+      "minLength": 1
+    },
+    "data": {
+      "type": "object"
+    },
+    "refs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/id"
+      },
+      "uniqueItems": true
+    },
+    "replaces": {
+      "$ref": "#/$defs/id"
+    }
+  },
+  "required": [
+    "schema",
+    "id",
+    "kind",
+    "scope",
+    "time",
+    "producer",
+    "data",
+    "refs"
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "scalar": {
+      "type": [
+        "string",
+        "number",
+        "boolean"
+      ]
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/id"
+        },
+        "runId": {
+          "$ref": "#/$defs/id"
+        },
+        "sourceId": {
+          "$ref": "#/$defs/id"
+        },
+        "generation": {
+          "$ref": "#/$defs/ms"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "dependentRequired": {
+        "runId": [
+          "sourceId",
+          "generation"
+        ],
+        "sourceId": [
+          "runId",
+          "generation"
+        ],
+        "generation": [
+          "sourceId",
+          "runId"
+        ]
+      }
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sampleTimesMs": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/ms" }
+        },
+        "axis": {
+          "enum": [
+            "media",
+            "watch",
+            "run"
+          ]
+        },
+        "startMs": {
+          "$ref": "#/$defs/ms"
+        },
+        "endMs": {
+          "$ref": "#/$defs/ms"
+        },
+        "basis": {
+          "enum": [
+            "presented",
+            "player",
+            "cue",
+            "audio",
+            "elapsed",
+            "estimated",
+            "derived"
+          ]
+        },
+        "errorMs": {
+          "$ref": "#/$defs/ms"
+        }
+      },
+      "required": [
+        "axis",
+        "startMs",
+        "basis"
+      ]
+    },
+    "time": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "eventAtMs": {
+          "$ref": "#/$defs/ms"
+        },
+        "receivedAtMs": {
+          "$ref": "#/$defs/ms"
+        },
+        "recordedAtMs": {
+          "$ref": "#/$defs/ms"
+        },
+        "position": {
+          "$ref": "#/$defs/position"
+        }
+      },
+      "required": [
+        "recordedAtMs"
+      ]
+    },
+    "input": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "channel": {
+              "const": "frame"
+            },
+            "assetId": {
+              "$ref": "#/$defs/id"
+            },
+            "playerMs": {
+              "$ref": "#/$defs/ms"
+            },
+            "frameUs": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "presentedMs": {
+              "$ref": "#/$defs/ms"
+            }
+          },
+          "required": [
+            "channel",
+            "assetId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "channel": {
+              "enum": [
+                "caption",
+                "asr",
+                "ocr",
+                "page",
+                "ui",
+                "document"
+              ]
+            },
+            "text": {
+              "$ref": "#/$defs/text"
+            },
+            "language": {
+              "type": "string",
+              "minLength": 1
+            },
+            "final": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "channel",
+            "text"
+          ]
+        }
+      ]
+    },
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "enum": ["visual", "speech_summary", "page_summary"]
+        },
+        "subject": {
+          "$ref": "#/$defs/id"
+        },
+        "field": {
+          "$ref": "#/$defs/id"
+        },
+        "value": {
+          "$ref": "#/$defs/scalar"
+        },
+        "basis": {
+          "enum": [
+            "direct",
+            "inferred",
+            "uncertain"
+          ]
+        },
+        "text": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "subject",
+        "field",
+        "value",
+        "basis",
+        "text"
+      ]
+    },
+    "message": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "turnId": {
+          "$ref": "#/$defs/id"
+        },
+        "text": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "turnId",
+        "text"
+      ]
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "taskId": {
+          "$ref": "#/$defs/id"
+        },
+        "state": {
+          "enum": [
+            "open",
+            "waiting",
+            "done",
+            "cancelled",
+            "failed"
+          ]
+        },
+        "text": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "taskId",
+        "state",
+        "text"
+      ]
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "turnId": {
+          "$ref": "#/$defs/id"
+        },
+        "callId": {
+          "$ref": "#/$defs/id"
+        },
+        "tool": {
+          "$ref": "#/$defs/id"
+        },
+        "outcome": {
+          "enum": [
+            "returned",
+            "partial",
+            "empty",
+            "rejected",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "text": {
+          "$ref": "#/$defs/text"
+        },
+        "taskId": {
+          "$ref": "#/$defs/id"
+        }
+      },
+      "required": [
+        "turnId",
+        "callId",
+        "tool",
+        "outcome",
+        "text"
+      ]
+    },
+    "note": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/id"
+        },
+        "value": {
+          "$ref": "#/$defs/scalar"
+        },
+        "decision": {
+          "enum": [
+            "candidate",
+            "approved",
+            "revoked"
+          ]
+        },
+        "expiresAtMs": {
+          "$ref": "#/$defs/ms"
+        }
+      },
+      "required": [
+        "key",
+        "decision"
+      ],
+      "if": { "properties": { "decision": { "const": "revoked" } } },
+      "then": { "not": { "required": ["value"] } },
+      "else": { "required": ["value"] }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "$ref": "#/$defs/text"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "gap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "enum": [
+            "frame",
+            "caption",
+            "asr",
+            "page",
+            "ui",
+            "document",
+            "ocr",
+            "speech_summary",
+            "observation"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "unavailable",
+            "expired",
+            "not_processed",
+            "restricted",
+            "disconnected",
+            "unknown"
+          ]
+        }
+      },
+      "required": [
+        "channel",
+        "reason"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "time": {
+            "required": [
+              "position"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "scope": {
+            "required": [
+              "runId"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "input"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "producer": {
+            "enum": [
+              "capture",
+              "recognizer"
+            ]
+          },
+          "data": {
+            "$ref": "#/$defs/input"
+          },
+          "scope": {
+            "required": [
+              "runId"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "observation"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "producer": {
+            "enum": [
+              "observer",
+              "host"
+            ]
+          },
+          "data": {
+            "$ref": "#/$defs/observation"
+          },
+          "refs": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "message"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "producer": {
+            "enum": [
+              "user",
+              "assistant"
+            ]
+          },
+          "data": {
+            "$ref": "#/$defs/message"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "task"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "producer": {
+            "enum": [
+              "host"
+            ]
+          },
+          "data": {
+            "$ref": "#/$defs/task"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "tool"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "producer": {
+            "enum": [
+              "host"
+            ]
+          },
+          "data": {
+            "$ref": "#/$defs/tool"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "note"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "producer": {
+            "enum": [
+              "host"
+            ]
+          },
+          "data": {
+            "$ref": "#/$defs/note"
+          },
+          "refs": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "summary"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "producer": {
+            "enum": [
+              "observer",
+              "assistant",
+              "host"
+            ]
+          },
+          "data": {
+            "$ref": "#/$defs/summary"
+          },
+          "refs": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "gap"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "producer": {
+            "enum": [
+              "host"
+            ]
+          },
+          "data": {
+            "$ref": "#/$defs/gap"
+          },
+          "scope": {
+            "required": [
+              "runId"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

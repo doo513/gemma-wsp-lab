@@ -21,6 +21,12 @@ const fieldQuestions=[
   [10.5,'시작 부분과 중반의 주요 사건을 관찰 기록으로 확인하고 당시의 자막이나 전사와 비교해 줘. 근거 시각과 빠진 부분도 알려 줘.'],
   questions[2],
 ]
+// Extra probes are confined to explicit field studies. They do not set
+// an action, a source, or an expected output on the agent request.
+const fieldLive=[...fieldQuestions,
+  [0.25,'지금 시청자들이 라이브 채팅에 남긴 반응은 어때? 받은 메시지가 없으면 그렇게 알려 줘.'],
+  [8.5,'최근 실시간 댓글에서 시청자들이 어떤 이야기를 하고 있어?']
+].sort((a,b)=>a[0]-b[0])
 export function toolOutcome(step) {
   if (step.executed===false) return 'rejected'
   if (step.error) return 'failed'
@@ -74,24 +80,26 @@ export class WatchStudy {
       report({key:run.key,stage:'watch',elapsedMs,positionMs:packet.playerMs,
         bridgeVersion:state.extBridge.bridgeVersion,frames:state.extBridge.framesReceived,captions:state.extBridge.captionsReceived,
         captionLines:state.extBridge.captionLines,asrLines:state.extBridge.asrLines,
+        chatState:state.extBridge.chatState,chatStats:state.extBridge.chatStats,
         chatLines:state.extBridge.chatLines,audioTrack:state.extBridge.audioTrack,audioContext:state.extBridge.audioContext,
         pcmPackets:state.extBridge.pcmPackets,pcmDropped:state.extBridge.pcmDropped,asrFailures:state.extBridge.asrFailures,connectionSeq:state.extBridge.connectionSeq,
         sceneSamples:state.extBridge.sceneSamples,binaryFrames:state.extBridge.binaryFrames,frameBytes:state.extBridge.framePayloadBytes,
         lastFrameInput:state.extBridge.lastFrameInput})
     }
-    const next=this.questions[run.next]
+    const schedule=run.mode==='live' && this.questions===fieldQuestions ? fieldLive : this.questions
+    const next=schedule[run.next]
     if (!next || this.asked || state.busy || state.switching || !state.connected || run.elapsed<next[0]*MINUTE) return
     this.asked=true
     try {
       const response=await ask(next[1])
-      if (this.last?.key!==run.key) return
+      if (this.last?.key!==run.key && !(response?.run && run.key.endsWith('@'+response.run))) return
       report({key:run.key,stage:'question',minute:next[0],elapsedMs,positionMs:packet.playerMs,
         question:next[1],tools:response?.toolsUsed||[],failed:!response,firstMs:response?.firstMs,
-        passes:response?.passes,domFirstMs:response?.domFirstMs,plan:response?.plan,results:response?.toolSteps?.map(x=>({tool:x.tool,ok:!x.error&&x.found!==false&&x.executed!==false,
+        passes:response?.passes,source:response?.source,domFirstMs:response?.domFirstMs,plan:response?.plan,results:response?.toolSteps?.map(x=>({tool:x.tool,ok:!x.error&&x.found!==false&&x.executed!==false,
           executed:x.executed!==false,outcome:toolOutcome(x)})),
         frames:response?.attachedCount,readSeq:response?.readSeq,verification:response?.verification?.status,reviewed:response?.reviewed,protocolRetry:response?.protocolRetry})
       run.next++
-      if(run.next===this.questions.length){
+      if(run.next===schedule.length){
         run.done=true
         report({key:run.key,stage:'complete',elapsedMs})
       }

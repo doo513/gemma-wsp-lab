@@ -278,7 +278,7 @@ pub fn build_system_prompt_with_persona(
 
 /// Single source for model exposure, registry validation, catalog and typed dispatch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Provider { Timeline, Entity, Context, Segment, Compare, Past, Zoom, Transcript, Web, Window, Propose, Memory, Catalog, Conversation, Notes }
+pub enum Provider { Audience, Timeline, Entity, Context, Segment, Compare, Past, Zoom, Transcript, Web, Window, Propose, Memory, Catalog, Conversation, Notes }
 
 pub struct NativeFunction {
     pub provider: Provider,
@@ -294,6 +294,12 @@ fn media_read(provider:Provider, name:&str, description:&str, fields:Value, medi
             "parameters":{"type":"object","properties":fields,"required":[],"additionalProperties":false}}})}
 }
 
+pub fn audience_function()->NativeFunction {
+    media_read(Provider::Audience,"read_live_chat","실시간 방송의 시청자 댓글과 반응 수를 읽는다. 최근 3분 이내 표본이며 발화나 검증된 사건이 아니다. 시각은 시청 중 수신 시점이다.",json!({
+        "query":{"type":"string","description":"시청자가 쓴 단어로 필터링. 전체 반응은 생략"},"since_sec":{"type":"integer"},"until_sec":{"type":"integer"}
+    }),true)
+}
+
 pub fn native_functions(media: bool, desktop: bool) -> Vec<NativeFunction> {
     let span=json!({"since_sec":{"type":"integer"},"until_sec":{"type":"integer"}});
     let mut timeline=span.clone();
@@ -301,7 +307,7 @@ pub fn native_functions(media: bool, desktop: bool) -> Vec<NativeFunction> {
     timeline["before"]=json!({"type":"integer","description":"이전 결과의 nextBefore 커서"});
     vec![
         media_read(Provider::Context,"get_media_context","현재 페이지, 제목·챕터·재생·자막·수집 상태 및 재확인 가능 범위를 확인한다.",json!({}),media),
-        media_read(Provider::Timeline,"get_event_timeline","시청 중 기록한 사건을 시간순으로 탐색한다. 단어로 사건과 이웃을 찾거나 빈 조건으로 최근 사건을 조회한다.",timeline.clone(),media),
+        media_read(Provider::Timeline,"get_event_timeline","화면 관찰 요약과 인접 장면을 찾는다. 자막이나 발화 원문은 없다.",timeline.clone(),media),
         media_read(Provider::Entity,"get_entity_history","화면 대상별 속성 변화와 원본 ID를 찾는다. query에 대상 또는 속성을 지정할 수 있다.",timeline.clone(),media),
         media_read(Provider::Compare,"compare_frames","시청 중 보관된 첫·중간·마지막 이미지를 시간순으로 비교한다. 두 시각을 초로 지정할 수 있다.",span.clone(),media),
         media_read(Provider::Segment,"reinspect_segment","과거 구간의 관찰·자막·보관된 원본을 함께 재확인한다. 재생 위치 이동은 별도로 승인해야 한다.",span.clone(),media),
@@ -340,7 +346,7 @@ pub fn native_functions(media: bool, desktop: bool) -> Vec<NativeFunction> {
             "type": "function",
             "function": {
                 "name": "search_transcript",
-                "description": "현재 시청 회차의 발언 내용·음성·자막과 시각을 검색한다. 시각이 있으면 검색어 생략 가능.",
+                "description": "발화·대사·음성 전사·표시 자막의 원문과 시각을 검색한다. 원문 요지 및 인용의 근거. 구간 조회는 빈 검색어.",
                 "parameters": {
                     "type": "object",
                     "properties": {

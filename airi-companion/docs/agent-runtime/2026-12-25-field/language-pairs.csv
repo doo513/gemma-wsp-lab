@@ -1,0 +1,25 @@
+﻿표현,분야,한국어,영어,한국어바이트,영어바이트,한국어토큰,영어토큰
+문장,경기,"TT는 16.5오버에 140-2로 표시된다.","TT is shown at 140-2 after 16.5 overs.",42,38,20,18
+문장,경기,"타자가 공을 오른쪽으로 쳤고 두 수비수가 따라갔다.","The batter hit the ball to the right and two fielders chased it.",70,64,17,15
+문장,경기,"관중의 함성이 커졌다. 득점 여부는 아직 불분명하다.","The crowd grew louder. It is still unclear whether a run was scored.",71,68,19,15
+문장,강의,"왼쪽 전구가 꺼지고 오른쪽 전구가 켜졌다.","The left bulb went off and the right bulb came on.",57,50,13,12
+문장,강의,"CS50 수강생의 2/3는 이전에 컴퓨터과학을 수강한 적이 없다.","2/3 of CS50 students have never taken computer science before.",78,62,24,15
+문장,강의,"강연자가 검은 칠판에 원 두 개를 그린다.","The lecturer draws two circles on a blackboard.",55,47,16,9
+문장,뉴스,"하단에 붉은 속보 배너가 나타났다.","A red breaking news banner appeared at the bottom.",47,50,14,10
+문장,뉴스,"앵커가 말을 멈추고 화면이 현장 기자로 전환된다.","The anchor stops speaking and the shot cuts to a field reporter.",67,64,17,13
+문장,뉴스,"자막이 부산에서 울산으로 정정됐다.","The caption was corrected from Busan to Ulsan.",49,46,12,11
+문장,PC,"저장 완료 표시가 사라졌다.","The saved indicator disappeared.",37,32,8,5
+문장,PC,"편집기에서 오류가 4개에서 0개로 줄었다.","The error count in the editor fell from 4 to 0.",55,47,16,14
+문장,PC,"사용자가 설정 창을 닫고 이전 문서로 돌아갔다.","The user closed the settings window and returned to the previous document.",64,74,15,13
+압축,경기,"TT 16.5오버 140-2","TT 16.5 overs 140-2",19,19,14,13
+압축,경기,"타격 우측, 수비수 2명 추격","Hit right, 2 fielders chase",36,27,13,8
+압축,경기,"함성 증가, 득점 미확인","Louder cheers, score unconfirmed",31,32,10,7
+압축,강의,"왼쪽 전구 꺼짐, 오른쪽 켜짐","Left bulb off, right on",38,23,11,6
+압축,강의,"CS50 수강생 2/3, CS 수강 경험 없음","2/3 of CS50 students never took CS",43,34,16,11
+압축,강의,"강연자, 검은 칠판에 원 2개 그림","Lecturer draws 2 circles on blackboard",43,38,15,8
+압축,뉴스,"하단 붉은 속보 배너 등장","Red breaking news banner appears below",34,38,10,6
+압축,뉴스,"앵커 발화 중단, 현장 기자로 전환","Anchor stops speaking, cut to field reporter",45,44,12,8
+압축,뉴스,"자막 정정 부산→울산","Caption corrected Busan→Ulsan",29,31,8,7
+압축,PC,"저장 완료 표시 사라짐","Saved indicator gone",30,20,6,3
+압축,PC,"편집기 오류 4→0","Editor errors 4→0",22,19,7,6
+압축,PC,"설정 창 닫고 이전 문서 복귀","Settings closed, back to previous document",38,42,10,7

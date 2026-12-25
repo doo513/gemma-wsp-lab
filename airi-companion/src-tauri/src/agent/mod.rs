@@ -1,9 +1,12 @@
 //! One session, two independent jobs. No text-based intent router or automatic VOD screenshots.
 mod dialogue;
 mod grounding;
+#[cfg(test)]
+mod field_replay;
 mod observer;
 mod ocr;
 mod providers;
+mod quality;
 pub use dialogue::*;
 pub use observer::*;
 

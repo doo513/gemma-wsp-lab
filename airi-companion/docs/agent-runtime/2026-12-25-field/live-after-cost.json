@@ -1,0 +1,11 @@
+{
+  "calls": 50,
+  "tokens": 26802,
+  "uncached": 21275,
+  "output": 10990,
+  "cap240": 39,
+  "serverSec": 253.87,
+  "aligned": 11,
+  "single": 11,
+  "offsetMs": 1798132943592
+}

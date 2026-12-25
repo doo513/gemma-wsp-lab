@@ -68,3 +68,24 @@ test('a clock uses its original anchor and stalls after a missing heartbeat, pau
   s.refreshClock(13500)
   assert.equal(s.current.positionMs,11100)
 })
+
+test('a question completed during a brief ad is not submitted twice on resume',async()=>{
+  const s=new WatchStudy()
+  const asks=[],reported=[]
+  const runId='run-1'
+  const update=n=>s.update(tick(n,{runId}),{connected:true,extBridge:status},async q=>{
+    asks.push(q);s.detach();return {run:runId,toolsUsed:[]}
+  },v=>reported.push(v),n)
+  for(let n=0;n<90000;n+=3000)await update(n)
+  assert.equal(asks.length,1)
+  assert.equal(reported.filter(r=>r.stage==='question').length,1)
+})
+
+test('field checks ask about audience only on live and preserve the same core eight checkpoints',async()=>{
+  for(const live of [false,true]){
+    const s=new WatchStudy(true),log=[]
+    for(let t=0;t<=724000;t+=3000)await s.update(tick(t,{isLive:live}),{connected:true,extBridge:status},async()=>({}),x=>log.push(x),t)
+    assert.deepEqual(log.filter(x=>x.stage==='question').map(x=>x.minute),
+      live?[0.25,1,2.5,4.5,6,7.5,8.5,9.5,10.5,12]:[1,2.5,4.5,6,7.5,9.5,10.5,12])
+  }
+})

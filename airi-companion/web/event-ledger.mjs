@@ -196,6 +196,7 @@ export class EventLedger {
 
   _nextEventId() {
     this._seq += 1
+    if (this.sessionId.startsWith('chat-')) return 'evt-'+crypto.randomUUID()
     return `evt-${String(this._seq).padStart(6, '0')}`
   }
 
@@ -254,7 +255,7 @@ export class EventLedger {
     }
     if (!persistedId && this._onEventPersist) {
       try {
-        this._onEventPersist({
+        const written=this._onEventPersist({
           eventId: rec.eventId,
           sessionId: rec.sessionId,
           source: rec.source,
@@ -269,7 +270,9 @@ export class EventLedger {
           evidence: rec.evidence,
           status: rec.status,
           supersededBy: rec.supersededBy,
+          captureMeta: rec.captureMeta,
         })
+        if(written?.then)Object.defineProperty(rec,'written',{value:written})
       } catch {}
     }
     return rec
@@ -309,6 +312,8 @@ export class EventLedger {
       if (safeTrust === 'untrusted_media' && entryNs !== 'media') continue
       const fullKey = `${entryNs}.${rawKey}`
       const existing = this.stateCard.get(fullKey)
+      if (entryNs==='media' && existing && (existing.playbackGen>playbackGen ||
+          (existing.playbackGen===playbackGen && existing.mediaPosMs!=null && (mediaPosMs==null || existing.mediaPosMs>mediaPosMs)))) continue
       // Hard boundary: only trusted_user can overwrite a trusted_user entry (or shadow user.<key>!)
       if (existing && existing.trust === 'trusted_user' && safeTrust !== 'trusted_user') continue
       if (safeTrust !== 'trusted_user' && this.stateCard.has(`user.${rawKey}`)) continue
@@ -587,7 +592,7 @@ export class EventLedger {
    * its original evidence and linking `supersededBy` to the newly appended correction record.
    */
   correctEvent(targetEventId, {
-    summary,
+    summary, captureMeta,
     uncertaintyNote = null,
     evidence = [],
     wallMs = Date.now(),
@@ -606,6 +611,7 @@ export class EventLedger {
       summary: summary || orig.summary,
       uncertaintyNote,
       evidence: mergedEvidence,
+      captureMeta:{...orig.captureMeta,...captureMeta,replaces:orig.eventId},
       status: 'observed',
     })
     if (!corrected) return null
@@ -748,6 +754,7 @@ export class EventLedger {
 
   // Layer 2: Task Memory (`goal`, `tool`, `reason`, `args`, `result`, `error`, `nextStep`)
   recordTaskStep({
+    turnId, callId, outcome,
     goal = '',
     tool = '',
     reason = '',
@@ -774,7 +781,8 @@ export class EventLedger {
     if (this.tasks.length > this.maxTaskSteps) {
       this.tasks.shift()
     }
-    this.appendEvent({
+    const receipt=this.appendEvent({
+      captureMeta:{turnId,callId,taskId:callId||rec.stepId,tool:rec.tool,outcome:outcome||(rec.error?'failed':'returned')},
       source: 'tool',
       observedAtMs: rec.atMs,
       interpretedAtMs: rec.atMs,
@@ -786,6 +794,8 @@ export class EventLedger {
       evidence: rec.evidence,
       status: rec.error ? 'uncertain' : 'observed',
     })
+    rec.eventId=receipt?.eventId
+    if(receipt?.written)Object.defineProperty(rec,'written',{value:receipt.written})
     this._notifyStateCardPersist()
     return rec
   }

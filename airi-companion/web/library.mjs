@@ -26,9 +26,21 @@ export function createLibrary({invoke,episode,state,notify,activate,flush,remove
         ${m.role==='user'&&m.origin!=='study'?button('candidate','기억 후보로',idx):''}</div>
         <div class="lib-content">${esc(m.content)}</div>${m.hasDetail?`<details data-message="${esc(m.id)}"><summary>입력 근거 및 도구 기록</summary><pre>불러오는 중…</pre></details>`:''}</article>`
     }).join('')
-    return actions('대화 기록 · 이 페이지 '+info.messages.length,button('clear','기록 비우기'))+(items||empty('이 대화에서 주고받은 메시지가 없습니다.'))+more()
+    return actions('대화 기록 · 이 페이지 '+info.messages.length,button('jsonl','대화 JSONL')+button('clear','기록 비우기'))+(items||empty('이 대화에서 주고받은 메시지가 없습니다.'))+more()
   }
   const more=()=>'<div class="lib-pages">'+(cursors.length?button('back','최근 쪽'):'')+(info.next!=null?button('more','이전 쪽'):'')+'</div>'
+  function recordDetails(e){
+    const r=e.record
+    if(!r)return e.legacy?'<small> · 이전 기록</small>':''
+    const assets=e.assets||[]
+    const ready=assets.filter(item=>item.state==='available').length
+    const assetHint=assets.length ? (ready?' · 원본 '+ready+'/'+assets.length+'장 보관 중':' · 원본 없음') : ''
+    const axis={watch:'관찰 경과',media:'영상 위치',run:'작업 경과'}[r.time?.position?.axis]||''
+    const delay=r.time?.eventAtMs==null?null:r.time.recordedAtMs-r.time.eventAtMs
+    const timing=Number.isFinite(delay)&&delay>=0?' · 기록까지 '+(delay/1000).toFixed(1)+'초':''
+    return '<details><summary>'+esc((axis||'기록')+timing+assetHint)+' · 근거 보기</summary><pre>'+
+      esc(JSON.stringify({기록:r,원본상태:assets,연결기록:e.related||[]},null,2))+'</pre></details>'
+  }
   function session(){
     const all=info.events||[]
     const runs=new Map()
@@ -38,17 +50,17 @@ export function createLibrary({invoke,episode,state,notify,activate,flush,remove
       if(e.eventType==='start')runs.set(r,when(e.observedAtMs)+' · '+e.summary.slice(0,44))
     }
     const rows=all.filter(e=>(!filter||e.appOrUrl===filter))
-    return actions('세션 메모리 · 이 페이지 '+rows.length,button('export','내보내기')+button('remove','세션 기억 삭제'))+
+    return actions('세션 메모리 · 이 페이지 '+rows.length,button('export','Markdown')+button('jsonl','세션 JSONL')+button('remove','세션 기억 삭제'))+
       '<p class="hint">현재 대화의 시청 회차와 활동입니다. 원음·이미지는 저장하지 않습니다. 세션 파일은 마지막 변경 후 7일이 지나면 정리됩니다.</p>'+
       `<select aria-label="시청 회차" id="run-choice"><option value="">모든 회차와 도구</option>${[...runs].map(([id,t])=>`<option value="${esc(id)}" ${id===filter?'selected':''}>${esc(t)}</option>`).join('')}</select>`+
       (rows.map(e=>`<article class="lib-item"><div class="lib-meta"><strong>${esc(tag[e.eventType]||e.eventType)}</strong>
       ${e.mediaPositionMs!=null?formatClock(e.mediaPositionMs):''}<span>${when(e.observedAtMs)}</span></div>
-      <div class="lib-content">${esc(e.summary)}</div><small>${esc((e.evidence||[]).join(' · '))} ${e.playbackGen?' · 구간 '+e.playbackGen:''}</small></article>`).join('')||
+      <div class="lib-content">${esc(e.summary)}</div><small>${esc((e.evidence||[]).join(' · '))} ${e.playbackGen?' · 구간 '+e.playbackGen:''}</small>${recordDetails(e)}</article>`).join('')||
       empty('시청과 작업을 시작하면 시간순으로 기록됩니다.'))+more()
   }
   function notes(){
     const pins=(state.settings.userProfile||[]).map(t=>`<article class="lib-item"><small>고정 사용자 메모 · 설정에서 편집</small><div class="lib-content">${esc(t)}</div></article>`).join('')
-    return actions('장기 메모리',button('add','＋ 직접 추가','','primary'))+
+    return actions('장기 메모리',button('jsonl','승인 메모 JSONL')+button('add','＋ 직접 추가','','primary'))+
       '<p class="hint">승인한 기억만 새 대화에 사용합니다. 대화 기록에서 내 메시지를 후보로 지정할 수 있습니다.</p>'+
       `<label class="lib-meta"><input type="checkbox" id="auto-notes" ${localStorage.getItem('airi-note-suggestions')==='on'?'checked':''}>일반 대화가 끝나면 로컬에서 기억 후보 추천 · 승인 전에는 미사용</label>`+
       '<div id="note-editor"></div>'+pins+
@@ -124,6 +136,14 @@ export function createLibrary({invoke,episode,state,notify,activate,flush,remove
     if(op==='more'&&info.next!=null)return show(page,[...cursors,info.next],filter)
     if(op==='back')return show(page,cursors.slice(0,-1),filter)
     if(op==='export')return exportSession()
+    if(op==='jsonl'){
+      const section=page,id=active
+      await saving;await flush()
+      if(id!==active||section!==page)return
+      const result=await call('export_jsonl',{id,page:section})
+      if(dialog.open&&page===section)$('#lib-status').textContent=result.count+'건 저장 · '+result.path
+      return
+    }
     if(op==='remove'||op==='clear'||op==='forget'){
       const prompt=op==='clear'?'현재 대화의 메시지만 비울까요?':op==='remove'?'현재 대화의 관찰·발화 기록을 삭제할까요?':'이 장기 기억을 삭제할까요?'
       const slot=$('#lib-status')
@@ -140,7 +160,7 @@ export function createLibrary({invoke,episode,state,notify,activate,flush,remove
       return
     }
     if(op==='add'||op==='edit')return editor(op==='edit'?'edit':'note',Number(key),info.notes.find(n=>n.id===Number(key))?.text||'')
-    if(op==='candidate'){await call(op,{text:info.messages[Number(key)].content});return show('notes')}
+    if(op==='candidate'){await call(op,{text:info.messages[Number(key)].content,message:info.messages[Number(key)].id});return show('notes')}
     if(op==='approve'){await call(op,{mid:Number(key)});return show(page)}
   }
   document.addEventListener('click',e=>{

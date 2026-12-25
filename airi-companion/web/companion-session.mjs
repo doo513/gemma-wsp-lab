@@ -1,4 +1,5 @@
 // Event source and bounded UI projection. The Rust runtime owns both model lanes.
+import { ObservationPolicy } from './observation-policy.mjs'
 import { EventLedger } from './event-ledger.mjs'
 import { InterventionPolicy } from './intervention-policy.mjs'
 
@@ -60,6 +61,8 @@ export function timeReferences(text) {
   for(const match of String(text).matchAll(/(?:^|[^\d:])(?:(\d{1,3}):([0-5]\d)(?::([0-5]\d))?|(\d{1,3})\s*분\s*(\d{1,2})\s*초|(\d{1,5})\s*초)/gu)){
     const [,a,b,c,m,s,t]=match
     let value=a!=null?(c!=null? (+a*60 + +b)*60 + +c : +a*60 + +b):m!=null?+m*60 + +s:+t
+    // An isolated duration has no absolute anchor. The model may bind last_seconds.
+    if(t && !found.length) continue
     if(t && found.length && value<60 && found[0]>=60000) value+=Math.floor(found[0]/60000)*60
     if(value<=864000) found.push(value*1000)
   }
@@ -93,7 +96,7 @@ export class CompanionSession {
     const saved = this.current && shareId && this.current.shareId===shareId ? {
       shareId, until:now+20000, current:this.current, generation:this.playbackGen,
       session:this.ledger.sessionId, history:this.history, index:this.index,
-      beatLog:this.beatLog, speech:this.speechArchive, lastImage:this.lastImageRequest,
+      beatLog:this.beatLog, speech:this.speechArchive, delivered:this.committedCues, lastImage:this.lastImageRequest,
     } : null
     const prior=this.detached
     this.endShare()
@@ -115,9 +118,14 @@ export class CompanionSession {
     this.sceneCut = false
     this.scenes = []
     this.priorScene = null
+    this.domSnapshot = null
+    this.skipped = 0
+    this.latencies = []
+    this.observer = new ObservationPolicy()
     this.audioKind = 'silent'
     this.history = []
     this.lastSample = null
+    this.committedCues = new Set()
     this.lastSpeech = 0
     this.lastUtteranceAt = 0
     this.lastImageRequest = null
@@ -138,6 +146,7 @@ export class CompanionSession {
       this.index=cached.index
       this.beatLog=cached.beatLog
       this.speechArchive=cached.speech
+      this.committedCues=cached.delivered
       this.lastImageRequest=cached.lastImage
     }
     const prev = this.current
@@ -151,19 +160,29 @@ export class CompanionSession {
       this.ledger.resetMediaEpisode({mediaTitle:this.current.title, mediaKey:this.storageKey()})
     }
     const m = this.current
-    if (m.frameEpoch!==meta.frameEpoch || !meta.adaptiveVod || meta.isLive) {
+    if (m.frameEpoch!==meta.frameEpoch || m.connectionSeq!==meta.connectionSeq ||
+        m.isLive!==!!meta.isLive || m.adaptiveVod!==!!(meta.adaptiveVod && !meta.isLive)) {
+      this.domSnapshot=null
+      this.skipped=0
+      this.lastSample=null
+      this.observer.lastVisual=null
+      this.scenes=[]
+      this.priorScene=null
+    }
+    if (meta.playbackStatus==='paused' || meta.playbackStatus==='stopped') {
       this.scenes=[]
       this.priorScene=null
     }
     m.frameEpoch=meta.frameEpoch
     m.connectionSeq=meta.connectionSeq
+    m.batchedLive=!!meta.batchedLive
     m.adaptiveVod=!!meta.adaptiveVod && !meta.isLive
     m.shareId=meta.shareId || ''
-    m.chapter=clean(meta.chapter,120)
+    m.chapter=meta.chapter==null ? m.chapter||'' : clean(meta.chapter,120)
     const prior = m.isLive
     const generation=Number.isSafeInteger(meta.playbackGen) && meta.playbackGen>0 ? meta.playbackGen : null
-    m.title = clean(meta.title) || m.title
-    m.artist = clean(meta.artist) || m.artist || ''
+    m.title = meta.title==null || switched ? clean(meta.title)||m.title : clean(meta.title)
+    m.artist = meta.artist==null ? m.artist||'' : clean(meta.artist)
     m.positionMs = Math.max(0, Number(meta.positionMs ?? m.positionMs))
     m.durationMs = Math.max(0, Number(meta.durationMs ?? m.durationMs))
     m.sampledAtMs=meta.sampledAtMs||now
@@ -197,7 +216,8 @@ export class CompanionSession {
     const m=this.current
     return { session:this.ledger.sessionId, episode:m?.episodeId || '', mediaKey:this.mediaKey(),
       generation:this.playbackGen, live:Boolean(m?.isLive),
-      positionMs:m?.positionMs ?? null,startedMs:m?.startedAtMs || 0 }
+      positionMs:m?.positionMs ?? null,startedMs:m?.startedAtMs || 0,
+      sceneConnection:m?.connectionSeq || 0,sceneEpoch:m?.frameEpoch || 0 }
   }
 
   notePlaybackJump(generation) {
@@ -212,10 +232,15 @@ export class CompanionSession {
     this.lastVisualHint=null
     this.epoch++
     this.lastSample = null
+    this.committedCues = new Set()
     this.latestFrame = 0
     this.sceneCut = false
     this.scenes = []
     this.priorScene = null
+    this.domSnapshot = null
+    this.skipped = 0
+    this.latencies = []
+    this.observer = new ObservationPolicy()
     this.speechArchive = []
     this.beatLog = []
     this.history = []
@@ -259,7 +284,7 @@ export class CompanionSession {
     while(l<h){const i=(l+h)>>1; if(rows[i].startMs<floor)l=i+1;else h=i}
     for(let i=l;i<rows.length && rows[i].startMs<=position;i++){
       const cue=rows[i]
-      this.ingestCaptionLine({kind:'caption',text:cue.text,mediaPosMs:cue.startMs,fromIndex:true})
+      this.ingestCaptionLine({kind:'caption',text:cue.text,mediaPosMs:cue.startMs,endMs:cue.endMs,final:true,fromIndex:true})
     }
     this.indexedThrough=Math.max(this.indexedThrough,position)
   }
@@ -275,14 +300,20 @@ export class CompanionSession {
     this.lastUtteranceAt=Date.now()
     const extendsPrev=kind==='caption' && prev?.kind===kind && prev.id && text.length>prev.text.length &&
       text.startsWith(prev.text) && startMs>=prev.startMs && startMs-prev.startMs<=1800
-    const corrected=extendsPrev ? this.ledger.correctEvent(prev.id,{summary:text,wallMs:at}) : null
+    const captureMeta={axis:this.current.isLive?'watch':'media',
+      basis:line.mediaPosMs==null?'estimated':kind==='asr'?'audio':line.fromIndex||line.endMs!=null?'cue':'player',
+      ...(Number.isFinite(line.endMs)?{endMs:line.endMs}:{}),...(typeof line.final==='boolean'?{final:line.final}:{})}
+    const corrected=extendsPrev ? this.ledger.correctEvent(prev.id,{summary:text,wallMs:at,captureMeta}) : null
     const record=corrected || this.ledger.appendEvent({source:kind==='asr'?'media':'browser_dom',eventType:kind,
       appOrUrl:this.storageKey(),mediaPositionMs:startMs,playbackGen:this.playbackGen,
-      observedAtMs:at,interpretedAtMs:at,summary:text,evidence:[(line.fromIndex?'page_cue':kind)+'-'+startMs],
+      observedAtMs:at,interpretedAtMs:at,summary:text,captureMeta,evidence:[(line.fromIndex?'page_cue':kind)+'-'+startMs],
       status:kind==='asr'?'uncertain':'observed'})
     if(corrected)this.speechArchive.pop()
-    this.speechArchive.push({text,startMs:corrected?prev.startMs:startMs,kind,id:record?.eventId,fromIndex:!!line.fromIndex})
-    if (this.speechArchive.length>180) this.speechArchive.shift()
+    this.speechArchive.push({text,endMs:captureMeta.endMs,at:corrected?prev.at:at,startMs:corrected?prev.startMs:startMs,kind,id:record?.eventId,fromIndex:!!line.fromIndex,final:line.final===true})
+    if(this.speechArchive.length>180) {
+      const old=this.speechArchive.shift()
+      if(old.id && !this.committedCues.has(old.id))this.speechGap([old],'expired')
+    }
     return true
   }
 
@@ -300,16 +331,50 @@ export class CompanionSession {
     const spoken = this.speechArchive.filter(s => visible(s) && s.startMs >= pos-30000).slice(-4)
     const captions = [...new Set([...script,...spoken].map(s=>clean(s.text,150)))].slice(-5)
     return { title:m.title, channel:m.artist, clock:formatClock(pos), chapter:m.chapter || clean(chapter?.title,120), captions,
+      cuePositions:captions.map(text=>[...script,...spoken].findLast(s=>clean(s.text,150)===text)?.startMs ?? null),
+      cueTimes:captions.map(text=>spoken.findLast(s=>clean(s.text,150)===text)?.at ?? null),
       cueIds:captions.map(text=>spoken.findLast(s=>clean(s.text,150)===text)?.id || null),
       sources:captions.map(text=>{const line=[...script,...spoken].findLast(s=>clean(s.text,150)===text)
         return [line?.kind||'caption',formatClock(line?.startMs)]}) }
   }
 
-  // A single pending comparison preserves a short event even when the
-  // observer is busy. Never queue one model invocation per decoded frame.
+  // Keep both ends and prefer cuts over redundant adjacent samples.
+  // This is a bounded queue of IDs. Pixels never enter the webview.
+  reduceScenes() {
+    const a=this.scenes
+    while(a.length>4){
+      let index=1, best=Infinity
+      for(let i=1;i<a.length-1;i++){
+        const weight=(a[i].sceneCut||a[i].selection==='cut'?16000:0)+
+          (a[i+1].sceneCut||a[i+1].selection==='cut'?4000:0)+(a[i].regionHint?1200:0)+
+          Math.min(a[i].capturedAt-a[i-1].capturedAt,a[i+1].capturedAt-a[i].capturedAt)
+        if(weight<best){best=weight;index=i}
+      }
+      a.splice(index,1)
+      this.skipped++
+    }
+  }
+
+  observationGap(rows,reason) {
+    if(!rows?.length || !this.current)return
+    const start=rows[0]
+    this.ledger.appendEvent({eventType:'gap',status:'gap',source:'media',appOrUrl:this.storageKey(),
+      playbackGen:this.playbackGen,mediaPositionMs:start.mediaPosMs,observedAtMs:start.capturedAt,
+      summary:'Frame interpretation incomplete ('+rows.length+')',
+      captureMeta:{axis:this.current.isLive?'watch':'media',channel:'observation',reason,endMs:rows.at(-1).mediaPosMs}})
+  }
+
+  speechGap(cues,reason) {
+    if(!cues.length||!this.current)return
+    this.ledger.appendEvent({eventType:'gap',status:'gap',source:'media',appOrUrl:this.storageKey(),
+      playbackGen:this.playbackGen,mediaPositionMs:cues[0].startMs,observedAtMs:cues[0].at,
+      summary:'Speech interpretation incomplete ('+cues.length+')',
+      captureMeta:{axis:this.current.isLive?'watch':'media',channel:'speech_summary',reason,endMs:cues.at(-1).startMs}})
+  }
+
   ingestScene(scene,now=Date.now()) {
     const m=this.current
-    if(!m?.adaptiveVod || m.isLive || m.playbackStatus!=='playing' ||
+    if(!m || (m.isLive ? scene.live!==true : (!m.adaptiveVod || scene.live)) || m.playbackStatus!=='playing' ||
        scene.videoId!==m.videoId || scene.connectionSeq!==m.connectionSeq ||
        scene.frameEpoch!==m.frameEpoch || scene.playbackGen!==this.playbackGen ||
        !Number.isFinite(scene.mediaPosMs) || !Number.isFinite(scene.capturedAt) ||
@@ -318,8 +383,8 @@ export class CompanionSession {
        scene.capturedAt+250<m.startedAtMs) return false
     const last=this.scenes.at(-1) || this.priorScene
     if(last && (scene.frameId<=last.frameId || scene.mediaPosMs<last.mediaPosMs)) return false
-    if(this.scenes.length>=2) this.scenes.pop()
     this.scenes.push(scene)
+    this.reduceScenes()
     // A presented frame is another measured position, even between heartbeats.
     if(scene.mediaPosMs>m.positionMs) {
       m.positionMs=m.positionAnchor=scene.mediaPosMs
@@ -329,71 +394,177 @@ export class CompanionSession {
   }
 
   // A moving clock by itself cannot request JPEGs or cause an inference.
-  takeObservation(now=Date.now()) {
+  takeObservation(now=Date.now(),busy=false,monotonic=now) {
     const m=this.current
     if (!m || m.playbackStatus==='paused' || m.playbackStatus==='stopped') return null
     const platform=this.platform()
-    const previous=this.lastSample
+    const previous=this.observer.lastVisual
+    // Older indexed cues can outlive the short ASR tail, even without a
+    // persistent cue ID. They must not reopen the caption window on every image.
+    // Drive the speech journal from committed event IDs, not a sliding
+    // text window. A slow image pass must not acknowledge later speech.
+    const pending=this.speechArchive.filter(s=>s.id && s.startMs<=m.positionMs && !this.committedCues.has(s.id)).slice(0,5)
+    if(pending.length) {
+      const before=this.speechArchive[this.speechArchive.indexOf(pending[0])-1]
+      const cues=before && before.startMs<=pending[0].startMs && pending[0].startMs-before.startMs<4500 &&
+        this.committedCues.has(before.id) ? [before,...pending] : pending
+      platform.pendingSpeech=true
+      platform.captions=cues.map(s=>s.text)
+      platform.cuePositions=cues.map(s=>s.startMs)
+      platform.cueEnds=cues.map(s=>s.endMs??null)
+      platform.cueTimes=cues.map(s=>s.at)
+      platform.cueIds=cues.map(s=>s.id)
+      platform.sources=cues.map(s=>[s.kind,formatClock(s.startMs)])
+    }
+    const cueKeys=platform.cueIds.map((id,i)=>id || JSON.stringify([platform.cuePositions[i],platform.captions[i]]))
+    const unseen=cueKeys.findIndex(id=>!this.committedCues.has(id))
+    platform.freshFrom=unseen<0?platform.cueIds.length:unseen
+    this.observationGap(this.scenes.filter(s=>now-s.capturedAt>8000),'expired')
     this.scenes=this.scenes.filter(s=>now-s.capturedAt<=8000)
-    const fresh=m.adaptiveVod && this.scenes.length>0
-    const elapsed=previous ? now-previous.at : Infinity
-    const signature=JSON.stringify([platform.title,platform.channel,platform.chapter,platform.captions])
-    if (m.isLive) {
-      if (!this.sceneCut && signature===previous?.signature &&
-          (this.lastVisualHint==='still'||this.stillRepeats>=2) && elapsed<12000) return null
-      if (!this.latestFrame || this.latestFrame <= (previous?.frame || 0) ||
-          now - this.latestFrame > 8000 || elapsed < (this.sceneCut ? 1500 : 5500)) return null
-    } else if (elapsed<4000 || (!fresh && (signature===previous?.signature || now-m.startedAtMs<1000))) return null
+    const policy=this.observer
+    const {load,used}=policy.budget(monotonic,m.isLive)
+    const elapsed=previous ? Math.max(0,monotonic-previous.dispatched) : Infinity
+    const dom={title:platform.title,channel:platform.channel||'',chapter:platform.chapter}
+    platform.domDelta=Object.fromEntries(Object.entries(dom).filter(([key,val])=>this.domSnapshot?.[key]!==val))
+    const signature=JSON.stringify([dom,cueKeys])
+    const slow=Math.max(0,...this.latencies)
+    const fresh=this.scenes.length>0
+    const cut=fresh ? this.scenes.some(f=>f.sceneCut || f.selection==='cut') : this.sceneCut
+    const ageMs=fresh?now-this.scenes[0].capturedAt:0
+    const full=this.scenes.length>=4
+    let visual=false
+    if(fresh) {
+      const target=busy||slow>4000||load>1?4:3
+      const interval=m.isLive ? 3200 : 4200+Math.round(2400*Math.min(1,Math.max(0,(load-0.8)*4)))
+      const wait=Math.max(interval,Math.min(5500,slow))
+      const repeated=this.scenes.every(f=>f.still) && !Object.keys(platform.domDelta).length
+      visual=(!previous || elapsed>=(cut?(busy?2800:1600):wait) || this.scenes.length>=target || ageMs>=4500)
+        && !(busy && !cut && !full && ageMs<2600)
+        && !(repeated && elapsed<11000 && ageMs<6200)
+    } else if(m.isLive && !m.batchedLive) {
+      const still=!cut && (this.lastVisualHint==='still'||this.stillRepeats>=2)
+      visual=this.latestFrame>(previous?.frame||0) && now-this.latestFrame<=8000 &&
+         elapsed>=(cut?1500:still?12000:5500)
+    }
+    const oldest=pending[0]
+    const speechDue=oldest && (m.isLive || now-m.startedAtMs>=1000)
+    const oldestMs=oldest ? Math.max(0,now-oldest.at,m.positionMs-oldest.startMs) : 0
+    let lane=policy.choose({speech:speechDue?pending.length:0,visual,oldestMs,ageMs,cut,full,busy,
+      // Keep the live speech deadline independent of image traffic.
+      load:m.isLive?0:load,now:monotonic,final:pending.some(s=>s.final)||!m.isLive&&!fresh})
+    if(!lane && !m.isLive && !fresh && !pending.length && now-m.startedAtMs>=1000 &&
+       elapsed>=(busy?6000:4000) && signature!==previous?.signature &&
+       (Object.keys(platform.domDelta).length || unseen>=0))lane='page'
+    if(!lane)return null
+    if(lane==='speech' && signature===policy.lastSpeech?.signature)return null
+    const batch=lane==='visual' && fresh ? policy.select(this.scenes,load,busy) : []
     const scope=this.runtimeScope()
+    scope.speechOnly=lane==='speech'
     scope.sampleMs=now
-    if(fresh){
-      const latest=this.scenes.at(-1)
-      // Committed states live in the episode timeline. Never re-label
-      // old text or an already interpreted frame as current evidence.
-      const before=this.scenes.length===2 ? this.scenes[0] : null
-      const compare=before && now-before.capturedAt<=13500 &&
-        before.mediaPosMs<latest.mediaPosMs && latest.mediaPosMs-before.mediaPosMs<=14000
-      scope.sceneIds=compare?[before.frameId,latest.frameId]:[latest.frameId]
+    scope.afterFrameMs=previous?.frame || 0
+    scope.observerBusy=busy || slow>5500
+    scope.skippedFrames=0
+    scope.observerTokens=used
+    if(scope.speechOnly){
+      // Never lose page changes to a speech-only pass.
+      platform.domDelta={}
+    }else if(lane==='visual'){
+      platform.freshFrom=platform.cueIds.length
+      scope.skippedFrames=this.skipped+this.scenes.length-batch.length
+      this.skipped=0
+      const anchor=this.beatLog.findLast(e=>e.channel==='visual'&&e.mediaPosMs<=m.positionMs)
+      if(anchor && m.positionMs-anchor.mediaPosMs<=15000 && !cut)platform.previousVisual=anchor.text
+    }
+    if(batch.length){
+      const latest=batch.at(-1)
+      scope.sceneIds=batch.map(f=>f.frameId)
       scope.regionHint=latest.regionHint || null
       scope.regions=(latest.regions||[]).slice(0,6)
-      const prior=before || this.priorScene
+      const prior=batch.at(-2) || this.priorScene
       if(prior && latest.mediaPosMs-prior.mediaPosMs<=6000 && prior.frameEpoch===latest.frameEpoch){
         scope.priorRegions=(prior.regions||[]).slice(0,6)
         scope.priorRegionMs=prior.mediaPosMs
       }
-      scope.sceneEpoch=latest.frameEpoch
-      scope.sceneConnection=latest.connectionSeq
       scope.positionMs=Math.max(scope.positionMs,latest.mediaPosMs)
       this.priorScene=latest
       this.scenes=[]
     }
-    scope.canRequestFrame=!this.lastImageRequest || now-this.lastImageRequest.at>12000
-    const sample={scope,platform,epoch:this.epoch,frame:this.latestFrame,at:now,signature,positionMs:m.positionMs}
+    scope.canRequestFrame=!m.isLive && !batch.length && !fresh &&
+      (!this.lastImageRequest || now-this.lastImageRequest.at>12000) &&
+      (!previous?.batch?.length || elapsed>4000)
+    const sample={lane,scope,platform,dom,cueKeys:lane==='visual'?[]:cueKeys.slice(platform.freshFrom),dispatched:monotonic,batch:[...batch],epoch:this.epoch,frame:this.latestFrame,at:now,signature,positionMs:m.positionMs}
     this.lastSample=sample
-    this.sceneCut=false
+    policy.lastKind=lane
+    if(scope.speechOnly)policy.lastSpeech=sample
+    else {
+      policy.lastVisual=sample
+      this.sceneCut=false
+    }
     return sample
   }
 
+  sameObservation(sample) {
+    const m=this.current
+    return m && sample.epoch===this.epoch && sample.scope.generation===this.playbackGen &&
+      sample.scope.sceneConnection===(m.connectionSeq||0) && sample.scope.sceneEpoch===(m.frameEpoch||0)
+  }
+
+  failObservation(sample,now=Date.now()) {
+    if(!this.sameObservation(sample) || this.lastSample!==sample)return
+    sample.signature=''
+    sample.frame=0
+    if(sample.lane==='speech')this.settleCues(sample,true)
+    const retry=sample.batch.filter(f=>this.current.playbackStatus==='playing' && !f.retried && now-f.capturedAt<6000)
+    this.observationGap(sample.batch.filter(f=>!retry.includes(f)),'not_processed')
+    this.scenes=[...retry.map(f=>({...f,retried:true})),...this.scenes]
+    this.reduceScenes()
+  }
+
+  settleCues(sample,missed) {
+    const gaps=[]
+    for(const id of sample.cueKeys){
+      const cue=missed && this.speechArchive.find(s=>s.id===id)
+      if(cue && !cue.summaryRetried){cue.summaryRetried=true;continue}
+      if(cue)gaps.push(cue)
+      this.committedCues.add(id)
+    }
+    this.speechGap(gaps,'not_processed')
+    if(missed)sample.signature=''
+    while(this.committedCues.size>220)this.committedCues.delete(this.committedCues.values().next().value)
+  }
+
   commitObservation(sample, result) {
-    if (!result || sample.epoch!==this.epoch || !this.current) return false
+    if (!result || !this.sameObservation(sample)) return false
+    this.observer.record(sample,result)
     if(result.frameRequested)this.lastImageRequest={at:sample.at}
-    const text=clean(result.summary)
-    if (!text) return false
+    if(Number.isFinite(result.elapsedMs))this.latencies=[...this.latencies.slice(-7),result.elapsedMs]
+    if(!sample.scope.speechOnly)this.domSnapshot=sample.dom
+    this.settleCues(sample,result.speechExpected && !result.speechRecorded)
+    if(this.lastSample===sample && result.frameAtMs)sample.frame=result.frameAtMs
+    const missing=new Set(result.missingFrameIds||[])
+    this.observationGap(result.missingFrames||sample.batch.filter(f=>missing.has(f.frameId)),'incomplete')
+    if(result.entries?.length===0){ this.stillRepeats++;return true }
     const atMs=Date.now()
-    const mediaPosMs=result.mediaPosMs ?? sample.positionMs
-    const evidence=result.frameIds.map(n=>'frame-'+n)
-    if (!evidence.length) evidence.push('platform-'+mediaPosMs)
-    const record=this.ledger.appendEvent({persistedId:result.eventId,source:result.input==='platform'?'browser_dom':'media',
-      eventType:'observation',appOrUrl:this.storageKey(),summary:text,evidence,
-      observedAtMs:sample.at,interpretedAtMs:atMs,mediaPositionMs:mediaPosMs,playbackGen:this.playbackGen})
-    if (!record) return false
-    this.stillRepeats=this.beatLog.at(-1)?.text===text ? this.stillRepeats+1 : 0
-    this.beatLog.push({atMs,mediaPosMs,text,frameIds:result.frameIds,evidenceTimesMs:result.evidenceTimesMs,input:result.input,seq:result.seq,playbackGen:this.playbackGen})
-    if (this.beatLog.length>80) this.beatLog.shift()
-    const changes = Object.entries(result.changes).map(([key,val])=>({key,val,op:'set',conf:'uncertain'}))
-    this.ledger.applyStateDelta(changes,{namespace:'media',trust:'untrusted_media',eventId:record.eventId,
-      mediaPosMs,playbackGen:this.playbackGen,evidence,wallMs:atMs,persist:!result.eventId})
-    return true
+    let committed=false
+    for(const row of result.entries||[result]){
+      const text=clean(row.summary)
+      if(!text)continue
+      const mediaPosMs=row.mediaPosMs ?? sample.positionMs
+      const evidence=row.evidence?.slice()||row.frameIds.map(n=>'frame-'+n)
+      if (!evidence.length) evidence.push('platform-'+mediaPosMs)
+      const record=this.ledger.appendEvent({persistedId:row.eventId,source:result.input==='platform'?'browser_dom':'media',
+        eventType:'observation',appOrUrl:this.storageKey(),summary:text,evidence,status:row.status||'observed',
+        observedAtMs:row.observedAtMs??sample.at,interpretedAtMs:atMs,mediaPositionMs:mediaPosMs,playbackGen:this.playbackGen})
+      if (!record)continue
+      committed=true
+      this.stillRepeats=this.beatLog.at(-1)?.text===text ? this.stillRepeats+1 : 0
+      this.beatLog.push({atMs,mediaPosMs,text,channel:row.channel,frameIds:row.frameIds,evidenceTimesMs:row.evidenceTimesMs,input:result.input,seq:result.seq,playbackGen:this.playbackGen})
+      if (this.beatLog.length>80) this.beatLog.shift()
+      const changes=Object.entries(row.changes||{}).map(([key,val])=>({key,val,op:'set',conf:'uncertain'}))
+      this.ledger.applyStateDelta(changes,{namespace:'media',trust:'untrusted_media',eventId:record.eventId,
+        mediaPosMs,playbackGen:this.playbackGen,evidence,wallMs:atMs,persist:!row.eventId})
+    }
+    return committed
   }
 
   prepareRuntimeTurn(text, fallback=[]) {
@@ -425,7 +596,7 @@ export class CompanionSession {
     if (this.history.length>32) this.history.splice(0,this.history.length-32)
   }
 
-  recordToolOutcome(step) { this.ledger.recordTaskStep(step) }
+  recordToolOutcome(step) { return this.ledger.recordTaskStep(step) }
 
   rememberInspection(steps, answer) {
     if (!this.current || !Array.isArray(steps) || !clean(answer)) return
@@ -437,7 +608,8 @@ export class CompanionSession {
       observedAtMs:ref.at, interpretedAtMs:Date.now(), mediaPositionMs:ref.mediaPosMs,
       playbackGen:this.playbackGen, status:'uncertain',
       summary:'[요청 화면의 모델 해석 · 미확인] ' + clean(answer,180),
-      evidence:['frame-'+ref.frameId],
+      captureMeta:{axis:this.current.isLive?'watch':'media'},
+      evidence:[ref.recordId||'frame-'+ref.frameId],
     })
   }
 

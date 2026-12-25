@@ -40,10 +40,19 @@ pub struct Scope {
     pub started_ms: u64,
     pub sample_ms: u64,
     pub time_refs: Vec<u64>,
+    #[serde(skip)]
+    pub query_window: Option<(u64,u64)>,
     pub asked_at_ms: Option<u64>,
     pub page: Value,
     pub can_request_frame: bool,
     pub scene_ids: Vec<u64>,
+    pub observer_busy: bool,
+    pub observer_tokens:u64,
+    pub speech_only:bool,
+    pub after_frame_ms: u64,
+    pub skipped_frames: u64,
+    #[serde(skip)]
+    pub audience: bool,
     pub region_hint: Option<[u8; 4]>,
     pub regions: Vec<[u8; 4]>,
     pub prior_regions: Vec<[u8; 4]>,
@@ -54,6 +63,7 @@ pub struct Scope {
 
 impl Scope {
     pub fn range(&self) -> Option<(u64, u64)> {
+        if let Some(bound)=self.query_window{return Some(bound)}
         let a = *self.time_refs.first()?;
         if let Some(&b) = self.time_refs.get(1) {
             Some((a.min(b), a.max(b).saturating_add(999)))
@@ -113,7 +123,8 @@ impl Runtime {
     ) -> Result<Job<'_>, String> {
         let mut registry = Registry::default();
         let mut providers = BTreeMap::new();
-        for mut f in native_functions(media, desktop).into_iter().filter(|f| {
+        let audience=(scope.audience && scope.live && media).then(crate::model_adapter::audience_function);
+        for mut f in native_functions(media, desktop).into_iter().chain(audience).filter(|f| {
             f.available
                 && (f.provider != Provider::Notes || notes)
                 && (f.provider != Provider::Zoom || scope.time_refs.is_empty())
@@ -190,6 +201,7 @@ impl Job<'_> {
                 .and_then(|n| self.providers.get(n)),
             Some(
                 Provider::Memory
+                    | Provider::Audience
                     | Provider::Transcript
                     | Provider::Catalog
                     | Provider::Timeline

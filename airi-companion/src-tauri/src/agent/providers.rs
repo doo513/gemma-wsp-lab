@@ -1,5 +1,6 @@
 use super::*;
 
+#[derive(Clone)]
 pub(super) struct Sources<'a> {
     pub state: &'a AppState,
     pub visual: &'a VisualSensingState,
@@ -102,31 +103,53 @@ impl Sources<'_> {
                "evidence":[{"id":"page","kind":"metadata","atMs":self.scope.position_ms}]})
     }
 
-    // A failed lexical search remains a miss. Offer independently tagged
-    // time samples rather than silently replacing it with a successful search.
-    pub fn candidates(&self, p: Provider, args: &Value) -> Vec<Value> {
-        let range = requested_range(self.scope, args);
-        let mut out = Vec::new();
-        for kind in ["speech", "observation"] {
-            if p == Provider::Transcript && kind != "speech" {
-                continue;
-            }
-            let rows = self.memory.retrieve(kind, "", range, 5);
-            for v in rows["evidence"].as_array().into_iter().flatten() {
-                let mut row = v.clone();
-                row["match"] = json!("time_sample_only");
-                out.push(row)
-            }
-        }
-        out
+    fn image_ref(&self, f: &StoredKeyframe) -> String {
+        self.memory
+            .remember_frame(self.scope, f)
+            .unwrap_or_else(|| format!("frame-{}", f.asset.simple()))
     }
-
     pub async fn run(&self, op: Provider, args: &Value) -> Evidence {
+        self.run_bounded(op, args, 3).await
+    }
+    pub(super) async fn run_bounded(
+        &self,
+        op: Provider,
+        args: &Value,
+        frame_limit: usize,
+    ) -> Evidence {
         let mut out = Evidence::default();
         let q = args["query"].as_str().unwrap_or_default();
         let range = requested_range(self.scope, args);
+        let start = self.scope.page["observedFromMs"].as_u64().unwrap_or(0);
+        if matches!(
+            op,
+            Provider::Memory
+                | Provider::Audience
+                | Provider::Transcript
+                | Provider::Timeline
+                | Provider::Entity
+                | Provider::Past
+                | Provider::Segment
+                | Provider::Compare
+        ) && range.is_some_and(|(_, end)| end < start)
+        {
+            out.data = json!({"found":false,"status":"outside_session","observedFromMs":start,"rangeMs":range});
+            return out;
+        }
         out.data = match op {
-            Provider::Context => self.context(),
+            Provider::Audience => self.ws.read_audience(self.scope, self.cutoff, q, range),
+            Provider::Context => {
+                let mut context = self.context();
+                if let Some(id) =
+                    self.memory
+                        .remember_page(self.scope, self.cutoff, &context["page"])
+                {
+                    context["evidence"][0]["id"] = json!(id);
+                } else {
+                    context["evidence"] = json!([]);
+                }
+                context
+            }
             Provider::Timeline | Provider::Entity => {
                 self.memory
                     .explore(q, range, args["before"].as_u64(), op == Provider::Entity)
@@ -135,18 +158,21 @@ impl Sources<'_> {
                 let end = self.scope.position_ms.unwrap_or_default();
                 let interval = range.unwrap_or((end.saturating_sub(30000), end));
                 let interval = (interval.0, interval.1.min(end));
-                let frames = self
-                    .visual
-                    .segment_frames(self.scope, interval, self.cutoff, 3);
+                let frames =
+                    self.visual
+                        .segment_frames(self.scope, interval, self.cutoff, frame_limit);
                 let mut refs = Vec::new();
                 for f in &frames {
                     out.frame(f);
-                    refs.push(json!({"id":format!("frame-{}",f.id),"kind":"frame","atMs":f.media_position_ms}));
+                    refs.push(
+                        json!({"id":self.image_ref(f),"kind":"frame","atMs":f.media_position_ms}),
+                    );
                 }
                 let mut result = json!({"rangeMs":interval,"found":!refs.is_empty(),"frames":refs.len(),
                     "evidence":refs,"status":if frames.len()>=2{"ok"}else if frames.is_empty(){"image_unavailable"}else{"partial"}});
                 if op == Provider::Segment {
                     let raw = self.memory.window_evidence(interval);
+                    result["gaps"] = raw["speech"]["gaps"].clone();
                     for source in ["speech", "screenSummaries"] {
                         if let Some(v) = raw[source]["evidence"].as_array() {
                             result["evidence"]
@@ -197,7 +223,7 @@ impl Sources<'_> {
                         }
                     }
                     let ocr = ocr::read(&frame).await;
-                    json!({"found":!out.images.is_empty(),"frame_id":frame.id,"time_ms":frame.media_position_ms,"captured_at":frame.at_ms,"ocr_candidates":ocr,"evidence":[{"id":format!("frame-{}",frame.id),"kind":"frame","atMs":frame.media_position_ms}]})
+                    json!({"found":!out.images.is_empty(),"frame_id":frame.id,"time_ms":frame.media_position_ms,"captured_at":frame.at_ms,"ocr_candidates":ocr,"evidence":[{"id":self.image_ref(&frame),"kind":"frame","atMs":frame.media_position_ms}]})
                 } else {
                     json!({"error":"요청한 현재 화면을 받지 못했습니다.","status":self.ws.status().last_frame_error.unwrap_or_else(||"unavailable".into())})
                 }
@@ -222,7 +248,7 @@ impl Sources<'_> {
                             continue;
                         }
                         out.frame(&item.frame);
-                        refs.push(json!({"id":format!("frame-{}",item.frame.id),"kind":"frame","atMs":item.frame.media_position_ms}));
+                        refs.push(json!({"id":self.image_ref(&item.frame),"kind":"frame","atMs":item.frame.media_position_ms}));
                         if let Some(text) = ocr::read(&item.frame).await {
                             if let Some((label, _)) = out.images.last_mut() {
                                 label.push_str(&format!(" [OCR 참고 · 오류 가능] {text}"));
@@ -329,6 +355,34 @@ impl Sources<'_> {
                 }
             }
         };
+        if let Some(items) = out.data["evidence"].as_array_mut() {
+            let mut available = None;
+            for item in items {
+                let frames = item["refs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .filter(|id| id.starts_with("frame-"))
+                    .collect::<Vec<_>>();
+                if !frames.is_empty() {
+                    let active = available.get_or_insert_with(|| self.visual.available_assets());
+                    let any = frames.iter().any(|id| active.contains(*id));
+                    item["original"] = json!(if any { "retained" } else { "unavailable" });
+                }
+            }
+        }
+        if matches!(
+            op,
+            Provider::Segment
+                | Provider::Compare
+                | Provider::Memory
+                | Provider::Transcript
+                | Provider::Timeline
+                | Provider::Entity
+        ) {
+            crate::memory_store::moments::attach(&mut out.data);
+        }
         out
     }
 }

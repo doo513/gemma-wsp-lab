@@ -52,6 +52,7 @@ dependencies = [
  "tauri-build",
  "tokio",
  "tokio-tungstenite",
+ "uuid",
  "wasapi",
  "webrtc-vad",
  "whisper-rs",
